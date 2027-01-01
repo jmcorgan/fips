@@ -9,13 +9,10 @@ use nostr::event::FinalizeEvent;
 use nostr::prelude::{EventBuilder, Kind, RelayUrl, Tag, Timestamp};
 
 use super::machine::NodeSigner;
-use super::machine::adverts::{is_reserved_ip, is_unroutable_direct_advert_ip};
 use super::machine::error::Error as MachineError;
 use super::machine::params::Params;
 use super::machine::punch::parse_punch_packet;
-use super::machine::punch::plan::{
-    PunchStrategy, is_doc_ip, is_never_punchable_ip, is_private_ip, plan_punch_targets,
-};
+use super::machine::punch::plan::{PunchStrategy, plan_punch_targets};
 use super::machine::tests::TestInstant;
 use super::machine::traversal::election::suppress_responder_for_own_initiator;
 use super::runtime::{
@@ -1287,148 +1284,17 @@ fn an_honest_dual_stack_offer_fills_no_more_than_the_target_cap() {
     assert!(!tally.suspicious());
 }
 
-/// A driver holding one adopted bootstrap transport (id 7) that reached
-/// `peer` at 198.51.100.7:4000.
-fn driver_with_bootstrap(peer: &fips_core::identity::PeerIdentity) -> super::RendezvousDriver {
-    let mut driver = super::RendezvousDriver::default();
-    driver.insert_bootstrap_transport(
-        fips_core::transport::TransportId::new(7),
-        peer.npub(),
-        *peer.node_addr(),
-        "198.51.100.7:4000".parse().unwrap(),
-    );
-    driver
-}
-
+/// The punch prefixes and their test are defined in fips-core and keep the
+/// public paths a library user names them by. Removing a re-export fails to
+/// compile here.
 #[test]
-fn mismatch_evidence_names_the_traversed_peer_only_for_its_own_address_before_a_link() {
-    use super::MismatchEvidence;
-    let peer = fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let driver = driver_with_bootstrap(&peer);
-    let t7 = fips_core::transport::TransportId::new(7);
-    let unlinked = |_: &NodeAddr| false;
-    let npub = peer.npub();
-
-    assert_eq!(
-        driver.mismatch_evidence(
-            &fips_core::transport::TransportId::new(8),
-            Some(endpoint("198.51.100.7:4000")),
-            unlinked
-        ),
-        MismatchEvidence::NotBootstrap
-    );
-    assert_eq!(
-        driver.mismatch_evidence(&t7, Some(endpoint("203.0.113.99:5000")), unlinked),
-        MismatchEvidence::ForeignSource
-    );
-    assert_eq!(
-        driver.mismatch_evidence(&t7, None, unlinked),
-        MismatchEvidence::ForeignSource
-    );
-    assert_eq!(
-        driver.mismatch_evidence(&t7, Some(endpoint("198.51.100.7:4001")), unlinked),
-        MismatchEvidence::ForeignSource
-    );
-    assert_eq!(
-        driver.mismatch_evidence(&t7, Some(endpoint("198.51.100.7:4000")), unlinked),
-        MismatchEvidence::Traversed(&npub)
-    );
-    // A dual-stack socket reports an IPv4 source in its mapped form.
-    assert_eq!(
-        driver.mismatch_evidence(&t7, Some(endpoint("[::ffff:198.51.100.7]:4000")), unlinked),
-        MismatchEvidence::Traversed(&npub)
-    );
-    let linked = |addr: &NodeAddr| addr == peer.node_addr();
-    assert_eq!(
-        driver.mismatch_evidence(&t7, Some(endpoint("198.51.100.7:4000")), linked),
-        MismatchEvidence::AfterLink
-    );
-}
-
-#[test]
-fn note_linked_bootstraps_keeps_refusing_after_the_link_drops() {
-    use super::MismatchEvidence;
-    let peer = fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let other =
-        fips_core::identity::PeerIdentity::from_pubkey(crate::Identity::generate().pubkey());
-    let mut driver = driver_with_bootstrap(&peer);
-    let t7 = fips_core::transport::TransportId::new(7);
-
-    // A link to some other node latches nothing.
-    driver.note_linked_bootstraps(|addr| addr == other.node_addr());
-    assert!(matches!(
-        driver.mismatch_evidence(&t7, Some(endpoint("198.51.100.7:4000")), |_| false),
-        MismatchEvidence::Traversed(_)
+fn the_punch_packet_names_keep_their_public_paths() {
+    assert!(crate::is_punch_packet(
+        &crate::nostr::PUNCH_MAGIC.to_be_bytes()
     ));
-
-    driver.note_linked_bootstraps(|addr| addr == peer.node_addr());
-    assert_eq!(
-        driver.mismatch_evidence(&t7, Some(endpoint("198.51.100.7:4000")), |_| false),
-        MismatchEvidence::AfterLink,
-        "the link has gone, but it was seen"
-    );
-}
-
-/// The advert predicate is the three punch predicates plus the advert's own
-/// reserved term. Each row gives the three punch predicates' verdict, taken
-/// from the single disjunction the advert filter used before the split, and
-/// the reserved term's.
-#[test]
-fn split_address_predicates_and_the_reserved_term_make_the_advert_predicate() {
-    let cases = [
-        ("127.0.0.1", true, false),
-        ("::1", true, false),
-        ("0.0.0.0", true, true),
-        ("::", true, false),
-        ("224.0.0.1", true, false),
-        ("ff02::1", true, false),
-        ("255.255.255.255", true, true),
-        ("169.254.1.1", true, false),
-        ("fe80::1", true, false),
-        ("192.0.2.1", true, false),
-        ("198.51.100.1", true, false),
-        ("203.0.113.1", true, false),
-        ("100.64.0.1", true, false),
-        ("100.127.255.255", true, false),
-        ("100.128.0.1", false, false),
-        ("10.0.0.1", true, false),
-        ("192.168.1.1", true, false),
-        ("172.16.0.1", true, false),
-        ("fd00::1", true, false),
-        ("8.8.8.8", false, false),
-        ("2001:4860:4860::8888", false, false),
-        ("0.1.2.3", false, true),
-        ("240.0.0.1", false, true),
-        ("2001:db8::1", false, true),
-        ("198.18.0.1", false, false),
-    ];
-
-    for (text, punch, reserved) in cases {
-        let ip = text.parse::<IpAddr>().unwrap();
-        assert_eq!(
-            is_never_punchable_ip(ip) || is_private_ip(ip) || is_doc_ip(ip),
-            punch,
-            "the split predicates disagree with the old advert filter for {text}"
-        );
-        assert_eq!(is_reserved_ip(ip), reserved, "reserved term for {text}");
-        assert_eq!(
-            is_unroutable_direct_advert_ip(ip),
-            punch || reserved,
-            "unexpected advert verdict for {text}"
-        );
-    }
-}
-
-/// The documentation ranges are held out of the punch filter deliberately, so
-/// that the reflexive addresses these tests and lab topologies use as public
-/// stand-ins keep working. An advert must still not name one.
-#[test]
-fn documentation_addresses_are_punchable_but_not_advertisable() {
-    let ip = "198.51.100.20".parse::<IpAddr>().unwrap();
-
-    assert!(!is_never_punchable_ip(ip));
-    assert!(!is_private_ip(ip));
-    assert!(is_unroutable_direct_advert_ip(ip));
+    assert!(crate::nostr::is_punch_packet(
+        &crate::nostr::PUNCH_ACK_MAGIC.to_be_bytes()
+    ));
 }
 
 /// B4: strict-fresh path returns Fresh; the offer is well within TTL and

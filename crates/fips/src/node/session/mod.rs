@@ -6,6 +6,10 @@
 //! rekey machine runs that first handshake, then holds the session's keys
 //! and rotates them.
 
+pub(in crate::node) mod effect;
+mod host;
+mod table;
+
 use crate::config::SessionMmpConfig;
 use crate::identity::OsEntropy;
 use crate::proto::fsp::FspInnerFlags;
@@ -15,31 +19,31 @@ use crate::proto::fsp::wire::{
 };
 use crate::proto::mmp::MmpSessionState;
 use crate::proto::stp::TreeCoordinate;
-use crate::time::WallStamp;
+use effect::Frame;
 use fips_core::identity::NodeAddr;
 use fips_core::noise::aead::AeadKey;
 use fips_core::noise::{MAX_MESSAGE_SIZE, NoiseError, TAG_SIZE};
 use fips_core::proto::fsp::rekey::{FspProfile, SessionLocal};
 use fips_core::proto::rekey::{
-    Config, CycleView, Env, EpochTag, FrameHint, Framed, Identity, Input, JitterSource, MAX_AFTER,
-    NodeKeys, Output, Outputs, Params, PeerKey, Profile, Reason, Rekey, Role, SealRefusal, Sealed,
-    Slot, TagSource, Tags,
+    CycleView, EpochTag, FrameHint, Framed, Identity, Input, NodeKeys, Output, Outputs, Params,
+    PeerKey, Profile, Reason, Rekey, Role, SealRefusal, Sealed, Slot,
 };
-use fips_core::time::{Clock, Instant};
-use rand::RngExt;
+use fips_core::time::Instant;
 use secp256k1::{PublicKey, XOnlyPublicKey};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-/// The clock the session table measures its timers on: the host's monotonic
-/// clock, so a step of the system clock neither fires nor holds a session
-/// timer. Times the control API reports are converted to Unix milliseconds at
-/// the edge, through `WallStamp`.
-pub(crate) type SessionClock = crate::time::HostClock;
-
-/// An instant on [`SessionClock`].
-pub(crate) type SessionInstant = <SessionClock as Clock>::Instant;
+#[cfg(test)]
+use fips_core::proto::rekey::{Env, JitterSource, Tags};
+pub(crate) use host::{GlobalTags, SessionClock, SessionInstant, ThreadJitter, session_params};
+use host::{millis, with_env, with_scratch};
+#[cfg(test)]
+pub(crate) use host::{session_after, session_at};
+#[cfg(test)]
+pub(in crate::node) use table::Gone;
+pub(in crate::node) use table::{
+    Arrival, Booked, Ended, Estimate, Exceeded, Notified, Opened, Refused, SessionEvent, Sessions,
+    Toward, Unheard, Unreadable,
+};
 
 /// The rekey machine of one session: its first handshake (this node's own
 /// attempt, the peer's setups held as candidates, the retained msg3), then
@@ -50,13 +54,14 @@ pub(crate) type SessionRekey = Rekey<FspProfile<OsEntropy>, SessionClock>;
 /// What one call to a session's rekey machine asks the shell to do.
 pub(crate) type SessionOutputs = Outputs<FspProfile<OsEntropy>>;
 
-/// One thing a session's rekey machine asks the shell to do.
-pub(crate) type SessionOutput = Output<FspProfile<OsEntropy>>;
-
-/// The session clock's instant `ms` milliseconds after its test epoch.
-#[cfg(test)]
-pub(crate) fn session_at(ms: u64) -> SessionInstant {
-    crate::time::at::<SessionClock>(ms)
+/// What an ack came to.
+pub(crate) struct Replied {
+    /// What the machine asks for.
+    pub(crate) out: SessionOutputs,
+    /// Whether the ack read but authenticated a key the session is not bonded
+    /// to. The machine refuses that ack as it refuses one that does not read,
+    /// and the caller counts the two apart.
+    pub(crate) mismatch: bool,
 }
 
 /// The startup epoch a test session built by `SessionEntry::keyed` or
@@ -65,143 +70,10 @@ pub(crate) fn session_at(ms: u64) -> SessionInstant {
 #[cfg(test)]
 pub(crate) const TEST_PEER_EPOCH: [u8; 8] = [0xA1, 0xB2, 0xC3, 0xD4, 0x11, 0x22, 0x33, 0x44];
 
-/// `ms` milliseconds after `t`, for tests that name an instant relative to
-/// another.
-#[cfg(test)]
-pub(crate) fn session_after(t: SessionInstant, ms: u64) -> SessionInstant {
-    t.checked_add(Duration::from_millis(ms))
-        .expect("a test instant fits the clock's range")
-}
-
 /// Time from `earlier` to `now` in whole milliseconds, zero when `earlier`
 /// is the later one.
 pub(crate) fn age_ms(now: SessionInstant, earlier: SessionInstant) -> u64 {
     now.saturating_duration_since(earlier).as_millis() as u64
-}
-
-// The session machines draw their rekey jitter over the range the deployed
-// trigger has always used.
-const _: () = assert!(Config::fsp().jitter as i64 == crate::node::REKEY_JITTER_SECS);
-
-/// The epoch tags of every session and link machine in the process, so no
-/// tag is reused while the process runs.
-static TAGS: Mutex<TagSource> = Mutex::new(TagSource::new());
-
-/// The process's epoch tag source as a machine's `Env` borrows it: each
-/// draw takes the lock for that draw alone, so a step that draws no tag
-/// (every frame a machine opens in steady state) never touches it.
-pub(crate) struct GlobalTags;
-
-impl Tags for GlobalTags {
-    /// The next tag of the process's source.
-    fn draw(&mut self) -> EpochTag {
-        TAGS.lock().unwrap_or_else(PoisonError::into_inner).draw()
-    }
-}
-
-/// Rekey jitter drawn from the thread's random generator.
-pub(crate) struct ThreadJitter;
-
-impl JitterSource for ThreadJitter {
-    /// A value drawn uniformly from `[0, bound]`.
-    fn draw(&mut self, bound: u16) -> u16 {
-        rand::rng().random_range(0..=bound)
-    }
-}
-
-/// The parameters a session's rekey machine runs with, from the node's
-/// configuration: the rekey thresholds (`node.rekey.after_secs` and
-/// `after_messages`) start the machine's own rekeys; the handshake timeout,
-/// the tick and the resend count bound the first handshake's setup resends
-/// and shape its retained msg3's ladder, the confirmation window and the
-/// rekey msg3 ladder; everything else is the session defaults. A timeout
-/// below the default never shortens the 41 s for which a responder answers
-/// frames under the previous keys: the machine holds that at its minimum.
-///
-/// A threshold above what the machine accepts (the configuration idiom for
-/// switching that trigger off) is taken as the largest it accepts, which
-/// never falls due in practice. A session has no link age, and its machine
-/// never reads the IK msg1 eligibility rule the link-age setting serves, so
-/// that setting is zero and the time trigger is bounded below only by the
-/// jitter, as the configuration's own validation bounds it. A session responder
-/// holds no pending epoch, so the pending hold bounds nothing here (the
-/// abandon backoff has a cap of its own); it is still raised above the
-/// confirmation window when a long handshake timeout would otherwise put it
-/// below, which the machine refuses. Timers the machine still refuses (a
-/// handshake timeout under 4 s, the tick plus 3 s) fall back to the session
-/// defaults, with a warning the first time.
-pub(crate) fn session_params(node: &crate::config::NodeConfig) -> Params {
-    static TIMERS_WARNED: AtomicBool = AtomicBool::new(false);
-    let base = Config {
-        link_age: Duration::ZERO,
-        ..Config::fsp()
-    };
-    let handshake = Duration::from_secs(node.rate_limit.handshake_timeout_secs);
-    let check = crate::node::TICK;
-    let confirm = handshake.saturating_add(check);
-    let configured = Config {
-        handshake,
-        check,
-        resends: u8::try_from(node.rate_limit.handshake_max_resends).unwrap_or(u8::MAX),
-        hold: base
-            .hold
-            .max(confirm.saturating_add(Duration::from_secs(1))),
-        ..base
-    };
-    let timers = match Params::new(configured) {
-        Ok(_) => configured,
-        Err(e) => {
-            if !TIMERS_WARNED.swap(true, Ordering::Relaxed) {
-                tracing::warn!(
-                    error = %e,
-                    handshake_timeout_secs = node.rate_limit.handshake_timeout_secs,
-                    "Session rekey timers use the defaults: the configured handshake timeout does not fit the 1 s tick"
-                );
-            }
-            base
-        }
-    };
-    let triggered = Config {
-        after: Duration::from_secs(node.rekey.after_secs.min(MAX_AFTER)),
-        messages: node.rekey.after_messages.min(base.soft),
-        ..timers
-    };
-    // The configuration's validation refuses an interval at or below the
-    // jitter and a message trigger of zero, so only a configuration built
-    // without it reaches the fallback.
-    Params::new(triggered).unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "Session rekeys use the default thresholds");
-        Params::new(timers).expect("the session defaults are valid")
-    })
-}
-
-/// Run `f` with the environment a session call borrows: no session
-/// indices, no transport, the process's epoch tags, no decrypt workers, the
-/// thread's jitter and this node's keys for the call, `local`.
-fn with_env<R>(
-    local: &SessionLocal,
-    f: impl FnOnce(&mut Env<'_, FspProfile<OsEntropy>>) -> R,
-) -> R {
-    with_scratch(local, &mut Vec::new(), f)
-}
-
-/// As [`with_env`], with the trial opens writing into `scratch`, a buffer
-/// the caller keeps across frames.
-fn with_scratch<R>(
-    local: &SessionLocal,
-    scratch: &mut Vec<u8>,
-    f: impl FnOnce(&mut Env<'_, FspProfile<OsEntropy>>) -> R,
-) -> R {
-    let mut env = Env {
-        indices: &mut (),
-        transport: (),
-        tags: &mut GlobalTags,
-        workers: false,
-        jitter: &mut ThreadJitter,
-        local,
-        scratch,
-    };
-    f(&mut env)
 }
 
 /// The peer's static key as its 32 bytes, once a completion has
@@ -289,6 +161,8 @@ pub(crate) fn keyed(
 /// Why a frame could not be sealed under a session.
 #[derive(Debug)]
 pub(crate) enum SealFailure {
+    /// There is no session.
+    NoSession,
     /// The session has no established keys.
     NotEstablished,
     /// The keys refused: the frame is too large, or the send counter is
@@ -345,6 +219,33 @@ pub(crate) struct ReservedFrame {
     pub(crate) header: [u8; FSP_HEADER_SIZE],
     /// The inner header and body to seal.
     pub(crate) plaintext: Vec<u8>,
+}
+
+impl SealedFrame {
+    /// What of it is counted.
+    pub(in crate::node) fn counted(&self) -> Frame {
+        Frame {
+            tag: self.tag,
+            counter: self.counter,
+            timestamp: self.timestamp,
+            len: self.ciphertext.len(),
+            measured: true,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl ReservedFrame {
+    /// What of it is counted, as if it were sealed: the seal adds its tag.
+    pub(in crate::node) fn counted(&self) -> Frame {
+        Frame {
+            tag: self.tag,
+            counter: self.counter,
+            timestamp: self.timestamp,
+            len: self.plaintext.len() + TAG_SIZE,
+            measured: true,
+        }
+    }
 }
 
 /// Most candidates one session's machine holds: setups naming its address
@@ -660,27 +561,47 @@ impl SessionEntry {
         self.max_sent_wire_len = self.max_sent_wire_len.max(wire_len);
     }
 
+    /// Count a message that left in a frame of `wire` bytes on the first link,
+    /// sealed as `frame` if it was. The size is the evidence for the reactive
+    /// path-MTU carrier: a transit re-encapsulates what it forwards, so the
+    /// frame that overflows a link further on has the size it has here.
+    pub(in crate::node) fn left(&mut self, frame: Option<&Frame>, wire: usize) {
+        self.record_sent_wire_len(wire);
+        let frame = frame.filter(|frame| frame.measured);
+        if let (Some(frame), Some(mmp)) = (frame, self.mmp_mut()) {
+            mmp.sender
+                .record_sent(frame.counter, frame.timestamp, frame.len);
+        }
+    }
+
     /// Forget what has been sent, so the next reactive report needs fresh
     /// evidence of its own.
     pub(crate) fn clear_sent_wire_len(&mut self) {
         self.max_sent_wire_len = 0;
     }
 
+    /// The path to the remote is gone. What was sent on it, the evidence that
+    /// corroborates a reactive `MtuExceeded`, does not vouch for whatever
+    /// replaces it, and the source-side estimate of its MTU starts over, since
+    /// the increase ladder is all that would ever raise it again.
+    pub(crate) fn path_gone(&mut self) {
+        self.clear_sent_wire_len();
+        if let Some(mmp) = self.mmp_mut() {
+            mmp.path_mtu.reset_source_mtu();
+        }
+    }
+
     /// Compute a session-relative timestamp for the FSP inner header.
     ///
     /// Returns the milliseconds from the current epoch's timestamp base to
     /// `now` truncated to u32, or 0 when `now` reads before it. Wraps
-    /// naturally at ~49.7 days, which is fine for relative timing. Before
-    /// the session is established it is `now`'s Unix milliseconds truncated
-    /// the same way, as when an unset start read as zero.
+    /// naturally at ~49.7 days, which is fine for relative timing. It is 0
+    /// before the session is established, when no epoch gives it a base.
     pub(crate) fn session_timestamp(&self, now: SessionInstant) -> u32 {
         let base = self
             .keys()
             .and_then(|keys| keys.view().current.and_then(|cur| cur.base));
-        match base {
-            Some(start) => age_ms(now, start) as u32,
-            None => now.wall_ms() as u32,
-        }
+        base.map_or(0, |start| age_ms(now, start) as u32)
     }
 
     /// Whether this node initiated the session: of an established session,
@@ -859,11 +780,11 @@ impl SessionEntry {
     ) -> Result<Option<ReservedFrame>, SealFailure> {
         let keys = self.keys_mut().ok_or(SealFailure::NotEstablished)?;
         let sealed = keys.seal(now).map_err(seal_refusal)?;
-        let Some(key) = sealed.key.key().cloned() else {
+        if sealed.key.key().is_none() {
             return Ok(None);
-        };
+        }
         let (timestamp, header, plaintext) = self.frame(&sealed, flags, msg_type, body);
-        Ok(Some(ReservedFrame {
+        Ok(sealed.key.into_key().map(|key| ReservedFrame {
             tag: sealed.tag,
             counter: sealed.counter,
             key,
@@ -927,14 +848,14 @@ impl SessionEntry {
         route: TreeCoordinate,
         now: SessionInstant,
         local: &NodeKeys,
-    ) -> (SessionOutputs, bool) {
+    ) -> Replied {
         let local = self.local(local);
         let out = self.step_with(now, Input::Reply { bytes, route }, &local);
         let mismatch = local.replied().is_some()
             && out
                 .iter()
                 .any(|o| matches!(o, Output::Reject(Reason::ReplyUnauthenticated)));
-        (out, mismatch)
+        Replied { out, mismatch }
     }
 
     /// Take a SessionMsg3's Noise msg3 `bytes` through the machine at `now`,
@@ -977,7 +898,7 @@ impl SessionEntry {
     ) -> SessionOutputs {
         let machine = &mut self.machine;
         let out = with_env(local, |env| machine.step(now, input, env));
-        self.follow_epoch();
+        self.follow_epoch(now);
         out
     }
 
@@ -1030,7 +951,7 @@ impl SessionEntry {
         let framed = with_scratch(&local, scratch, |env| {
             machine.step_frame(now, frame, hint, env)
         });
-        self.follow_epoch();
+        self.follow_epoch(now);
         framed
     }
 
@@ -1059,7 +980,7 @@ impl SessionEntry {
         let out = with_scratch(&local, scratch, |env| {
             machine.step(now, Input::Frame { buf: frame, hint }, env)
         });
-        self.follow_epoch();
+        self.follow_epoch(now);
         out
     }
 
@@ -1093,7 +1014,7 @@ impl SessionEntry {
             out.extend(m.step(now, Input::Poll, env));
             out
         });
-        self.follow_epoch();
+        self.follow_epoch(now);
         out
     }
 
@@ -1129,16 +1050,16 @@ impl SessionEntry {
         })
     }
 
-    /// Restart the session MMP receiver when the machine's current epoch has
-    /// changed (a cutover, or a return to the drained
-    /// epoch), so they measure the current epoch alone.
-    fn follow_epoch(&mut self) {
+    /// Restart the session MMP receiver at `now`, the time of the machine's
+    /// last call, when that call changed its current epoch (a cutover, or a
+    /// return to the drained epoch), so it measures the current epoch alone.
+    fn follow_epoch(&mut self, now: SessionInstant) {
         let tag = self.current_tag();
         if tag == self.mmp_epoch {
             return;
         }
         if let Some(mmp) = &mut self.mmp {
-            mmp.reset_for_rekey(crate::time::mono_ms());
+            mmp.reset_for_rekey(millis(now));
         }
         self.mmp_epoch = tag;
     }
@@ -1157,6 +1078,15 @@ impl SessionEntry {
     pub(crate) fn quiet_rekeys(&mut self) {
         if let Some(keys) = self.keys_mut() {
             keys.quiet();
+        }
+    }
+
+    /// Leave the session no counter to seal another message on. The next poll
+    /// of its machine ends it.
+    #[cfg(test)]
+    pub(crate) fn spend_counters(&mut self) {
+        if let Some(keys) = self.keys_mut() {
+            keys.spend_counters();
         }
     }
 
@@ -1314,5 +1244,5 @@ fn seal_refusal(refusal: SealRefusal) -> SealFailure {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/entry.rs"]
 mod overlapping_epoch_tests;

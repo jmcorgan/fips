@@ -4,6 +4,7 @@ use portable_atomic::Ordering;
 
 use serde::Serialize;
 
+use crate::transport::pool::PoolCounts;
 use crate::transport::socks5::{ProxiedStats, ProxiedStatsBase};
 
 /// Statistics for a Nym transport instance.
@@ -80,6 +81,11 @@ impl NymStats {
     }
 }
 
+impl PoolCounts for NymStats {
+    /// Nym reports no pool counts, so there is nothing to keep.
+    fn hold(&self, _inbound: u64, _outbound: u64) {}
+}
+
 impl Default for NymStats {
     fn default() -> Self {
         Self::new()
@@ -101,6 +107,10 @@ impl ProxiedStats for NymStats {
 
     fn record_send_error(&self) {
         NymStats::record_send_error(self);
+    }
+
+    fn record_connection_established(&self) {
+        NymStats::record_connection_established(self);
     }
 }
 

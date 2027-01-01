@@ -60,7 +60,8 @@ async fn make_test_node_tcp_idle(config: Config, idle: Option<Duration>) -> Test
         .expect("TCP transport should have local addr after start");
     let addr = TransportAddr::from_string(&local_addr.to_string());
 
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Tcp(transport));
 
     TestNode {
@@ -232,10 +233,11 @@ async fn tcp_link_kept_alive_only_by_heartbeats_survives_two_idle_deadlines() {
 
     let addr_0 = *nodes[0].node.node_addr();
     let addr_1 = *nodes[1].node.node_addr();
-    let inbound = |nodes: &[TestNode]| match nodes[1].node.transports.get(&nodes[1].transport_id) {
-        Some(TransportHandle::Tcp(t)) => t.stats().pool_inbound_count(),
-        _ => panic!("node 1 should have its TCP transport"),
-    };
+    let inbound =
+        |nodes: &[TestNode]| match nodes[1].node.runtime.transports.get(&nodes[1].transport_id) {
+            Some(TransportHandle::Tcp(t)) => t.stats().pool_inbound_count(),
+            _ => panic!("node 1 should have its TCP transport"),
+        };
     assert_eq!(
         inbound(&nodes),
         1,
@@ -292,10 +294,10 @@ async fn tcp_link_kept_alive_only_by_heartbeats_survives_two_idle_deadlines() {
     cleanup_nodes(&mut nodes).await;
 }
 
-/// TCP reconnection after link death: connect-on-send re-establishes the link.
+/// TCP reconnection after link death: a fresh dial re-establishes the link.
 ///
-/// After both peers detect a dead link and remove each other, a fresh
-/// handshake triggers TCP connect-on-send to open a new connection.
+/// After both peers detect a dead link and remove each other, a fresh dial
+/// opens a new connection and sends the handshake on it.
 /// Verifies that bidirectional peering is restored. Each end's
 /// `check_link_heartbeats()` removes the peer once the link-dead timeout
 /// passes, so this covers the detection of the dead link as well as the
@@ -333,10 +335,11 @@ async fn test_tcp_reconnection_after_link_death() {
         nodes[1].node.get_peer(&addr_0).is_some(),
         "precondition: node 1 holds node 0 before the close"
     );
-    let inbound = |nodes: &[TestNode]| match nodes[1].node.transports.get(&nodes[1].transport_id) {
-        Some(TransportHandle::Tcp(t)) => t.stats().pool_inbound_count(),
-        _ => panic!("node 1 should have its TCP transport"),
-    };
+    let inbound =
+        |nodes: &[TestNode]| match nodes[1].node.runtime.transports.get(&nodes[1].transport_id) {
+            Some(TransportHandle::Tcp(t)) => t.stats().pool_inbound_count(),
+            _ => panic!("node 1 should have its TCP transport"),
+        };
     assert_eq!(
         inbound(&nodes),
         1,
@@ -347,6 +350,7 @@ async fn test_tcp_reconnection_after_link_death() {
     let node1_listen_addr = nodes[1].addr.clone();
     let transport = nodes[0]
         .node
+        .runtime
         .transports
         .get(&nodes[0].transport_id)
         .unwrap();
@@ -381,7 +385,7 @@ async fn test_tcp_reconnection_after_link_death() {
         "node 1 should have removed node 0"
     );
 
-    // Re-initiate handshake — triggers TCP connect-on-send
+    // Dial again: this opens a new TCP connection, then sends the handshake
     initiate_handshake(&mut nodes, 0, 1).await;
 
     // Drain to complete handshake + tree announce
@@ -454,12 +458,11 @@ async fn test_tcp_oriented_connect_success_reaches_handshake() {
     cleanup_nodes(&mut nodes).await;
 }
 
-/// Connection-oriented outbound connect to a closed port fails and tears down
-/// the link.
+/// Connection-oriented outbound connect that fails tears down the link.
 ///
-/// The dial targets a closed loopback port (`closed_tcp_port`, which says why
-/// the port does not come from a dropped listener). `initiate_connection` is
-/// non-blocking, so it still queues a `PendingConnect` and a `Connecting` link;
+/// The dial targets an address where every connect fails at once (`REFUSED`),
+/// which no other test's listener can have. `initiate_connection` is
+/// non-blocking, so it still queues a `PendingConnect` and a `Connecting` link.
 /// `poll_pending_connects` observes the background task's `Failed` result and
 /// routes through the failure arm (`remove_link` + `note_handshake_timeout`).
 /// The observable is the removed link and the absent `pending_outbound` entry —
@@ -468,7 +471,7 @@ async fn test_tcp_oriented_connect_success_reaches_handshake() {
 async fn test_tcp_oriented_connect_failure_tears_down_link() {
     let mut nodes = vec![make_test_node_tcp().await];
 
-    let target_addr = TransportAddr::from_string(&crate::testutil::closed_tcp_port().to_string());
+    let target_addr = TransportAddr::from_socket_addr(crate::testutil::REFUSED);
     let target_identity = make_peer_identity();
     let transport_id = nodes[0].transport_id;
 
@@ -536,6 +539,7 @@ async fn test_api_disconnect_closes_the_tcp_connection() {
     assert_eq!(
         nodes[0]
             .node
+            .runtime
             .transports
             .get(&peer_transport_id)
             .unwrap()
@@ -557,6 +561,7 @@ async fn test_api_disconnect_closes_the_tcp_connection() {
     assert_eq!(
         nodes[0]
             .node
+            .runtime
             .transports
             .get(&peer_transport_id)
             .unwrap()
@@ -863,6 +868,7 @@ async fn leg_expiry_emits_no_close() {
     assert_eq!(
         nodes[1]
             .node
+            .runtime
             .transports
             .get(&tid)
             .unwrap()
@@ -913,6 +919,7 @@ async fn second_tcp(tn: &mut TestNode) -> TransportAddr {
         }
     });
     tn.node
+        .runtime
         .transports
         .insert(t2(), TransportHandle::Tcp(transport));
     listen
@@ -987,7 +994,7 @@ async fn a_tcp_backup_path_whose_connection_drops_is_opened_again_and_live_at_bo
         // The connection goes at one end, as at a reset or a lost NAT
         // mapping, while B's listener stays up.
         let at = if end == 1 { &port } else { &b_tcp };
-        let tcp = nodes[end].node.transports.get(&t2()).unwrap();
+        let tcp = nodes[end].node.runtime.transports.get(&t2()).unwrap();
         assert!(tcp.has_connection(at).await, "precondition: end {end}");
         tcp.close_connection(at).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1001,7 +1008,7 @@ async fn a_tcp_backup_path_whose_connection_drops_is_opened_again_and_live_at_bo
         let (again, now, state) = far(&nodes).expect("B still holds its path");
         assert_eq!((again, state), (id, PathState::Live), "end {end}");
         assert_ne!(now, port, "B's path moved to the new connection");
-        let tcp = nodes[1].node.transports.get(&t2()).unwrap();
+        let tcp = nodes[1].node.runtime.transports.get(&t2()).unwrap();
         assert_eq!(
             tcp.connection_state(&port),
             ConnectionState::None,
@@ -1038,6 +1045,7 @@ async fn a_tcp_candidate_is_connected_probed_and_its_connection_closed_with_its_
     let state = |nodes: &[TestNode]| {
         nodes[0]
             .node
+            .runtime
             .transports
             .get(&t2())
             .unwrap()
@@ -1187,7 +1195,12 @@ async fn deny(node: &mut Node, peer: &Node) -> tempfile::TempDir {
 /// What `node`'s TCP transport holds of the connection to or from `addr`,
 /// and how many inbound connections its pool holds.
 fn pooled(node: &TestNode, addr: &TransportAddr) -> (ConnectionState, u64) {
-    let handle = node.node.transports.get(&node.transport_id).unwrap();
+    let handle = node
+        .node
+        .runtime
+        .transports
+        .get(&node.transport_id)
+        .unwrap();
     let inbound = match handle {
         TransportHandle::Tcp(t) => t.stats().pool_inbound_count(),
         _ => unreachable!("a TCP test node"),

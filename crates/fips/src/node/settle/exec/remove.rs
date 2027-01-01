@@ -74,8 +74,8 @@ impl Node {
             .get(&link_id)
             .is_some_and(|link| link.direction() == LinkDirection::Outbound);
         let peer_name = self
-            .peer_aliases
-            .get(node_addr)
+            .names
+            .alias(node_addr)
             .cloned()
             .unwrap_or_else(|| peer.identity().short_npub());
         // Close the peer's machines, then end its record. Closing changes
@@ -118,16 +118,14 @@ impl Node {
         // this removal is a replacement or a restart, so the next session to
         // it sends them; the held-packet backstop answers them with no route
         // if nothing can reach it.
-        if let Some(session_entry) = self.sessions.remove(node_addr)
-            && let Some(mmp) = session_entry.mmp()
-        {
-            Self::log_session_mmp_teardown(&peer_name, mmp);
+        if let Some(ended) = self.sessions.end(node_addr) {
+            self.session_gone(ended, Some(&peer_name));
         }
 
         // Release the path MTU state this peer's promotion seeded: the link it
         // measured has just gone. The other callers all fire on session state,
         // so without this a peer that never opened an FSP session leaves both
-        // its `path_mtu_lookup` entry and its seeding-transport record behind
+        // its path MTU entry and its seeding-transport record behind
         // for the life of the process. The peer is already out of `self.peers`
         // above, so no reseed follows and the two go together, which is what
         // keeps a peer returning over a wider link from being clamped to the
@@ -306,7 +304,7 @@ pub(super) async fn close_held(node: &mut Node, r: &mut Run) {
     // connectionless default is a no-op.
     if !node_fault!(AdminKeepsConnection)
         && let Some((transport_id, addr)) = &removed.held
-        && let Some(transport) = node.transports.get(transport_id)
+        && let Some(transport) = node.runtime.transports.get(transport_id)
     {
         transport.close_connection(addr).await;
     }

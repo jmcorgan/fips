@@ -8,6 +8,7 @@ use super::*;
 use crate::node::tree::sign_declaration;
 use crate::proto::stp::TreeAnnounce;
 use crate::proto::stp::{CoordEntry, ParentDeclaration, TreeCoordinate};
+use crate::transport::ConnectionState;
 use crate::transport::loopback::{LoopbackRegistry, LoopbackTransport, new_registry};
 
 static LARGE_NETWORK_TEST_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
@@ -122,6 +123,31 @@ pub(super) fn loopback_tap(
     (addr, rx)
 }
 
+/// What the registry holds for one address: the transport the packets sent
+/// there are stamped with, and where they go.
+pub(super) type Inbox = (
+    TransportId,
+    tokio::sync::mpsc::UnboundedSender<ReceivedPacket>,
+);
+
+/// Take `addr` out of the registry, so a send to it fails, as one to a host
+/// that is gone does. [`plug`] puts it back.
+pub(super) fn unplug(addr: &TransportAddr) -> Inbox {
+    LOOPBACK_REGISTRY
+        .lock()
+        .unwrap()
+        .remove(addr)
+        .expect("the loopback address must be registered")
+}
+
+/// Put `addr` back as [`unplug`] took it.
+pub(super) fn plug(addr: &TransportAddr, inbox: Inbox) {
+    LOOPBACK_REGISTRY
+        .lock()
+        .unwrap()
+        .insert(addr.clone(), inbox);
+}
+
 /// Hold back every packet sent to `node` from now on by `delay`, or discard
 /// them all when `delay` is `None`. Packets that get through keep the
 /// transport id registered for `node.addr`.
@@ -227,7 +253,8 @@ pub(super) fn restarted_node(old: &TestNode, config: crate::config::Config) -> T
         old.addr.clone(),
         LOOPBACK_REGISTRY.clone(),
     );
-    node.transports
+    node.runtime
+        .transports
         .insert(old.transport_id, TransportHandle::Loopback(loopback));
     TestNode {
         node,
@@ -254,6 +281,7 @@ pub(super) fn set_loopback_mtu(nodes: &mut [TestNode], i: usize, mtu: u16) {
         LoopbackTransport::with_mtu(tid, nodes[i].addr.clone(), mtu, LOOPBACK_REGISTRY.clone());
     nodes[i]
         .node
+        .runtime
         .transports
         .insert(tid, TransportHandle::Loopback(transport));
 }
@@ -338,7 +366,8 @@ async fn make_test_node_inner_with_identity(
 
     let loopback =
         LoopbackTransport::with_mtu(transport_id, addr.clone(), mtu, LOOPBACK_REGISTRY.clone());
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Loopback(loopback));
 
     TestNode {
@@ -389,8 +418,9 @@ pub(super) fn ordered_ids(
 
 /// Initiate a Noise handshake from nodes[i] to nodes[j].
 ///
-/// Sends msg1 over UDP. The drain loop will handle msg1 processing,
-/// msg2 response, and subsequent TreeAnnounce exchange.
+/// Sends msg1 over nodes[i]'s own transport, connected first as [`dial_at`]
+/// says. The drain loop will handle msg1 processing, msg2 response, and
+/// subsequent TreeAnnounce exchange.
 pub(super) async fn initiate_handshake(nodes: &mut [TestNode], i: usize, j: usize) {
     let responder_addr = nodes[j].addr.clone();
     dial_at(nodes, i, j, responder_addr).await;
@@ -400,7 +430,9 @@ pub(super) async fn initiate_handshake(nodes: &mut [TestNode], i: usize, j: usiz
 /// one of nodes[j]'s addresses on nodes[i]'s transport.
 ///
 /// As [`initiate_handshake`], which dials nodes[j]'s own address, for a
-/// test whose nodes reach each other at more than one address.
+/// test whose nodes reach each other at more than one address. It opens the
+/// connection, waits for it and only then sends, as the node does. A
+/// transport without connections is connected at once.
 pub(super) async fn dial_at(
     nodes: &mut [TestNode],
     i: usize,
@@ -458,11 +490,41 @@ pub(super) async fn dial_at(
         .pending_outbound
         .note((transport_id, our_index.as_u32()), link_id);
 
-    let transport = initiator.node.transports.get(&transport_id).unwrap();
+    let transport = initiator
+        .node
+        .runtime
+        .transports
+        .get(&transport_id)
+        .unwrap();
+    connect_and_wait(transport, &responder_addr).await;
     transport
         .send(&responder_addr, &wire_msg1)
         .await
         .expect("Failed to send msg1");
+}
+
+/// Connect `transport` to `addr` and wait until it says the connection is up.
+///
+/// The limit is real time, and longer than the default connect timeout, so a
+/// dial that fails gives its own reason and a paused test clock cannot run
+/// out while the sockets are still connecting.
+async fn connect_and_wait(transport: &TransportHandle, addr: &TransportAddr) {
+    transport
+        .connect(addr)
+        .await
+        .unwrap_or_else(|e| panic!("connect to {addr} refused: {e}"));
+    let start = std::time::Instant::now();
+    loop {
+        match transport.connection_state(addr) {
+            ConnectionState::Connected => return,
+            ConnectionState::Failed(reason) => panic!("connect to {addr} failed: {reason}"),
+            state => assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "connection to {addr} never came up: {state:?}"
+            ),
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// Print a snapshot of each node's tree state.
@@ -635,6 +697,7 @@ fn drain_steps(nodes: &[TestNode]) -> bool {
     Handle::current().runtime_flavor() == RuntimeFlavor::CurrentThread
         && nodes.iter().all(|tn| {
             tn.node
+                .runtime
                 .transports
                 .values()
                 .all(|t| matches!(t, TransportHandle::Loopback(_)))
@@ -652,11 +715,10 @@ fn drain_steps(nodes: &[TestNode]) -> bool {
 /// thread of its own, so a step then waits until each node's workers have
 /// handled everything they were sent (bounded at 60 s by the pool's
 /// barrier), as a real sleep would usually have given them time to. That
-/// puts each result in the node's `decrypt_fallback_rx`; the drain does not
-/// read that channel (only the receive loop does), so a frame a worker
-/// opened is handled, not processed. Encrypt workers need no such wait: the
-/// pipelined send that hands them a frame takes only a UDP transport, so a
-/// loopback send never reaches them.
+/// puts each result on the channel the node's receive loop reads; the drain
+/// does not read it, so a frame a worker opened is handled, not processed.
+/// Encrypt workers need no such wait: the pipelined send that hands them a
+/// frame takes only a UDP transport, so a loopback send never reaches them.
 async fn drain_wait(nodes: &[TestNode], d: Duration) {
     if !drain_steps(nodes) {
         tokio::time::sleep(d).await;
@@ -669,7 +731,7 @@ async fn drain_wait(nodes: &[TestNode], d: Duration) {
     tokio::task::yield_now().await;
     #[cfg(unix)]
     for tn in nodes {
-        if let Some(pool) = tn.node.supervisor.decrypt_workers.as_ref()
+        if let Some(pool) = tn.node.runtime.pools.decrypt()
             && !node_fault!(DrainSkipsWorkerWait)
         {
             pool.barrier();
@@ -1349,7 +1411,7 @@ pub(super) fn populate_all_coord_caches(nodes: &mut [TestNode]) {
 /// Clean up transports for all test nodes.
 pub(super) async fn cleanup_nodes(nodes: &mut [TestNode]) {
     for tn in nodes.iter_mut() {
-        for (_, t) in tn.node.transports.iter_mut() {
+        for (_, t) in tn.node.runtime.transports.iter_mut() {
             t.stop().await.ok();
         }
     }
@@ -2382,7 +2444,11 @@ async fn a_stepped_drain_refuses_a_node_whose_loopback_delivery_is_delayed() {
 async fn a_stepped_drain_returns_only_after_the_decrypt_workers_handled_what_they_were_sent() {
     use crate::node::decrypt_worker::DecryptWorkerPool;
     let mut nodes = vec![make_test_node().await, make_test_node().await];
-    nodes[1].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::deferred());
+    nodes[1]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::deferred()));
     initiate_handshake(&mut nodes, 0, 1).await;
     drain_all_packets(&mut nodes, false).await;
     assert!(
@@ -2391,8 +2457,9 @@ async fn a_stepped_drain_returns_only_after_the_decrypt_workers_handled_what_the
     );
     let mut events = nodes[1]
         .node
-        .decrypt_fallback_rx
-        .take()
+        .runtime
+        .pools
+        .take_events()
         .expect("precondition: the worker event receiver");
     let handled = std::iter::from_fn(|| events.try_recv().ok()).count();
     cleanup_nodes(&mut nodes).await;

@@ -4,7 +4,6 @@ mod handshake;
 pub(crate) mod lookup;
 mod mmp;
 mod native;
-pub(in crate::node) use native::PendingNative;
 pub(in crate::node) mod netmon;
 // The node's side of each link's path machine: facts, parameters, release.
 pub(in crate::node) mod path;
@@ -15,7 +14,7 @@ mod path_control;
 pub(in crate::node) mod path_intake;
 // The node's end of the link to the IPv6 adapter.
 pub(in crate::node) mod host_link;
-pub(crate) mod probe;
+mod probe;
 // Visible to `node`, which builds the link record store and the transports'
 // idle timeout from `rekey`. The receive loop is not here; it is
 // `../dataplane/rx_loop.rs`.

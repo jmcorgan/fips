@@ -16,6 +16,7 @@ use std::time::Duration;
 mod census;
 mod defaults;
 mod links;
+mod owners;
 mod plan;
 mod remove;
 mod scans;

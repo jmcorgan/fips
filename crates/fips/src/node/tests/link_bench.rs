@@ -21,7 +21,8 @@
 //! - `FIPS_LINKBENCH_CLONES`: clones of a shared handle added to each frame
 //!   ([`added_clones`]), to see what the bench can notice.
 
-use super::session::{establish_pair_session, make_test_node_udp};
+use super::paths::loopback as loopback_of;
+use super::session::{build_ipv6_packet, establish_pair_session, make_test_node_udp};
 use super::spanning_tree::*;
 use super::*;
 use crate::proto::link::LinkMessageType;
@@ -39,10 +40,16 @@ const BATCH: usize = 256;
 const UDP_PART: usize = 128;
 
 /// The cases, in the order they run.
-const CASES: [&str; 6] = [
+const CASES: [&str; 12] = [
     "send/inline",
     "send/worker",
+    "originate/inline",
     "originate/worker",
+    "native/worker",
+    "host/inline",
+    "host/worker",
+    "host/refused",
+    "deliver/inline",
     "recv/inline",
     "recv/worker",
     "forward",
@@ -489,11 +496,187 @@ async fn forward(meter: &Meter, size: usize, batches: usize) -> Vec<Cost> {
     costs
 }
 
+/// Which door a session's data comes in by.
+#[derive(Clone, Copy)]
+enum Door {
+    /// The send itself, as the node's own code calls it.
+    Session,
+    /// A native application's datagram.
+    Native,
+    /// The IPv6 adapter's datagram.
+    Host,
+}
+
+/// Loopback nodes with a session from nodes[0] to nodes[1] and no workers.
+async fn session_pair() -> Vec<TestNode> {
+    let mut nodes = inline_pair().await;
+    populate_all_coord_caches(&mut nodes);
+    establish_pair_session(&mut nodes).await;
+    drain_all_packets(&mut nodes, false).await;
+    nodes
+}
+
+/// Send session data that came in by `door`, sealed on the loop or, with
+/// `worker`, by an encrypt worker, which must have taken every frame. Each
+/// door's datagrams are made before the marks, since who sends one hands it
+/// over.
+async fn originate(
+    meter: &Meter,
+    size: usize,
+    batches: usize,
+    door: Door,
+    worker: bool,
+) -> Vec<Cost> {
+    let mut nodes = if worker {
+        encrypt_pair().await
+    } else {
+        session_pair().await
+    };
+    let to = *nodes[1].node.node_addr();
+    let key = nodes[1].node.identity().pubkey();
+    let peer = crate::ipv6tun::link::PeerKey::from_xonly(&key);
+    let flow = crate::native::registry::FlowKey {
+        peer: to,
+        remote: 7,
+        local: 9,
+    };
+    let message = message(size);
+    let part = if worker { UDP_PART } else { BATCH };
+    let mut costs = Vec::with_capacity(batches);
+    for _ in 0..batches {
+        let mut cost = Cost::default();
+        let before = nodes[0].node.frames_to_encrypt();
+        for _ in 0..BATCH / part {
+            let datagrams = vec![message.clone(); part];
+            let mark = meter.begin();
+            for payload in datagrams {
+                let node = &mut nodes[0].node;
+                match door {
+                    Door::Session => {
+                        let sent = node.send_session_data(&to, 0, 0, &payload).await;
+                        sent.expect("send session data");
+                    }
+                    Door::Native => node.handle_native_outbound(flow, key, payload).await,
+                    Door::Host => {
+                        let datagram = crate::ipv6tun::link::Datagram { peer, payload };
+                        node.handle_datagram(datagram).await;
+                    }
+                }
+            }
+            meter.end(mark, &mut cost);
+            let taken = if worker {
+                take_arrivals(&mut nodes[1]).await
+            } else {
+                take_queued(&mut nodes[1])
+            };
+            assert_eq!(taken, part, "frames delivered");
+        }
+        assert_eq!(
+            nodes[0].node.frames_to_encrypt() - before,
+            if worker { BATCH as u64 } else { 0 },
+            "frames the encrypt worker took"
+        );
+        costs.push(cost);
+    }
+    costs
+}
+
+/// Send the IPv6 adapter's datagrams while the transport refuses two sends of
+/// every three, as a stream transport does whose send queue is full. From the
+/// first refusal on there is always one held, so each datagram goes behind
+/// those held, and what is held is sent until a send is refused: a frame here
+/// is one datagram from the host, held, one refused send and half an accepted
+/// one. The host sends two for each that is taken, so the hold is full and
+/// drops its oldest for every second one, as it does for a host that does not
+/// slow down.
+///
+/// The datagram is an IPv6 packet, unlike in the other cases, because a packet
+/// that is sent from the hold is read again.
+async fn host_refused(meter: &Meter, size: usize, batches: usize) -> Vec<Cost> {
+    let mut nodes = session_pair().await;
+    let ends = [0, 1].map(|n: usize| {
+        let addr = nodes[n].node.node_addr();
+        fips_core::identity::Ipv6Address::from_node_addr(addr)
+    });
+    let of = |body: &[u8]| {
+        let packet = build_ipv6_packet(&ends[0], &ends[1], body);
+        crate::ipv6tun::ipv6_shim::compress_ipv6(&packet).expect("an IPv6 packet")
+    };
+    let payload = of(&vec![0xa5; size - of(&[]).len()]);
+    assert_eq!(payload.len(), size, "the datagram's size");
+    let peer = crate::ipv6tun::link::PeerKey::from_xonly(&nodes[1].node.identity().pubkey());
+    loopback_of(&nodes[0], nodes[0].transport_id).set_taking(3);
+    // The first is not sent from the hold, and with the second refused each
+    // batch begins at the same place.
+    for _ in 0..2 {
+        let payload = payload.clone();
+        let datagram = crate::ipv6tun::link::Datagram { peer, payload };
+        nodes[0].node.handle_datagram(datagram).await;
+    }
+    assert_eq!(take_queued(&mut nodes[1]), 0, "setup: both are held");
+    let mut costs = Vec::with_capacity(batches);
+    for _ in 0..batches {
+        let mut cost = Cost::default();
+        let datagrams = vec![payload.clone(); BATCH];
+        let mark = meter.begin();
+        for payload in datagrams {
+            let datagram = crate::ipv6tun::link::Datagram { peer, payload };
+            nodes[0].node.handle_datagram(datagram).await;
+        }
+        meter.end(mark, &mut cost);
+        assert_eq!(take_queued(&mut nodes[1]), BATCH / 2, "frames taken");
+        costs.push(cost);
+    }
+    let held = nodes[0].node.pending_tun_total_packets();
+    let most = nodes[0].node.config().node.session.pending_packets_per_dest;
+    assert_eq!(held, most, "the hold is full");
+    costs
+}
+
+/// Receive session data addressed to this node: the receive of
+/// `recv/inline`, then the session's open, its accounting and its delivery
+/// to the IPv6 adapter's port.
+async fn deliver_inline(meter: &Meter, size: usize, batches: usize) -> Vec<Cost> {
+    use crate::proto::fsp::wire::FSP_PORT_IPV6_SHIM;
+    let mut nodes = session_pair().await;
+    let to = *nodes[1].node.node_addr();
+    let from = *nodes[0].node.node_addr();
+    let message = message(size);
+    let received = |nodes: &[TestNode]| {
+        let entry = nodes[1].node.get_session(&from).expect("the session");
+        entry.traffic_counters().1
+    };
+    let port = FSP_PORT_IPV6_SHIM;
+    let mut costs = Vec::with_capacity(batches);
+    for _ in 0..batches {
+        let mut batch = Vec::with_capacity(BATCH);
+        for _ in 0..BATCH {
+            let sent = nodes[0].node.send_session_data(&to, port, port, &message);
+            sent.await.expect("send session data");
+            batch.push(nodes[1].packet_rx.try_recv().expect("the frame sent"));
+        }
+        let before = received(&nodes);
+        let mut cost = Cost::default();
+        let mark = meter.begin();
+        for packet in batch {
+            nodes[1].node.process_packet(packet).await;
+        }
+        meter.end(mark, &mut cost);
+        assert_eq!(
+            received(&nodes) - before,
+            BATCH as u64,
+            "frames accounted to the session"
+        );
+        costs.push(cost);
+    }
+    costs
+}
+
 /// Measure `case` for frames of 64 and of 1200 bytes.
 async fn measure(case: &str) {
     let batches = number("FIPS_LINKBENCH_BATCHES", 2000);
     let measured = match case {
-        "send/worker" | "originate/worker" => batches.div_ceil(4),
+        "send/worker" | "originate/worker" | "native/worker" | "host/worker" => batches.div_ceil(4),
         _ => batches,
     };
     // A fifth more, run first and thrown away: the first frames of a session
@@ -505,7 +688,13 @@ async fn measure(case: &str) {
         let costs = match case {
             "send/inline" => send_inline(&meter, size, run).await,
             "send/worker" => send_worker(&meter, size, run, false).await,
+            "originate/inline" => originate(&meter, size, run, Door::Session, false).await,
             "originate/worker" => send_worker(&meter, size, run, true).await,
+            "native/worker" => originate(&meter, size, run, Door::Native, true).await,
+            "host/inline" => originate(&meter, size, run, Door::Host, false).await,
+            "host/worker" => originate(&meter, size, run, Door::Host, true).await,
+            "host/refused" => host_refused(&meter, size, run).await,
+            "deliver/inline" => deliver_inline(&meter, size, run).await,
             "recv/inline" => recv_inline(&meter, size, run).await,
             "recv/worker" => recv_worker(&meter, size, run).await,
             "forward" => forward(&meter, size, run).await,

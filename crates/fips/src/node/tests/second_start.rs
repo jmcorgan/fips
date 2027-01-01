@@ -105,8 +105,9 @@ async fn a_new_peer_reaches_the_app(b: &mut Node, b_inbound: &Receiver<Vec<u8>>)
 
 /// Whether what `node`'s decrypt workers send reaches its receive loop: the
 /// channel is open and the node holds the receiver its next loop takes.
-fn holds_the_workers_channel(node: &Node) -> bool {
-    !node.decrypt_fallback_tx.is_closed() && node.decrypt_fallback_rx.is_some()
+fn holds_the_workers_channel(node: &mut Node) -> bool {
+    let pools = &mut node.runtime.pools;
+    !pools.events_tx().is_closed() && pools.events_mut().is_some()
 }
 
 /// A node started a second time holds an open channel for the frames its
@@ -115,7 +116,7 @@ fn holds_the_workers_channel(node: &Node) -> bool {
 async fn a_second_start_reads_what_its_decrypt_workers_return() {
     let mut node = Node::new(app_tun_config()).expect("precondition: the node is built");
     assert!(
-        holds_the_workers_channel(&node),
+        holds_the_workers_channel(&mut node),
         "precondition: a new node holds the channel"
     );
     let _first = node.enable_app_owned_tun();
@@ -123,12 +124,12 @@ async fn a_second_start_reads_what_its_decrypt_workers_return() {
 
     let _second = start_with_app(&mut node).await;
     assert!(
-        node.supervisor.decrypt_workers.is_some(),
+        node.runtime.pools.decrypt().is_some(),
         "precondition: the second start runs decrypt workers"
     );
-    let closed = node.decrypt_fallback_tx.is_closed();
-    let held = node.decrypt_fallback_rx.is_some();
-    let reads = holds_the_workers_channel(&node);
+    let closed = node.runtime.pools.events_tx().is_closed();
+    let held = node.runtime.pools.events_mut().is_some();
+    let reads = holds_the_workers_channel(&mut node);
     node.stop().await.expect("precondition: the node stops");
     assert!(
         reads,
@@ -146,7 +147,7 @@ async fn a_restarted_node_receives_from_a_new_peer() {
 
     let (_outbound, inbound) = start_with_app(&mut node).await;
     assert!(
-        node.supervisor.decrypt_workers.is_some(),
+        node.runtime.pools.decrypt().is_some(),
         "precondition: the second start runs decrypt workers"
     );
     assert!(
@@ -162,7 +163,7 @@ async fn a_node_started_once_receives_from_a_new_peer() {
     let mut node = Node::new(app_tun_config()).expect("precondition: the node is built");
     let (_outbound, inbound) = start_with_app(&mut node).await;
     assert!(
-        node.supervisor.decrypt_workers.is_some(),
+        node.runtime.pools.decrypt().is_some(),
         "precondition: the start runs decrypt workers"
     );
     assert!(
@@ -180,13 +181,13 @@ async fn a_restarted_node_with_no_decrypt_worker_receives_from_a_new_peer() {
     let _first = node.enable_app_owned_tun();
     run_once(&mut node).await;
 
-    node.supervisor.staged_pools.decrypt = Some(DecryptWorkerPool::for_test(vec![
+    node.runtime.pools.staged().decrypt = Some(DecryptWorkerPool::for_test(vec![
         TestWorker::FailSpawn,
         TestWorker::FailSpawn,
     ]));
     let (_outbound, inbound) = start_with_app(&mut node).await;
     assert!(
-        node.supervisor.staged_pools.decrypt.is_none() && node.supervisor.decrypt_workers.is_none(),
+        node.runtime.pools.staged().decrypt.is_none() && node.runtime.pools.decrypt().is_none(),
         "precondition: the second start took the staged pool and kept no worker"
     );
     assert!(
@@ -204,17 +205,17 @@ async fn a_node_restarted_with_decrypt_workers_turned_off_receives_from_a_new_pe
     let _first = node.enable_app_owned_tun();
     run_once(&mut node).await;
     assert!(
-        node.supervisor.decrypt_workers.is_some(),
+        node.runtime.pools.decrypt().is_some(),
         "precondition: the first start ran decrypt workers"
     );
 
-    node.supervisor.staged_pools.no_decrypt = true;
+    node.runtime.pools.staged().no_decrypt = true;
     let (_outbound, inbound) = start_with_app(&mut node).await;
     assert!(
-        !node.supervisor.staged_pools.no_decrypt,
+        !node.runtime.pools.staged().no_decrypt,
         "precondition: the second start ran no decrypt workers"
     );
-    let kept = node.supervisor.decrypt_workers.is_some();
+    let kept = node.runtime.pools.decrypt().is_some();
     assert!(
         a_new_peer_reaches_the_app(&mut node, &inbound).await,
         "defect: no packet from a new peer reached the restarted node's app in {WAIT:?}; \
@@ -289,7 +290,7 @@ async fn ran_with_a_linked_peer() -> (
     let _app = start_with_app(&mut node).await;
 
     // The loop holds the node, so the socket is seen in what it publishes.
-    let seen = node.entities_snapshot.clone();
+    let seen = node.runtime.published.entities().clone();
     let connected = async move {
         while !seen
             .load()
@@ -378,6 +379,7 @@ async fn a_stop_waits_for_a_send_still_holding_the_listen_socket() {
     let mut node = Node::new(fixed_port_config()).expect("precondition: the node is built");
     let _app = start_with_app(&mut node).await;
     let socket = node
+        .runtime
         .transports
         .values()
         .find_map(|transport| match transport {

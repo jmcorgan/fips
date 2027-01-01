@@ -46,7 +46,7 @@ fn enqueue_open(node: &mut Node, npub: &str, transport: &str, addr: &str) {
         }],
         ..DiscoveryPools::default()
     };
-    let gate = Gate::from_state(node.supervisor.state);
+    let gate = Gate::from_state(node.supervisor.state());
     let (_, tally) = node.peering.reconciler.reconcile_overlay(
         &policy,
         &observed,
@@ -126,8 +126,9 @@ async fn traversal_failed(node: &mut Node, peer_config: PeerConfig) {
         peer_config,
         reason: "punch timed out".to_string(),
     });
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(bootstrap.clone());
     capped(node.poll_nostr_rendezvous()).await;
     bootstrap.settled_for_test().await;
@@ -237,10 +238,11 @@ async fn tcp_node() -> Node {
     };
     let mut tcp = TcpTransport::new(TransportId::new(1), None, cfg, tx);
     tcp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(1), TransportHandle::Tcp(tcp));
-    node.packet_rx = Some(rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(None, rx);
+    node.supervisor.force(NodeState::Running);
     node
 }
 

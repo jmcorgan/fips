@@ -345,6 +345,27 @@ impl LinkStats {
     }
 }
 
+// ============================================================================
+// Send Lanes
+// ============================================================================
+
+/// Which of a connection's send queues a frame joins.
+///
+/// A transport that queues frames for a writer task keeps path messages
+/// (probes, acks and closes) apart from everything else, so a queue full of
+/// the node's own data cannot refuse them, and its writer sends them first.
+/// The node marks the lane where it knows a frame is a path message; a
+/// transport cannot tell from the ciphertext. Transports that send at once,
+/// with no queue of their own, ignore it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lane {
+    /// Data and every other link message.
+    #[default]
+    Data,
+    /// Path messages: probes, acks and closes.
+    Path,
+}
+
 #[cfg(test)]
 #[path = "tests/types.rs"]
 mod tests;

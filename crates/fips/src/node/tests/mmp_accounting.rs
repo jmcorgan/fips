@@ -200,7 +200,7 @@ async fn an_unsent_record_of_a_replaced_link_session_is_dropped() {
 
     let counter = sent(&nodes, &b) - 1;
     let before = unsent_total(&nodes, &b);
-    nodes[0].node.unsent.push(Unsent::Link {
+    nodes[0].node.runtime.unsent.push(Unsent::Link {
         peer: b,
         tag: old,
         counter,
@@ -212,7 +212,7 @@ async fn an_unsent_record_of_a_replaced_link_session_is_dropped() {
         "a record of the replaced session must not reach the new metrics"
     );
 
-    nodes[0].node.unsent.push(Unsent::Link {
+    nodes[0].node.runtime.unsent.push(Unsent::Link {
         peer: b,
         tag: new,
         counter,

@@ -68,6 +68,7 @@ fn break_transport(
         .expect("setup: peer has a transport");
     let handle = nodes[s]
         .node
+        .runtime
         .transports
         .remove(&tid)
         .expect("setup: transport is registered");
@@ -75,7 +76,7 @@ fn break_transport(
 }
 
 fn restore_transport(nodes: &mut [TestNode], s: usize, taken: (TransportId, TransportHandle)) {
-    nodes[s].node.transports.insert(taken.0, taken.1);
+    nodes[s].node.runtime.transports.insert(taken.0, taken.1);
 }
 
 fn pending_for(nodes: &[TestNode], s: usize, peer: &NodeAddr) -> bool {

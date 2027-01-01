@@ -3,7 +3,7 @@
 //! A `PathBroken` carries no end-to-end authentication, so one report is not
 //! enough evidence to discard coordinates a lookup verified. This module
 //! counts, per destination, the distinct links that delivered a report naming
-//! it within a window, and says when enough of them have.
+//! it within a window, and says what becomes of the coordinates at each.
 //!
 //! The vote is keyed on the authenticated link peer the datagram arrived over,
 //! not on the reporter the body names: the reporter is plaintext the sender
@@ -45,14 +45,20 @@ pub const QUORUM_LINKS: usize = 2;
 /// anchor, not a measurement.
 pub const QUORUM_WINDOW_MS: u64 = 15_000;
 
-/// What one report did to its destination's quorum.
+/// What becomes of the coordinates a node has cached for a destination when a
+/// report says that the path to it is broken. The node looks the destination
+/// up again in every case, and an answer replaces the value whatever it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QuorumVerdict {
-    /// Not enough distinct links yet; `distinct` counts this one.
-    Below { distinct: usize },
-    /// This report completed the quorum. The destination's record is cleared,
-    /// so the next quorum starts from nothing.
-    Reached,
+#[must_use = "the caller changes the cached coordinates as this says"]
+pub enum Broken {
+    /// They go. No lookup vouches for them, and any warm may replace a hint
+    /// anyway.
+    Forget,
+    /// They stay, as a hint a warm may replace: enough links have reported.
+    Demote,
+    /// They stay verified: only `distinct` links have reported, this one
+    /// counted.
+    Keep { distinct: usize },
 }
 
 /// Distinct links seen per destination, each with the instant it was first
@@ -80,13 +86,30 @@ impl<I: Instant> LinkQuorum<I> {
         }
     }
 
-    /// Record that a report naming `dest` arrived over the link to
-    /// `link_peer` at `now`.
+    /// Decide what a report about `dest`, which arrived over the link to
+    /// `link_peer` at `now`, does to the cached coordinates of `dest`.
+    /// `verified` is whether a lookup verified them and that still counts.
+    ///
+    /// The report is unauthenticated, so it may not take away on its own what
+    /// a lookup verified. Only verified coordinates have anything to protect,
+    /// so only a report against them is remembered, which also bounds this by
+    /// the destinations the node has looked up. The report that completes a
+    /// quorum clears the destination's record: the next quorum starts from
+    /// nothing.
     ///
     /// A link already counted for `dest` inside the window does not count
     /// again, and its first-seen time is not refreshed, so one neighbour
     /// repeating itself can neither reach the quorum nor keep a record alive.
-    pub fn record(&mut self, dest: NodeAddr, link_peer: NodeAddr, now: I) -> QuorumVerdict {
+    pub fn broken(
+        &mut self,
+        dest: NodeAddr,
+        link_peer: NodeAddr,
+        verified: bool,
+        now: I,
+    ) -> Broken {
+        if !verified {
+            return Broken::Forget;
+        }
         self.sweep(now);
         let seen = self.seen.entry(dest).or_default();
         seen.retain(|&(_, at)| live(at, now));
@@ -96,9 +119,9 @@ impl<I: Instant> LinkQuorum<I> {
         let distinct = seen.len();
         if distinct >= QUORUM_LINKS {
             self.seen.remove(&dest);
-            QuorumVerdict::Reached
+            Broken::Demote
         } else {
-            QuorumVerdict::Below { distinct }
+            Broken::Keep { distinct }
         }
     }
 

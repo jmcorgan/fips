@@ -94,7 +94,7 @@ async fn twenty_five_forged_frames_on_a_live_peers_index_from_another_address_le
     // Windows has no decrypt worker pool, so it always decrypts inline.
     #[cfg(unix)]
     assert!(
-        nodes[1].node.supervisor.decrypt_workers.is_none(),
+        nodes[1].node.runtime.pools.decrypt().is_none(),
         "precondition: node 1 decrypts inline"
     );
     assert_eq!(
@@ -175,7 +175,11 @@ async fn twenty_five_forged_frames_failing_in_the_decrypt_worker_leave_the_peer_
     let addr0 = *nodes[0].node.node_addr();
     let index = index_at_1(&nodes);
 
-    nodes[1].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+    nodes[1]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
     let offer = nodes[1].node.get_peer(&addr0).unwrap().offer_to_workers();
     nodes[1].node.run_link_outputs(&addr0, offer);
     assert!(
@@ -187,8 +191,9 @@ async fn twenty_five_forged_frames_failing_in_the_decrypt_worker_leave_the_peer_
     );
     let mut events = nodes[1]
         .node
-        .decrypt_fallback_rx
-        .take()
+        .runtime
+        .pools
+        .take_events()
         .expect("node 1 holds its worker event receiver");
 
     // All frames are queued on the worker before any report is handled, so
@@ -246,16 +251,17 @@ async fn node_with_tcp() -> Node {
     };
     let mut tcp = TcpTransport::new(TransportId::new(TCP_ID), None, tcp_cfg, tx);
     tcp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
-    node.packet_rx = Some(rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(None, rx);
+    node.supervisor.force(NodeState::Running);
     node
 }
 
 /// The next frame the node's TCP transport delivered.
 async fn next_tcp_packet(node: &mut Node) -> ReceivedPacket {
-    let rx = node.packet_rx.as_mut().expect("packet channel");
+    let rx = node.packet_rx().expect("packet channel");
     let packet = tokio::time::timeout(Duration::from_secs(2), rx.recv())
         .await
         .expect("frame never reached the packet channel")
@@ -273,6 +279,7 @@ async fn twenty_five_forged_frames_on_a_second_tcp_connection_leave_a_tcp_held_p
 
     let mut node = node_with_tcp().await;
     let listen = node
+        .runtime
         .transports
         .get(&TransportId::new(TCP_ID))
         .and_then(|t| t.local_addr())
@@ -360,7 +367,7 @@ async fn twenty_five_forged_frames_on_a_second_tcp_connection_leave_a_tcp_held_p
         "frames from a connection no path of the link holds count nothing"
     );
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
     drop(peer_conn);
@@ -421,7 +428,9 @@ async fn a_short_authentic_frame_resets_the_count_on_the_worker_path() {
     let tid = TransportId::new(1);
     let (mut node, peer, index, mut far_side) = promoted_peer_with_the_far_side_session(tid);
     let original = TransportAddr::from_string(PROMOTED_ADDR);
-    node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+    node.runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);
     assert!(
@@ -429,8 +438,9 @@ async fn a_short_authentic_frame_resets_the_count_on_the_worker_path() {
         "precondition: the session is registered with the worker"
     );
     let mut events = node
-        .decrypt_fallback_rx
-        .take()
+        .runtime
+        .pools
+        .take_events()
         .expect("the node holds its worker event receiver");
     for n in 1..=3u64 {
         let frame = forged_frame(index, FIRST_COUNTER + n);

@@ -47,12 +47,15 @@ mod forwarding;
 mod fsp_envelope;
 mod handshake;
 mod handshake_lines;
+mod health;
 mod heartbeat;
+mod held_native;
 mod held_tun;
 mod host_link;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;
+mod late_connect;
 #[cfg(unix)]
 pub(in crate::node) mod link_bench;
 mod link_created_at;
@@ -60,8 +63,11 @@ mod link_dead_floor;
 mod link_index_audit;
 mod link_session_diag;
 mod link_setup_diag;
+mod lookup_answers;
 mod lookup_echo;
 mod lookup_floors;
+mod lookup_sends;
+mod lookup_takers;
 mod mmp_accounting;
 mod mmp_chartests;
 mod msg2_refused_reads;
@@ -111,8 +117,12 @@ mod second_start;
 mod send_report;
 mod session;
 mod session_admission;
+mod session_handshake_size;
 mod session_idle_floor;
+#[cfg(unix)]
+mod session_packets;
 mod session_peer_coords;
+mod session_steps;
 mod settle;
 mod short_plaintext;
 mod silent_backoff;
@@ -208,7 +218,7 @@ pub(super) fn install_connected_udp(
     transport_id: fips_core::transport::TransportId,
 ) {
     let (socket, drain) = connected_pair(transport_id);
-    node.supervisor.watch_socket(socket.watch());
+    node.runtime.transports.watch_socket(socket.watch());
     node.get_peer_mut(addr)
         .expect("peer present")
         .set_connected_udp(socket, drain);

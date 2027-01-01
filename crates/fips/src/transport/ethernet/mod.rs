@@ -190,6 +190,26 @@ impl Binding {
         !tasks.is_empty() && tasks.iter().all(|h| !h.is_finished())
     }
 
+    /// Whether the receive loop of the current binding has ended, or `None`
+    /// with no binding. The receive loop is the first task; the beacon, when
+    /// there is one, comes after it and is not asked about.
+    fn finished(&self) -> Option<bool> {
+        self.tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .first()
+            .map(JoinHandle::is_finished)
+    }
+
+    /// Whether nothing comes in here until the next bind: no receive loop
+    /// runs, or the device it reads from is gone or has been replaced. The
+    /// loop does not end with its device.
+    fn deaf(&self, interface: &str) -> bool {
+        self.finished() != Some(false)
+            || io::interface_index(interface).is_none()
+            || self.device_replaced(interface)
+    }
+
     /// Drop the socket and stop its loops. Idempotent.
     ///
     /// Every lock here ignores poisoning. Declining to abort a task because a
@@ -627,6 +647,15 @@ impl Transport for EthernetTransport {
 
     fn state(&self) -> TransportState {
         self.state
+    }
+
+    /// Whether nothing receives here any more: the binder, which binds again
+    /// when a receive loop ends or its device goes, has itself ended, and so
+    /// has the loop or the device it reads from.
+    fn recv_task_finished(&self) -> Option<bool> {
+        self.binder_task
+            .as_ref()
+            .map(|binder| binder.is_finished() && self.binding.deaf(&self.interface))
     }
 
     fn mtu(&self) -> u16 {
@@ -1658,6 +1687,10 @@ mod frame_tests;
 #[cfg(test)]
 #[path = "tests/mtu.rs"]
 mod mtu_tests;
+
+#[cfg(test)]
+#[path = "tests/exit.rs"]
+mod exit_tests;
 
 #[cfg(test)]
 mod tests {

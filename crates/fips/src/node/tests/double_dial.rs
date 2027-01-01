@@ -52,6 +52,7 @@ fn add_t2(tn: &mut TestNode) -> TransportAddr {
     let addr = add_loopback_alias(&tn.addr, t2());
     let lo = LoopbackTransport::with_mtu(t2(), addr.clone(), 1280, LOOPBACK_REGISTRY.clone());
     tn.node
+        .runtime
         .transports
         .insert(t2(), TransportHandle::Loopback(lo));
     addr

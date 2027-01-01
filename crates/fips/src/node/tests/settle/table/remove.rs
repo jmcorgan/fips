@@ -28,6 +28,7 @@
 use super::super::super::paths::{t2, two_transports};
 use super::*;
 use crate::config::PeerConfig;
+use crate::node::runtime::TransportDropState;
 use crate::peer::LinkOutput;
 use fips_core::proto::path::Input;
 use fips_core::proto::rekey::Teardown;
@@ -96,9 +97,7 @@ fn reconnect_to(nodes: &mut [TestNode], i: usize, j: usize) {
 /// Take off the bootstrap mark [`dirty`] leaves on `peer`'s transport.
 fn unmark_bootstrap(node: &mut Node, peer: &NodeAddr) {
     let transport = current(node, peer).transport;
-    node.supervisor
-        .nostr_rendezvous
-        .remove_bootstrap_transport(&transport);
+    node.runtime.transports.adopted_mut().remove(&transport);
 }
 
 /// Remove `peer` from `node` by `cause`, at the site that takes it.
@@ -259,7 +258,7 @@ fn stated(script: &Script, facts: &Facts) -> Vec<(Row, Outcome)> {
 fn closes_asked(node: &Node, pairs: &[PathRef]) -> Vec<(String, usize)> {
     pairs
         .iter()
-        .filter_map(|to| match node.transports.get(&to.transport) {
+        .filter_map(|to| match node.runtime.transports.get(&to.transport) {
             Some(TransportHandle::Loopback(t)) => Some((
                 named(to),
                 t.closed().iter().filter(|a| **a == to.addr).count(),
@@ -496,7 +495,10 @@ async fn a_test_removal_runs_no_tail() {
 }
 
 /// Remove node 1 by `Dead` with the bootstrap mark kept on its transport,
-/// which nothing else uses: the transport is dropped.
+/// which nothing else uses: the transport is dropped, and its last drop
+/// sample with it. No later tick would sample a transport that is gone, so a
+/// sample left dropping would report local congestion for as long as the node
+/// lives.
 async fn bootstrap_dropped(nodes: &mut [TestNode], unkept: Vec<PathRef>) {
     let b = *nodes[1].node.node_addr();
     let transport = current(&nodes[0].node, &b).transport;
@@ -506,15 +508,27 @@ async fn bootstrap_dropped(nodes: &mut [TestNode], unkept: Vec<PathRef>) {
         bootstrap: true,
         recorded: true,
     };
+    nodes[0].node.runtime.transports.drops_mut().insert(
+        transport,
+        TransportDropState {
+            prev_drops: 1,
+            dropping: true,
+        },
+    );
     removed_as_its_cells_say(nodes, &script).await;
     assert!(
-        !nodes[0].node.transports.contains_key(&transport)
+        !nodes[0].node.runtime.transports.contains_key(&transport)
             && !nodes[0]
                 .node
-                .supervisor
-                .nostr_rendezvous
-                .is_bootstrap_transport(&transport),
+                .runtime
+                .transports
+                .adopted()
+                .contains(&transport),
         "defect: the removal leaves a bootstrap transport no path of any link is on"
+    );
+    assert!(
+        !nodes[0].node.runtime.transports.dropping(),
+        "defect: a dropped bootstrap transport still counts as dropping packets"
     );
 }
 
@@ -673,6 +687,7 @@ async fn ble_mark_after(cause: Cause, on: bool) -> Option<bool> {
     let link = nodes[1].addr.clone();
     nodes[0]
         .node
+        .runtime
         .transports
         .get(&nodes[0].transport_id)
         .expect("precondition: node 0 holds its BLE transport")

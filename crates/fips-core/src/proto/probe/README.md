@@ -3,8 +3,8 @@
 The diagnostic path probe: a four-stage machine (resolve, path,
 session, round-trip time) that an operator starts against a destination
 and that advances one step per receive-loop tick. The fips-mesh crate's
-probe handler feeds it observations and its control socket shows the
-report.
+`node::probes` steps it by what its probe handler observes, and its control
+socket shows the report.
 
 ## Files
 

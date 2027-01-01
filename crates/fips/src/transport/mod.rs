@@ -61,6 +61,8 @@ use ble::DefaultBleTransport;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use ethernet::EthernetTransport;
 use fips_core::identity::NodeAddr;
+/// Defined in fips-core, for the rules there that sort frames by it.
+pub use fips_core::transport::Lane;
 use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
 #[cfg(test)]
 use loopback::LoopbackTransport;
@@ -76,6 +78,7 @@ use tor::control::TorMonitoringInfo;
 use udp::UdpTransport;
 
 pub(crate) mod framing;
+mod pool;
 pub(crate) mod stream;
 
 #[cfg(test)]
@@ -769,10 +772,14 @@ impl DiscoveredPeer {
 // Transport Trait
 // ============================================================================
 
-/// Transport trait defining the interface for transport drivers.
+/// The synchronous half of what a transport offers: its identity, state and
+/// limits, and what it has discovered.
 ///
-/// This is a simplified synchronous trait. Actual implementations would
-/// be async and use channels for event delivery.
+/// Starting, stopping, sending and connecting are async, which this trait
+/// cannot express. They are methods of each transport, reached through
+/// [`TransportHandle`]; `start`, `stop` and `send` here return `NotSupported`
+/// on every transport that opens a socket or a radio. Received frames come
+/// back on the packet channel a transport is made with.
 pub trait Transport {
     /// Get the transport identifier.
     fn transport_id(&self) -> TransportId;
@@ -828,6 +835,34 @@ pub trait Transport {
     fn close_connection(&self, _addr: &TransportAddr) {
         // Default no-op for connectionless transports
     }
+
+    /// Whether the task that listens on this transport has ended by itself:
+    /// the receive loop of a UDP or Ethernet transport, the accept loop of a
+    /// TCP, Tor or BLE one.
+    ///
+    /// - `None`: there is nothing to watch. The transport has no listener (a
+    ///   dial-only kind, or a configuration that accepts nobody), was never
+    ///   started, or has been stopped. This is not an end.
+    /// - `Some(false)`: something still listens, or will again. A transport
+    ///   bound to an interface has a binder that replaces a receive loop when
+    ///   it ends, so a loop its binder will replace is not finished, nor is
+    ///   one waiting for its interface.
+    /// - `Some(true)`: the task ended and nothing here starts it again. A stop
+    ///   takes the task's handle, so it never reads this way. A transport whose
+    ///   binder has ended reads this way too once its interface has gone or
+    ///   been replaced: its receive loop then waits on a socket nothing comes in
+    ///   on, and does not end by itself.
+    ///
+    /// Only the listening task is watched. Not reported: the tasks of one
+    /// connection; the receive threads of peers with a connected UDP socket;
+    /// the Ethernet beacon, the BLE scan and the Tor control-port monitor; the
+    /// macOS BPF reader thread, whose end the binder sees; and a binder that
+    /// ends while its receive loop still reads from the interface, since frames
+    /// arrive until the interface goes.
+    /// Default: `None`.
+    fn recv_task_finished(&self) -> Option<bool> {
+        None
+    }
 }
 
 // ============================================================================
@@ -851,27 +886,6 @@ pub enum ConnectionState {
 }
 
 // ============================================================================
-// Send Lanes
-// ============================================================================
-
-/// Which of a connection's send queues a frame joins.
-///
-/// A transport that queues frames for a writer task keeps path messages
-/// (probes, acks and closes) apart from everything else, so a queue full of
-/// the node's own data cannot refuse them, and its writer sends them first.
-/// The node marks the lane where it knows a frame is a path message; a
-/// transport cannot tell from the ciphertext. Transports that send at once,
-/// with no queue of their own, ignore it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Lane {
-    /// Data and every other link message.
-    #[default]
-    Data,
-    /// Path messages: probes, acks and closes.
-    Path,
-}
-
-// ============================================================================
 // Transport Congestion
 // ============================================================================
 
@@ -884,46 +898,6 @@ pub struct TransportCongestion {
     /// Cumulative packets dropped by kernel/OS before reaching the application.
     /// Monotonically increasing since transport start.
     pub recv_drops: Option<u64>,
-}
-
-// ============================================================================
-// Background Connects
-// ============================================================================
-
-/// What a background connect task yields: the connected stream and the MTU
-/// to use on it.
-pub(crate) type ConnectOutcome = Result<(tokio::net::TcpStream, u16), TransportError>;
-
-/// Take the background connect for `addr` out of `connecting` if its task
-/// has finished, and return what it produced.
-///
-/// Returns `None`, leaving the map untouched, when there is no attempt for
-/// the address or it is still running.
-pub(crate) fn take_finished_connect<E>(
-    connecting: &mut std::collections::HashMap<TransportAddr, E>,
-    addr: &TransportAddr,
-) -> Option<ConnectOutcome>
-where
-    E: AsMut<tokio::task::JoinHandle<ConnectOutcome>>,
-{
-    use futures::FutureExt;
-
-    let task = connecting.get_mut(addr)?.as_mut();
-    if !task.is_finished() {
-        return None;
-    }
-    // Polling a JoinHandle spends the caller's cooperative budget, and with
-    // none left it reads pending even though the task has finished. Poll it
-    // unconstrained, and remove the entry only once its output is in hand,
-    // so a connected stream is never dropped unread.
-    let joined = tokio::task::unconstrained(task).now_or_never()?;
-    connecting.remove(addr);
-    match joined {
-        Ok(outcome) => Some(outcome),
-        Err(e) => Some(Err(TransportError::LinkFailed(format!(
-            "connect task failed: {e}"
-        )))),
-    }
 }
 
 // ============================================================================
@@ -988,6 +962,10 @@ impl TransportHandle {
     }
 
     /// Send data to a remote address asynchronously.
+    ///
+    /// The same as [`send_existing`](Self::send_existing) for every kind: on
+    /// one that has connections, call [`connect`](Self::connect) first and wait
+    /// until [`connection_state`](Self::connection_state) answers `Connected`.
     pub async fn send(&self, addr: &TransportAddr, data: &[u8]) -> Result<usize, TransportError> {
         match self {
             TransportHandle::Udp(t) => t.send_async(addr, data).await,
@@ -1003,17 +981,17 @@ impl TransportHandle {
         }
     }
 
-    /// Send data only over a connection that already exists; never dial.
+    /// Send data only over a connection that already exists.
     ///
-    /// On TCP, Tor and Nym, a background connect that has finished is taken
-    /// into the pool and used; otherwise the call fails at once with
-    /// [`TransportError::NotConnected`] and opens nothing. Connectionless
-    /// transports have no connection to look up and send as
-    /// [`send`](Self::send) does. BLE's send never waits on a connect and is
-    /// used as is.
+    /// On TCP, Tor and Nym, a connection is there to use from the moment a
+    /// background connect has opened it. With no connection the call fails at once
+    /// with [`TransportError::NotConnected`] and opens nothing. BLE answers the
+    /// same when it holds no connection, but also starts a connect in the
+    /// background, so a later send can find one. Connectionless transports
+    /// have no connection to look up and just send.
     ///
-    /// Use this from anything the rx loop awaits: a dial there holds every
-    /// other frame for up to the transport's connect timeout.
+    /// No kind waits for a connect here, so anything the rx loop awaits can
+    /// call this.
     pub async fn send_existing(
         &self,
         addr: &TransportAddr,
@@ -1160,6 +1138,23 @@ impl TransportHandle {
             TransportHandle::Ble(t) => t.state(),
             #[cfg(test)]
             TransportHandle::Loopback(t) => t.state(),
+        }
+    }
+
+    /// Whether the task that listens on this transport has ended by itself.
+    /// See [`Transport::recv_task_finished`] for the three answers.
+    pub fn recv_task_finished(&self) -> Option<bool> {
+        match self {
+            TransportHandle::Udp(t) => t.recv_task_finished(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            TransportHandle::Ethernet(t) => t.recv_task_finished(),
+            TransportHandle::Tcp(t) => t.recv_task_finished(),
+            TransportHandle::Tor(t) => t.recv_task_finished(),
+            TransportHandle::Nym(t) => t.recv_task_finished(),
+            #[cfg(ble_available)]
+            TransportHandle::Ble(t) => t.recv_task_finished(),
+            #[cfg(test)]
+            TransportHandle::Loopback(t) => t.recv_task_finished(),
         }
     }
 
@@ -1422,6 +1417,11 @@ impl TransportHandle {
     /// task to establish the connection. For connectionless transports
     /// (UDP, Ethernet), this is a no-op that returns Ok immediately.
     ///
+    /// A caller that no longer wants the connection closes it, once it has
+    /// opened, with [`close_connection`](Self::close_connection). On TCP, Tor and
+    /// Nym one that nobody asks about or sends on is also closed by a later call
+    /// to the transport, after 30 s, or the connect timeout if that is longer.
+    ///
     /// Poll `connection_state()` to check when the connection is ready.
     pub async fn connect(&self, addr: &TransportAddr) -> Result<(), TransportError> {
         match self {
@@ -1438,9 +1438,13 @@ impl TransportHandle {
         }
     }
 
-    /// Whether a connection to `addr` is already pooled. Changes nothing.
-    /// Connectionless transports have no connection to look up and report
-    /// true. A test hook: this line's node does not ask.
+    /// Whether a connection to `addr` is already pooled: true exactly when
+    /// [`send_existing`](Self::send_existing) would find one there.
+    ///
+    /// Starts nothing, and does not count as asking about a connect, as
+    /// [`connection_state`](Self::connection_state) does. Connectionless
+    /// transports have no connection to look up and report true. A test hook:
+    /// the node does not ask.
     #[cfg(test)]
     pub(crate) async fn has_connection(&self, addr: &TransportAddr) -> bool {
         match self {
@@ -1460,7 +1464,10 @@ impl TransportHandle {
     ///
     /// For connectionless transports, always returns `ConnectionState::Connected`
     /// (they are always "connected"). For connection-oriented transports, returns
-    /// the current state of the background connection attempt.
+    /// the current state of the background connection attempt. A failed one is
+    /// reported once. On TCP, Tor and Nym that includes a connection that has
+    /// opened and was closed by the far end before anyone asked, and `Connecting`
+    /// always means that a connect is running.
     pub fn connection_state(&self, addr: &TransportAddr) -> ConnectionState {
         match self {
             TransportHandle::Udp(_) => ConnectionState::Connected,
@@ -1784,53 +1791,20 @@ pub(crate) fn family_name(addr: SocketAddr) -> &'static str {
 // ============================================================================
 
 #[cfg(test)]
+#[path = "tests/dial.rs"]
+pub(crate) mod test_dial;
+
+#[cfg(test)]
 #[path = "tests/error.rs"]
 mod error_tests;
 
 #[cfg(test)]
+#[path = "tests/exit.rs"]
+mod exit_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A connecting-pool entry holding only its connect task.
-    struct TaskEntry(tokio::task::JoinHandle<ConnectOutcome>);
-
-    impl AsMut<tokio::task::JoinHandle<ConnectOutcome>> for TaskEntry {
-        /// The background connect task.
-        fn as_mut(&mut self) -> &mut tokio::task::JoinHandle<ConnectOutcome> {
-            &mut self.0
-        }
-    }
-
-    /// A finished connect is handed back even when the calling task has
-    /// spent its cooperative budget, which makes a plain poll of the task
-    /// read pending. Losing it there would close a connected stream unseen.
-    #[tokio::test]
-    async fn take_finished_connect_returns_the_outcome_when_the_caller_budget_is_spent() {
-        let addr = TransportAddr::from_socket_addr("192.0.2.1:2121".parse().unwrap());
-        let task = tokio::spawn(async { Err(TransportError::ConnectionRefused) });
-        while !task.is_finished() {
-            tokio::task::yield_now().await;
-        }
-        let mut connecting = std::collections::HashMap::from([(addr.clone(), TaskEntry(task))]);
-
-        for _ in 0..10_000 {
-            if !tokio::task::coop::has_budget_remaining() {
-                break;
-            }
-            tokio::task::consume_budget().await;
-        }
-        assert!(
-            !tokio::task::coop::has_budget_remaining(),
-            "the test runtime must budget this task, or the case is not exercised"
-        );
-
-        let outcome = take_finished_connect(&mut connecting, &addr);
-        assert!(
-            matches!(outcome, Some(Err(TransportError::ConnectionRefused))),
-            "finished connect not returned: {outcome:?}"
-        );
-        assert!(connecting.is_empty());
-    }
 
     /// The resolver's order is not ours: a DNS64 answer sorts the synthesized
     /// AAAA first. A bound socket gets an answer of its own family when there

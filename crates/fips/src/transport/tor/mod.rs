@@ -13,10 +13,11 @@
 //!
 //! ## Architecture
 //!
-//! Like TCP, each peer has its own connection. The transport reuses FMP
-//! stream framing from `transport::framing` and follows the same connection
-//! pool pattern as the TCP transport. Inbound connections arrive via a local
-//! TCP listener that the Tor daemon forwards onion service traffic to.
+//! Like TCP, each peer has its own connection, and FMP frames are recovered from
+//! the stream with `transport::framing`. Which connections may join, which one an
+//! address stands for and how long each is kept is decided in
+//! `fips_core::transport::stream::table`, as for TCP. Inbound connections arrive
+//! via a local TCP listener that the Tor daemon forwards onion service traffic to.
 
 pub mod control;
 pub mod stats;
@@ -29,22 +30,20 @@ use super::{
     TransportType,
 };
 use crate::config::TorConfig;
-use crate::transport::socks5::{
-    ConnectingEntry, ConnectingPool, DialError, PATH_QUEUE_DEPTH, ProxiedConnection, ProxiedPool,
-    SEND_QUEUE_DEPTH, Socks5Auth, Socks5Dialer, SocksTarget, existing_sender, poll_connecting,
-    proxied_receive_loop, proxied_send_loop,
-};
-use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
-use crate::transport::tcp::{INBOUND_FIRST_FRAME_TIMEOUT, INBOUND_IDLE_TIMEOUT, InboundDeadline};
+#[cfg(test)]
+use crate::transport::pool::Connection;
+use crate::transport::pool::{Closing, Pool, Shared, stop_writers};
+use crate::transport::socks5::{self, DialError, Proxied, Socks5Auth, Socks5Dialer, SocksTarget};
 use crate::utils::accept;
 use control::{ControlAuth, TorControlClient, TorMonitoringInfo};
+use fips_core::transport::stream::table::{ConnId, Limits, Refused, Unsent};
+use fips_core::transport::stream::{InboundDeadline, PoolKey, unasked_timeout};
 use fips_core::transport::{TransportAddr, TransportId};
 use stats::TorStats;
 
 use socket2::TcpKeepalive;
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -101,21 +100,6 @@ fn parse_tor_addr(addr: &TransportAddr) -> Result<SocksTarget, TransportError> {
 }
 
 // ============================================================================
-// Connection Pool
-// ============================================================================
-
-/// Direction of a pooled Tor connection, used to drive separate
-/// `pool_inbound` / `pool_outbound` accounting for the
-/// `max_inbound_connections` admission cap on the onion-service side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Direction {
-    /// Inbound — accepted by the onion service listener.
-    Inbound,
-    /// Outbound — initiated via SOCKS5 connect to a remote onion.
-    Outbound,
-}
-
-// ============================================================================
 // Tor Transport
 // ============================================================================
 
@@ -135,17 +119,13 @@ pub struct TorTransport {
     config: TorConfig,
     /// Current state.
     state: TransportState,
-    /// Connection pool: addr -> per-connection state.
-    pool: ProxiedPool<Direction>,
-    /// Pending connection attempts: addr -> background connect task.
-    connecting: ConnectingPool,
+    /// The established connections, the pending connection attempts and the
+    /// closed connections whose writer has not ended.
+    pool: Arc<Pool>,
     /// Channel for delivering received packets to Node.
     packet_tx: PacketTx,
     /// Transport statistics.
     stats: Arc<TorStats>,
-    /// Writers of deliberately closed connections still finishing their
-    /// queues, which `stop_async` must also stop.
-    draining: DrainingWriters,
     /// Accept loop task handle (active when onion service is running).
     accept_task: Option<JoinHandle<()>>,
     /// Onion service hostname (e.g., "abcdef...xyz.onion").
@@ -157,13 +137,10 @@ pub struct TorTransport {
     cached_monitoring: Arc<std::sync::RwLock<Option<TorMonitoringInfo>>>,
     /// Background monitoring task handle.
     monitoring_task: Option<JoinHandle<()>>,
-    /// Longest wait for each complete inbound onion frame after the first.
-    /// Defaults to `INBOUND_IDLE_TIMEOUT`; the node sets it from its
+    /// Longest wait for each complete inbound onion frame. The first one's is
+    /// overridable only from tests; the node sets the later ones' from its
     /// liveness timers.
-    idle_timeout: Duration,
-    /// Deadline from accept to the first complete inbound onion frame.
-    /// Defaults to `INBOUND_FIRST_FRAME_TIMEOUT`; overridable only from tests.
-    first_frame_timeout: Duration,
+    deadline: InboundDeadline,
 }
 
 impl TorTransport {
@@ -174,23 +151,21 @@ impl TorTransport {
         config: TorConfig,
         packet_tx: PacketTx,
     ) -> Self {
+        let stats = Arc::new(TorStats::new());
         Self {
             transport_id,
             name,
             config,
             state: TransportState::Configured,
-            pool: Arc::new(Mutex::new(HashMap::new())),
-            connecting: Arc::new(Mutex::new(HashMap::new())),
+            pool: Arc::new(Pool::new(stats.clone())),
             packet_tx,
-            stats: Arc::new(TorStats::new()),
-            draining: DrainingWriters::default(),
+            stats,
             accept_task: None,
             onion_address: None,
             control_client: None,
             cached_monitoring: Arc::new(std::sync::RwLock::new(None)),
             monitoring_task: None,
-            idle_timeout: INBOUND_IDLE_TIMEOUT,
-            first_frame_timeout: INBOUND_FIRST_FRAME_TIMEOUT,
+            deadline: InboundDeadline::default(),
         }
     }
 
@@ -202,24 +177,24 @@ impl TorTransport {
     /// drops a connection carrying a link the node would keep. Takes effect
     /// at the next `start_async()`.
     pub fn set_inbound_idle_timeout(&mut self, d: Duration) {
-        self.idle_timeout = d;
+        self.deadline.idle = d;
     }
 
     /// The inbound idle deadline the onion accept loop will use.
     #[cfg(test)]
     pub(crate) fn inbound_idle_timeout(&self) -> Duration {
-        self.idle_timeout
+        self.deadline.idle
     }
 
     /// Override the onion listener's accept-to-first-frame deadline.
     ///
-    /// Test-only, as `TcpTransport::set_first_frame_timeout` is: the accept
-    /// loop reads this field when `start_async()` builds its deadline, so
+    /// Test-only, as `TcpTransport::set_first_frame_timeout` is:
+    /// `start_async()` reads this field when it sets the limits of the pool, so
     /// there is no other way to drive the deadline at a duration a unit test
     /// can wait for.
     #[cfg(test)]
     pub(crate) fn set_first_frame_timeout(&mut self, d: Duration) {
-        self.first_frame_timeout = d;
+        self.deadline.first_frame = d;
     }
 
     /// Get the instance name (if configured as a named instance).
@@ -240,14 +215,6 @@ impl TorTransport {
     /// Get the transport statistics.
     pub fn stats(&self) -> &Arc<TorStats> {
         &self.stats
-    }
-
-    /// Whether the pool holds a connection to `addr`. Reads only: no
-    /// background connect is started or promoted, and the pool lock is
-    /// awaited rather than tried. A test hook: this line's node does not ask.
-    #[cfg(test)]
-    pub(crate) async fn has_connection(&self, addr: &TransportAddr) -> bool {
-        self.pool.lock().await.contains_key(addr)
     }
 
     /// Get the cached Tor daemon monitoring info (if available).
@@ -273,6 +240,16 @@ impl TorTransport {
         }
 
         self.state = TransportState::Starting;
+
+        let connect_timeout = Duration::from_millis(self.config.connect_timeout_ms());
+        self.pool.lock().set_limits(Limits {
+            inbound: self.config.max_inbound_connections(),
+            // Every onion connection comes from the Tor daemon, whoever is behind
+            // it, so a limit for each source would be one for the whole service.
+            per_source: None,
+            deadline: self.deadline,
+            unasked: unasked_timeout(connect_timeout),
+        });
 
         // Validate SOCKS5 address format (all modes need it for outbound)
         let socks5_addr = self.config.socks5_addr().to_string();
@@ -409,33 +386,8 @@ impl TorTransport {
             "Directory-mode onion service active"
         );
 
-        // Spawn accept loop (same as control_port mode)
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let pool = self.pool.clone();
-        let mtu = self.config.mtu();
-        let max_inbound = self.config.max_inbound_connections();
-        let stats = self.stats.clone();
-        let deadline = InboundDeadline {
-            first_frame: self.first_frame_timeout,
-            idle: self.idle_timeout,
-        };
-
-        let accept_handle = tokio::spawn(async move {
-            tor_accept_loop(
-                listener,
-                transport_id,
-                packet_tx,
-                pool,
-                mtu,
-                max_inbound,
-                deadline,
-                stats,
-            )
-            .await;
-        });
-
-        self.accept_task = Some(accept_handle);
+        let accept_loop = tor_accept_loop(listener, local_addr, self.config.mtu(), self.proxied());
+        self.accept_task = Some(tokio::spawn(accept_loop));
         self.state = TransportState::Up;
 
         // Optionally connect to control port for monitoring (non-fatal)
@@ -539,43 +491,38 @@ impl TorTransport {
         self.control_client = None;
         self.onion_address = None;
 
+        // The accept loop has ended, so nothing joins once these are out.
+        let (dials, conns, closing) = {
+            let mut shared = self.pool.lock();
+            (shared.drain_dials(), shared.drain(), shared.drain_closing())
+        };
+
         // Abort pending connection attempts
-        let mut connecting = self.connecting.lock().await;
-        for (addr, entry) in connecting.drain() {
-            entry.task.abort();
+        for (addr, task) in dials {
+            if !node_fault!(StopLeavesDials) {
+                task.abort();
+            }
             debug!(
                 transport_id = %self.transport_id,
                 remote_addr = %addr,
                 "Tor connect aborted (transport stopping)"
             );
         }
-        drop(connecting);
 
-        // Close all connections. The receive-loop cleanup would
-        // normally decrement pool_inbound / pool_outbound, but
-        // aborting the task skips that path; decrement explicitly
-        // here using the direction we stored on the connection record.
-        let mut pool = self.pool.lock().await;
-        for (addr, conn) in pool.drain() {
-            conn.recv_task.abort();
-            conn.send_task.abort();
-            let _ = conn.recv_task.await;
-            match conn.meta {
-                Direction::Inbound => self.stats.record_pool_inbound_removed(),
-                Direction::Outbound => self.stats.record_pool_outbound_removed(),
-            }
+        // Close all established connections.
+        for mut left in conns {
+            left.abort();
+            let _ = (&mut left.conn.recv_task).await;
+            let key = &left.closed.entry.key;
             debug!(
                 transport_id = %self.transport_id,
-                remote_addr = %addr,
-                direction = ?conn.meta,
+                remote_addr = %key.remote,
+                direction = ?key.direction(),
                 "Tor connection closed (transport stopping)"
             );
         }
-        drop(pool);
 
-        // Writers of connections closed before the stop are out of the pool,
-        // so the loop above does not reach them.
-        self.draining.stop().await;
+        stop_writers(closing).await;
 
         self.state = TransportState::Down;
 
@@ -719,46 +666,26 @@ impl TorTransport {
         self.monitoring_task = Some(handle);
     }
 
-    /// Send a packet asynchronously.
+    /// Send a packet asynchronously, over a connection that already exists.
     ///
-    /// If no connection exists to the given address, performs connect-on-send:
-    /// establishes a new connection through the SOCKS5 proxy, configures
-    /// socket options, splits the stream, spawns a receive task, and stores
-    /// the connection in the pool.
+    /// Never dials: open the connection with
+    /// [`connect_async`](Self::connect_async) and wait until
+    /// [`connection_state_sync`](Self::connection_state_sync) answers
+    /// `Connected`. The same as [`send_existing`](Self::send_existing).
     pub async fn send_async(
         &self,
         addr: &TransportAddr,
         data: &[u8],
     ) -> Result<usize, TransportError> {
-        if !self.state.is_operational() {
-            return Err(TransportError::NotStarted);
-        }
-        self.check_mtu(data)?;
-
-        // Get or create connection
-        let send_tx = {
-            let pool = self.pool.lock().await;
-            pool.get(addr).map(|c| c.send_tx.clone())
-        };
-
-        let send_tx = match send_tx {
-            Some(tx) => tx,
-            None => {
-                // Connect-on-send
-                self.connect(addr).await?
-            }
-        };
-
-        self.enqueue(addr, Lane::Data, &send_tx, data)
+        self.send_existing(addr, data).await
     }
 
     /// Send a packet only over a connection that already exists.
     ///
-    /// Uses the pooled connection for `addr`, or one a finished background
-    /// connect has produced, which it moves into the pool. Never dials: with
-    /// neither, it fails at once with [`TransportError::NotConnected`]. Like
-    /// `send_async`, it only queues the frame for the connection's writer
-    /// task and never awaits the wire.
+    /// Uses the pooled connection for `addr`, which one that a background connect
+    /// has opened is from that moment on. Never dials: with none, it fails at once
+    /// with [`TransportError::NotConnected`]. It only queues the frame for the
+    /// connection's writer task and never awaits the wire.
     pub async fn send_existing(
         &self,
         addr: &TransportAddr,
@@ -785,14 +712,68 @@ impl TorTransport {
         } else {
             lane
         };
-        let send_tx = existing_sender(&self.pool, &self.connecting, addr, lane, |stream, mtu| {
-            let conn = self.outbound_connection(addr, stream, mtu);
-            self.record_promoted(addr);
-            conn
+        let frame = data.to_vec();
+        match socks5::send(self.pool(), addr, lane, frame) {
+            // The byte count is what was queued; bytes on the wire are recorded
+            // by the writer task.
+            Ok(()) => Ok(data.len()),
+            Err(Unsent::NotConnected) => Err(TransportError::NotConnected),
+            // Waiting for a place would block the caller on a peer that has
+            // stopped reading.
+            Err(Unsent::Full { depth }) => {
+                self.stats.record_send_error();
+                debug!(
+                    transport_id = %self.transport_id,
+                    remote_addr = %addr,
+                    lane = ?lane,
+                    depth,
+                    "Tor outbound queue full; peer is not draining"
+                );
+                Err(TransportError::SendFailed(
+                    "outbound queue full: peer not draining".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Whether the pool holds a connection to `addr`: true exactly when
+    /// [`send_existing`](Self::send_existing) finds one there.
+    ///
+    /// A connection that a background connect has opened is in the pool from then
+    /// on, so this reports it before anyone has asked how the connect stands.
+    /// Starts nothing, and does not count as asking how a connect stands: like any
+    /// call it first drops what nobody has asked about for too long, as
+    /// [`connect_async`](Self::connect_async) says, and a connection only this has
+    /// seen is among that.
+    ///
+    /// A test hook: the node does not ask.
+    #[cfg(test)]
+    pub(crate) async fn has_connection(&self, addr: &TransportAddr) -> bool {
+        self.pool().find(addr).is_some()
+    }
+
+    /// The pool, for anything the node wants of it. First closes the connections
+    /// that nobody has asked about for too long.
+    fn pool(&self) -> MutexGuard<'_, Shared> {
+        self.pool.tidied(|left| {
+            debug!(
+                transport_id = %self.transport_id,
+                remote_addr = %left.closed.entry.key.remote,
+                "Tor connection closed (nobody asked for it)"
+            );
         })
-        .await
-        .ok_or(TransportError::NotConnected)?;
-        self.enqueue(addr, lane, &send_tx, data)
+    }
+
+    /// What the connections of this transport have in common.
+    fn proxied(&self) -> Proxied<TorStats> {
+        Proxied {
+            label: "Tor",
+            transport_id: self.transport_id,
+            packet_tx: self.packet_tx.clone(),
+            pool: self.pool.clone(),
+            stats: self.stats.clone(),
+            stopped: receive_loop_stopped,
+        }
     }
 
     /// Reject a packet larger than the transport MTU before queueing it.
@@ -807,424 +788,75 @@ impl TorTransport {
         Ok(())
     }
 
-    /// Queue one packet for the writer task of the connection to `addr`, in
-    /// `send_tx`, its queue for `lane`.
-    fn enqueue(
-        &self,
-        addr: &TransportAddr,
-        lane: Lane,
-        send_tx: &tokio::sync::mpsc::Sender<Vec<u8>>,
-        data: &[u8],
-    ) -> Result<usize, TransportError> {
-        // Queue the frame for the connection's writer task. `try_send`, not
-        // `send`: awaiting a full queue would reinstate the block this removes
-        // one level up. The byte count is what was queued; bytes on the wire
-        // are recorded by the writer task.
-        match send_tx.try_send(data.to_vec()) {
-            Ok(()) => Ok(data.len()),
-            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                self.stats.record_send_error();
-                debug!(
-                    transport_id = %self.transport_id,
-                    remote_addr = %addr,
-                    lane = ?lane,
-                    depth = send_tx.max_capacity(),
-                    "Tor outbound queue full; peer is not draining"
-                );
-                Err(TransportError::SendFailed(
-                    "outbound queue full: peer not draining".to_string(),
-                ))
-            }
-            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-                self.stats.record_send_error();
-                Err(TransportError::SendFailed(
-                    "connection writer gone".to_string(),
-                ))
-            }
-        }
-    }
-
-    /// Establish a new connection through the SOCKS5 proxy.
-    ///
-    /// Performs SOCKS5 CONNECT to the target via the proxy, configures
-    /// socket options, splits the stream, spawns a receive task, and
-    /// stores in the pool.
-    async fn connect(
-        &self,
-        addr: &TransportAddr,
-    ) -> Result<tokio::sync::mpsc::Sender<Vec<u8>>, TransportError> {
-        let tor_addr = parse_tor_addr(addr)?;
-        let proxy_addr = self.config.socks5_addr();
-        let timeout_ms = self.config.connect_timeout_ms();
-
-        debug!(
-            transport_id = %self.transport_id,
-            remote_addr = %addr,
-            proxy = %proxy_addr,
-            timeout_secs = timeout_ms / 1000,
-            "Connecting via Tor SOCKS5"
-        );
-
-        // SOCKS5 CONNECT through proxy with timeout.
-        // Uses username/password auth for stream isolation: each destination
-        // gets its own Tor circuit via IsolateSOCKSAuth. The credentials are
-        // not verified by Tor — they serve purely as circuit isolation keys.
-        let dialer = Socks5Dialer {
-            proxy_addr: proxy_addr.to_string(),
-            connect_timeout: Duration::from_millis(timeout_ms),
-            auth: Socks5Auth::Password {
-                username: "fips".to_string(),
-                password: addr.to_string(),
-            },
-        };
-
-        let connect_start = Instant::now();
-        let stream = match dialer.dial(&tor_addr).await {
-            Ok(stream) => stream,
-            Err(DialError::Socks(e)) => {
-                // A SOCKS5 REP=0x05 reply is a genuine connection refusal;
-                // every other failure mode (unreachable proxy, ruleset,
-                // protocol/parse, I/O) is a generic SOCKS5 error.
-                if matches!(e, tokio_socks::Error::ConnectionRefused) {
-                    self.stats.record_connect_refused();
-                } else {
-                    self.stats.record_socks5_error();
-                }
-                warn!(
-                    transport_id = %self.transport_id,
-                    remote_addr = %addr,
-                    error = %e,
-                    elapsed_secs = connect_start.elapsed().as_secs(),
-                    "Tor SOCKS5 connection failed"
-                );
-                return Err(TransportError::ConnectionRefused);
-            }
-            Err(DialError::Timeout) => {
-                self.stats.record_connect_timeout();
-                warn!(
-                    transport_id = %self.transport_id,
-                    remote_addr = %addr,
-                    timeout_secs = timeout_ms / 1000,
-                    "Tor SOCKS5 connection timed out"
-                );
-                return Err(TransportError::Timeout);
-            }
-            Err(DialError::Setup(e)) => return Err(e),
-        };
-
-        // Split and spawn receive task
-        let (read_half, write_half) = stream.into_split();
-
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let pool = self.pool.clone();
-        let recv_stats = self.stats.clone();
-        let remote_addr = addr.clone();
-        let mtu = self.config.mtu();
-        let id = next_conn_id();
-
-        let recv_task = tokio::spawn(async move {
-            tor_receive_loop(
-                read_half,
-                transport_id,
-                remote_addr.clone(),
-                id,
-                packet_tx,
-                pool,
-                recv_stats,
-                Direction::Outbound,
-                // An outbound connection holds no capped inbound slot and is
-                // not gated on an accept-loop insert.
-                None,
-                None,
-            )
-            .await;
-        });
-
-        let (send_tx, send_rx) = tokio::sync::mpsc::channel(SEND_QUEUE_DEPTH);
-        let (path_tx, path_rx) = tokio::sync::mpsc::channel(PATH_QUEUE_DEPTH);
-        let send_task = tokio::spawn(proxied_send_loop(
-            write_half,
-            path_rx,
-            send_rx,
-            transport_id,
-            addr.clone(),
-            id,
-            self.pool.clone(),
-            self.stats.clone(),
-            "Tor",
-            |stats: &TorStats, meta: &Direction| match meta {
-                Direction::Inbound => stats.record_pool_inbound_removed(),
-                Direction::Outbound => stats.record_pool_outbound_removed(),
-            },
-        ));
-
-        let conn = ProxiedConnection {
-            send_tx: send_tx.clone(),
-            path_tx,
-            send_task,
-            recv_task,
-            mtu,
-            established_at: Instant::now(),
-            meta: Direction::Outbound,
-            id,
-        };
-
-        let mut pool = self.pool.lock().await;
-        pool.insert(addr.clone(), conn);
-
-        self.stats.record_connection_established();
-        self.stats.record_pool_outbound_added();
-
-        info!(
-            transport_id = %self.transport_id,
-            remote_addr = %addr,
-            elapsed_secs = connect_start.elapsed().as_secs(),
-            "Tor circuit established via SOCKS5"
-        );
-
-        Ok(send_tx)
-    }
-
     /// Initiate a non-blocking connection to a remote address.
     ///
-    /// Spawns a background task that performs SOCKS5 connect with timeout,
-    /// configures socket options, and returns the configured stream. The
-    /// connection becomes available for `send_async()` once the task
-    /// completes successfully.
+    /// Spawns a background task that performs SOCKS5 connect with timeout and
+    /// configures socket options. The connection is in the pool, and
+    /// `send_async()` finds it, as soon as it has opened. Does nothing if there is
+    /// a connection to `addr` or one is being opened; an earlier connect that
+    /// failed does not stand in the way.
     ///
-    /// Poll `connection_state_sync()` to check progress.
+    /// Poll `connection_state_sync()` to check progress. What came of the connect,
+    /// a connection or the reason there is none, is dropped by the next call to the
+    /// transport if nobody has asked, or sent on the connection, for the connect
+    /// timeout, or for 30 s if that is longer. A connection dropped is closed.
     pub async fn connect_async(&self, addr: &TransportAddr) -> Result<(), TransportError> {
         if !self.state.is_operational() {
             return Err(TransportError::NotStarted);
         }
 
-        // Already established?
-        {
-            let pool = self.pool.lock().await;
-            if pool.contains_key(addr) {
-                return Ok(());
-            }
-        }
-
-        // Already connecting?
-        {
-            let connecting = self.connecting.lock().await;
-            if connecting.contains_key(addr) {
-                return Ok(());
-            }
-        }
-
-        let tor_addr = parse_tor_addr(addr)?;
-        let proxy_addr = self.config.socks5_addr().to_string();
-        let timeout_ms = self.config.connect_timeout_ms();
-        let transport_id = self.transport_id;
-        let remote_addr = addr.clone();
-        let config = self.config.clone();
-        let stats = self.stats.clone();
-
-        debug!(
-            transport_id = %transport_id,
-            remote_addr = %remote_addr,
-            timeout_ms,
-            "Initiating background Tor SOCKS5 connect"
-        );
-
-        // Stream isolation key for this destination
-        let isolation_key = addr.to_string();
-
-        let task = tokio::spawn(async move {
-            // SOCKS5 CONNECT through proxy with timeout.
-            // Uses username/password auth for stream isolation (see connect()).
+        let target = parse_tor_addr(addr)?;
+        self.pool().dial(addr, |id| {
+            let timeout_ms = self.config.connect_timeout_ms();
+            debug!(
+                transport_id = %self.transport_id,
+                remote_addr = %addr,
+                timeout_ms,
+                "Initiating background Tor SOCKS5 connect"
+            );
+            // Username/password auth isolates streams: each destination gets its
+            // own Tor circuit via IsolateSOCKSAuth. The credentials are not
+            // verified by Tor — they serve purely as circuit isolation keys.
             let dialer = Socks5Dialer {
-                proxy_addr,
+                proxy_addr: self.config.socks5_addr().to_string(),
                 connect_timeout: Duration::from_millis(timeout_ms),
                 auth: Socks5Auth::Password {
                     username: "fips".to_string(),
-                    password: isolation_key,
+                    password: addr.to_string(),
                 },
             };
-
-            let stream = match dialer.dial(&tor_addr).await {
-                Ok(stream) => stream,
-                Err(DialError::Socks(e)) => {
-                    // Mirror the synchronous path: count a genuine REP=0x05
-                    // refusal precisely, everything else as a SOCKS5 error.
-                    if matches!(e, tokio_socks::Error::ConnectionRefused) {
-                        stats.record_connect_refused();
-                    } else {
-                        stats.record_socks5_error();
-                    }
-                    debug!(
-                        transport_id = %transport_id,
-                        remote_addr = %remote_addr,
-                        error = %e,
-                        "Background Tor SOCKS5 connect failed"
-                    );
-                    return Err(TransportError::ConnectionRefused);
-                }
-                Err(DialError::Timeout) => {
-                    stats.record_connect_timeout();
-                    debug!(
-                        transport_id = %transport_id,
-                        remote_addr = %remote_addr,
-                        "Background Tor SOCKS5 connect timed out"
-                    );
-                    return Err(TransportError::Timeout);
-                }
-                Err(DialError::Setup(e)) => return Err(e),
-            };
-
-            let mtu = config.mtu();
-
-            Ok((stream, mtu))
+            let mtu = self.config.mtu();
+            tokio::spawn(dial(self.proxied(), id, addr.clone(), dialer, target, mtu))
         });
-
-        let mut connecting = self.connecting.lock().await;
-        connecting.insert(addr.clone(), ConnectingEntry { task });
-
         Ok(())
     }
 
     /// Query the state of a connection to a remote address.
     ///
-    /// Checks both established and connecting pools. If a background
-    /// connect task has completed, promotes it to the established pool
-    /// (spawning a receive loop) or reports the failure.
+    /// Checks both the established connections and the running connects. If the
+    /// last background connect has failed, reports that, once. The same if it
+    /// opened a connection that the far end has closed before anyone asked.
     ///
-    /// This method is synchronous but uses `try_lock` internally.
-    /// Returns `ConnectionState::Connecting` if locks can't be acquired.
+    /// Whoever is told `Connected` has the connection to use and to close: from
+    /// then on it stays until one end closes it.
+    ///
+    /// `ConnectionState::Connecting` always means that a connect is running: a
+    /// call that finds the pool in use blocks for the moment it is, which is
+    /// never the length of an I/O.
     pub fn connection_state_sync(&self, addr: &TransportAddr) -> ConnectionState {
-        poll_connecting(&self.pool, &self.connecting, addr, |stream, mtu| {
-            self.promote_connection(addr, stream, mtu)
-        })
-    }
-
-    /// Promote a completed background connection to the established pool.
-    ///
-    /// Splits the stream, spawns a receive loop, and inserts into the pool.
-    /// Called from `connection_state_sync()` when a background task completes.
-    fn promote_connection(&self, addr: &TransportAddr, stream: TcpStream, mtu: u16) {
-        let conn = self.outbound_connection(addr, stream, mtu);
-
-        // Use try_lock since we're in a sync context and the pool
-        // should be available (connection_state_sync already checked it)
-        if let Ok(mut pool) = self.pool.try_lock() {
-            pool.insert(addr.clone(), conn);
-            self.record_promoted(addr);
-        } else {
-            // Pool locked — abort the recv task, connection will be retried
-            conn.recv_task.abort();
-            conn.send_task.abort();
-            warn!(
-                transport_id = %self.transport_id,
-                remote_addr = %addr,
-                "Failed to promote Tor connection (pool locked)"
-            );
-        }
-    }
-
-    /// Build the pool entry for a finished background connect: split the
-    /// stream and spawn its receive loop and writer task.
-    fn outbound_connection(
-        &self,
-        addr: &TransportAddr,
-        stream: TcpStream,
-        mtu: u16,
-    ) -> ProxiedConnection<Direction> {
-        let (read_half, write_half) = stream.into_split();
-
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let pool = self.pool.clone();
-        let recv_stats = self.stats.clone();
-        let remote_addr = addr.clone();
-        let id = next_conn_id();
-
-        let recv_task = tokio::spawn(async move {
-            tor_receive_loop(
-                read_half,
-                transport_id,
-                remote_addr.clone(),
-                id,
-                packet_tx,
-                pool,
-                recv_stats,
-                Direction::Outbound,
-                // An outbound connection holds no capped inbound slot and is
-                // not gated on an accept-loop insert.
-                None,
-                None,
-            )
-            .await;
-        });
-
-        let (send_tx, send_rx) = tokio::sync::mpsc::channel(SEND_QUEUE_DEPTH);
-        let (path_tx, path_rx) = tokio::sync::mpsc::channel(PATH_QUEUE_DEPTH);
-        let send_task = tokio::spawn(proxied_send_loop(
-            write_half,
-            path_rx,
-            send_rx,
-            transport_id,
-            addr.clone(),
-            id,
-            self.pool.clone(),
-            self.stats.clone(),
-            "Tor",
-            |stats: &TorStats, meta: &Direction| match meta {
-                Direction::Inbound => stats.record_pool_inbound_removed(),
-                Direction::Outbound => stats.record_pool_outbound_removed(),
-            },
-        ));
-
-        ProxiedConnection {
-            send_tx,
-            path_tx,
-            send_task,
-            recv_task,
-            mtu,
-            established_at: Instant::now(),
-            meta: Direction::Outbound,
-            id,
-        }
-    }
-
-    /// Count and log a background connection that has entered the pool.
-    fn record_promoted(&self, addr: &TransportAddr) {
-        self.stats.record_connection_established();
-        self.stats.record_pool_outbound_added();
-        debug!(
-            transport_id = %self.transport_id,
-            remote_addr = %addr,
-            "Tor connection established (background connect)"
-        );
+        self.pool().ask(addr)
     }
 
     /// Close a specific connection asynchronously.
     ///
     /// Aborts the receive task and lets the writer finish the frames already
-    /// queued, within [`WRITER_DRAIN_TIMEOUT`], without waiting for it.
+    /// queued, within the time the table gives it, without waiting for it.
     /// Stopping the transport ends a writer still draining. This mirrors
     /// `TcpTransport::close_connection_async`.
     pub async fn close_connection_async(&self, addr: &TransportAddr) {
-        let mut pool = self.pool.lock().await;
-        if let Some(conn) = pool.remove(addr) {
-            let ProxiedConnection {
-                send_tx,
-                path_tx,
-                send_task,
-                recv_task,
-                meta,
-                ..
-            } = conn;
-            drop(send_tx);
-            drop(path_tx);
+        let closing = self.pool().begin_close(&self.pool, addr);
+        if let Some(Closing { recv_task, .. }) = closing {
             recv_task.abort();
-            self.draining.drain(send_task, WRITER_DRAIN_TIMEOUT);
-            match meta {
-                Direction::Inbound => self.stats.record_pool_inbound_removed(),
-                Direction::Outbound => self.stats.record_pool_outbound_removed(),
-            }
             debug!(
                 transport_id = %self.transport_id,
                 remote_addr = %addr,
@@ -1245,23 +877,16 @@ impl TorTransport {
         remote: &TransportAddr,
     ) -> tokio::sync::oneshot::Receiver<()> {
         let (guard_tx, guard_rx) = tokio::sync::oneshot::channel::<()>();
-        self.pool.lock().await.insert(
-            remote.clone(),
-            ProxiedConnection {
-                send_tx: tokio::sync::mpsc::channel(1).0,
-                path_tx: tokio::sync::mpsc::channel(1).0,
-                send_task: tokio::spawn(async move {
-                    let _guard = guard_tx;
-                    std::future::pending::<()>().await
-                }),
-                recv_task: tokio::spawn(std::future::pending::<()>()),
-                mtu: 1400,
-                established_at: Instant::now(),
-                meta: Direction::Outbound,
-                id: next_conn_id(),
-            },
-        );
-        self.stats.record_pool_outbound_added();
+        let key = PoolKey::outbound(remote.clone());
+        self.pool.lock().join(key, None, |_| Connection {
+            wake: Arc::default(),
+            send_task: tokio::spawn(async move {
+                let _guard = guard_tx;
+                std::future::pending::<()>().await
+            }),
+            recv_task: tokio::spawn(std::future::pending::<()>()),
+            mtu: 1400,
+        });
         guard_rx
     }
 }
@@ -1277,6 +902,12 @@ impl Transport for TorTransport {
 
     fn state(&self) -> TransportState {
         self.state
+    }
+
+    /// Whether the accept loop has ended by itself; only `directory` mode has
+    /// one.
+    fn recv_task_finished(&self) -> Option<bool> {
+        self.accept_task.as_ref().map(JoinHandle::is_finished)
     }
 
     fn mtu(&self) -> u16 {
@@ -1315,58 +946,74 @@ impl Transport for TorTransport {
 }
 
 // ============================================================================
-// Receive Loop (per-connection)
+// Dialling
 // ============================================================================
 
-/// Per-connection Tor receive loop.
-///
-/// Thin wrapper over the shared `proxied_receive_loop`. The teardown hook
-/// decrements the direction-specific `pool_inbound` / `pool_outbound` counter
-/// using the metadata on the removed pool entry, conditional on this loop
-/// actually removing it (so a concurrent close/stop never drives the counter
-/// below zero). `direction` is retained for the terminal "receive loop
-/// stopped" debug field the shared loop deliberately leaves to each transport.
-///
-/// `deadline` is `Some` for an inbound connection, which holds a capped pool
-/// slot from the moment it is accepted, and `None` for an outbound one,
-/// which holds no such slot. `ready_rx`, when present, is the
-/// accept loop's readiness barrier: the loop must not run its cleanup before
-/// the accept loop has inserted the pool entry and bumped its counter.
-#[allow(clippy::too_many_arguments)]
-async fn tor_receive_loop(
-    reader: tokio::net::tcp::OwnedReadHalf,
-    transport_id: TransportId,
-    remote_addr: TransportAddr,
+/// The task of dial `id`, which opens a connection to `remote`, that is to
+/// `target`, through the proxy, and reports what it came to.
+async fn dial(
+    of: Proxied<TorStats>,
     id: ConnId,
-    packet_tx: PacketTx,
-    pool: ProxiedPool<Direction>,
-    stats: Arc<TorStats>,
-    direction: Direction,
-    deadline: Option<InboundDeadline>,
-    ready_rx: Option<tokio::sync::oneshot::Receiver<()>>,
+    remote: TransportAddr,
+    dialer: Socks5Dialer,
+    target: SocksTarget,
+    mtu: u16,
 ) {
-    proxied_receive_loop(
-        reader,
-        transport_id,
-        remote_addr.clone(),
-        id,
-        packet_tx,
-        pool,
-        stats,
-        "Tor",
-        deadline,
-        ready_rx,
-        |stats, meta| match meta {
-            Direction::Inbound => stats.record_pool_inbound_removed(),
-            Direction::Outbound => stats.record_pool_outbound_removed(),
-        },
-    )
-    .await;
+    let opened = open(&of, &remote, &dialer, &target).await;
+    if of.dialled(id, &remote, opened.map(|stream| (stream, mtu))) {
+        debug!(
+            transport_id = %of.transport_id,
+            remote_addr = %remote,
+            "Tor connection established (background connect)"
+        );
+    }
+}
 
+/// Dial `target`. A failure is counted and logged here, where it happens.
+async fn open(
+    of: &Proxied<TorStats>,
+    remote: &TransportAddr,
+    dialer: &Socks5Dialer,
+    target: &SocksTarget,
+) -> Result<TcpStream, TransportError> {
+    match dialer.dial(target).await {
+        Ok(stream) => Ok(stream),
+        Err(DialError::Socks(e)) => {
+            // A SOCKS5 REP=0x05 reply is a genuine connection refusal;
+            // every other failure mode (unreachable proxy, ruleset,
+            // protocol/parse, I/O) is a generic SOCKS5 error.
+            if matches!(e, tokio_socks::Error::ConnectionRefused) {
+                of.stats.record_connect_refused();
+            } else {
+                of.stats.record_socks5_error();
+            }
+            debug!(
+                transport_id = %of.transport_id,
+                remote_addr = %remote,
+                error = %e,
+                "Background Tor SOCKS5 connect failed"
+            );
+            Err(TransportError::ConnectionRefused)
+        }
+        Err(DialError::Timeout) => {
+            of.stats.record_connect_timeout();
+            debug!(
+                transport_id = %of.transport_id,
+                remote_addr = %remote,
+                "Background Tor SOCKS5 connect timed out"
+            );
+            Err(TransportError::Timeout)
+        }
+        Err(DialError::Setup(e)) => Err(e),
+    }
+}
+
+/// Log that the receive loop of the connection `key` names has stopped.
+fn receive_loop_stopped(transport_id: TransportId, key: &PoolKey) {
     debug!(
         transport_id = %transport_id,
-        remote_addr = %remote_addr,
-        direction = ?direction,
+        remote_addr = %key.remote,
+        direction = ?key.direction(),
         "Tor receive loop stopped"
     );
 }
@@ -1378,26 +1025,20 @@ async fn tor_receive_loop(
 /// Accept loop for inbound onion service connections.
 ///
 /// Mirrors the TCP transport's accept loop. Tor forwards inbound
-/// connections to a local TCP listener; we accept them, configure
-/// socket options, split the stream, and spawn a per-connection
-/// receive task.
+/// connections to a local TCP listener; we accept them if the table lets them
+/// join, configure socket options, and start their loops.
 ///
-/// `deadline` holds the first-frame and idle deadlines handed to each spawned
-/// receive loop. An accepted socket takes an inbound slot against
-/// `max_inbound` before any byte is read, so without them a remote that
-/// connects and stays silent, or sends one frame and then goes silent, holds
-/// that slot for as long as it keeps the socket open.
-#[allow(clippy::too_many_arguments)]
+/// `listen` is the address of `listener`, by which every connection it takes in
+/// is named beside its own. That is one for all of them, so the peer's address
+/// alone tells them apart, and the daemon using a port again replaces the
+/// connection that had it.
 async fn tor_accept_loop(
     listener: TcpListener,
-    transport_id: TransportId,
-    packet_tx: PacketTx,
-    pool: ProxiedPool<Direction>,
+    listen: SocketAddr,
     mtu: u16,
-    max_inbound: usize,
-    deadline: InboundDeadline,
-    stats: Arc<TorStats>,
+    of: Proxied<TorStats>,
 ) {
+    let transport_id = of.transport_id;
     debug!(
         transport_id = %transport_id,
         "Onion service accept loop starting"
@@ -1407,19 +1048,18 @@ async fn tor_accept_loop(
     loop {
         let (stream, peer_addr) = accept::next(&what, || listener.accept()).await;
 
-        // Check inbound connection cap. Counts only inbound (accepted)
-        // connections currently held in the pool; outbound (SOCKS5-connect)
-        // connections live in the same pool but are not subject to the
-        // operator-facing inbound cap.
-        if stats.pool_inbound_count() >= max_inbound as u64 {
-            stats.record_connection_rejected();
+        // This loop is the only one to enter an inbound connection, so
+        // between here and the join below the counts can only fall.
+        let admitted = of.pool.lock().table().may_accept(peer_addr.ip());
+        if let Err(refused) = admitted {
+            let (Refused::Full { max } | Refused::SourceFull { max, .. }) = refused;
+            of.stats.record_connection_rejected();
             debug!(
                 transport_id = %transport_id,
                 peer_addr = %peer_addr,
-                max_inbound,
+                max_inbound = max,
                 "Rejecting inbound onion connection (limit reached)"
             );
-            drop(stream);
             continue;
         }
 
@@ -1454,92 +1094,24 @@ async fn tor_accept_loop(
         };
 
         let remote_addr = TransportAddr::from_string(&peer_addr.to_string());
+        let key = PoolKey::inbound(remote_addr, listen);
 
-        // Split stream and spawn receive task
-        let (read_half, write_half) = stream.into_split();
-
-        let recv_pool = pool.clone();
-        let recv_stats = stats.clone();
-        let recv_addr = remote_addr.clone();
-        let recv_tx = packet_tx.clone();
-
-        // Readiness barrier: the receive task must not reach its cleanup path
-        // before the pool insert and counter bump below, or it would remove
-        // nothing and leave an orphaned entry with a permanently incremented
-        // inbound counter.
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-        let id = next_conn_id();
-
-        let recv_task = tokio::spawn(async move {
-            tor_receive_loop(
-                read_half,
-                transport_id,
-                recv_addr,
-                id,
-                recv_tx,
-                recv_pool,
-                recv_stats,
-                Direction::Inbound,
-                Some(deadline),
-                Some(ready_rx),
-            )
-            .await;
-        });
-
-        let (send_tx, send_rx) = tokio::sync::mpsc::channel(SEND_QUEUE_DEPTH);
-        let (path_tx, path_rx) = tokio::sync::mpsc::channel(PATH_QUEUE_DEPTH);
-        let send_task = tokio::spawn(proxied_send_loop(
-            write_half,
-            path_rx,
-            send_rx,
-            transport_id,
-            remote_addr.clone(),
-            id,
-            pool.clone(),
-            stats.clone(),
-            "Tor",
-            |stats: &TorStats, meta: &Direction| match meta {
-                Direction::Inbound => stats.record_pool_inbound_removed(),
-                Direction::Outbound => stats.record_pool_outbound_removed(),
-            },
-        ));
-
-        let conn = ProxiedConnection {
-            send_tx,
-            path_tx,
-            send_task,
-            recv_task,
-            mtu,
-            established_at: Instant::now(),
-            meta: Direction::Inbound,
-            id,
+        // Its receive loop needs the lock before it reads, so nothing is read
+        // from a connection that is not in the pool yet or not counted as
+        // accepted, and no loop can end before its connection has joined.
+        let replaced = {
+            let mut shared = of.pool.lock();
+            let start = |id| of.start(stream, &key, id, mtu);
+            let replaced = shared.join(key.clone(), Some(peer_addr.ip()), start);
+            of.stats.record_connection_accepted();
+            replaced
         };
-
-        let evicted = {
-            let mut pool_guard = pool.lock().await;
-            pool_guard.insert(remote_addr.clone(), conn)
-        };
-
-        if let Some(old) = evicted {
-            // A reused ephemeral forward port can collide with an entry whose
-            // receive task has not finished cleaning up. Abort it and release
-            // its slot here: left alone it would later remove the entry we
-            // just inserted and decrement for it, leaking one slot and
-            // orphaning a live connection.
-            old.recv_task.abort();
-            old.send_task.abort();
-            match old.meta {
-                Direction::Inbound => stats.record_pool_inbound_removed(),
-                Direction::Outbound => stats.record_pool_outbound_removed(),
-            }
+        if let Some(old) = replaced {
+            // The last connection from this address and port has closed, but
+            // its receive loop has not cleaned up yet, and now finds nothing
+            // of its own to clean up.
+            old.abort();
         }
-
-        stats.record_connection_accepted();
-        stats.record_pool_inbound_added();
-
-        // Release the receive task now that both the pool entry and the
-        // inbound counter are in place.
-        let _ = ready_tx.send(());
 
         debug!(
             transport_id = %transport_id,
@@ -1584,10 +1156,6 @@ async fn reconnect_control(
 // ============================================================================
 
 #[cfg(test)]
-#[path = "tests/connection.rs"]
-mod connection_tests;
-
-#[cfg(test)]
 #[path = "tests/monitoring.rs"]
 mod monitoring_tests;
 
@@ -1596,1432 +1164,33 @@ mod monitoring_tests;
 mod accept_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testutil::wait_until;
-    use crate::transport::packet_channel;
-    use tokio::io::AsyncWriteExt;
-
-    fn make_config() -> TorConfig {
-        TorConfig {
-            socks5_addr: Some("127.0.0.1:19050".to_string()),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn test_parse_tor_addr_onion() {
-        let addr = TransportAddr::from_string("abcdef1234567890.onion:2121");
-        let tor_addr = parse_tor_addr(&addr).unwrap();
-        match tor_addr {
-            SocksTarget::Hostname(host, port) => {
-                assert_eq!(host, "abcdef1234567890.onion");
-                assert_eq!(port, 2121);
-            }
-            _ => panic!("expected Hostname variant"),
-        }
-    }
-
-    #[test]
-    fn test_parse_tor_addr_clearnet() {
-        let addr = TransportAddr::from_string("192.168.1.1:8080");
-        let tor_addr = parse_tor_addr(&addr).unwrap();
-        match tor_addr {
-            SocksTarget::Ip(socket_addr) => {
-                assert_eq!(
-                    socket_addr,
-                    "192.168.1.1:8080".parse::<SocketAddr>().unwrap()
-                );
-            }
-            _ => panic!("expected Ip variant"),
-        }
-    }
-
-    #[test]
-    fn test_parse_tor_addr_clearnet_hostname() {
-        let addr = TransportAddr::from_string("peer1.example.com:2121");
-        let tor_addr = parse_tor_addr(&addr).unwrap();
-        match tor_addr {
-            SocksTarget::Hostname(host, port) => {
-                assert_eq!(host, "peer1.example.com");
-                assert_eq!(port, 2121);
-            }
-            _ => panic!("expected Hostname variant"),
-        }
-    }
-
-    #[test]
-    fn test_parse_tor_addr_invalid() {
-        // Bare name without a dot — not a valid hostname
-        let addr = TransportAddr::from_string("localhost:2121");
-        assert!(parse_tor_addr(&addr).is_err());
-
-        // No port
-        let addr = TransportAddr::from_string("not-a-valid-address");
-        assert!(parse_tor_addr(&addr).is_err());
-
-        // Invalid port
-        let addr = TransportAddr::from_string("example.com:notaport");
-        assert!(parse_tor_addr(&addr).is_err());
-    }
-
-    #[test]
-    fn test_config_defaults() {
-        let config = TorConfig::default();
-        assert_eq!(config.mode(), "socks5");
-        assert_eq!(config.socks5_addr(), "127.0.0.1:9050");
-        assert_eq!(config.connect_timeout_ms(), 120000);
-        assert_eq!(config.mtu(), 1400);
-        assert_eq!(config.advertised_port(), 443);
-    }
-
-    #[test]
-    fn test_advertised_port_override() {
-        let config = TorConfig {
-            advertised_port: Some(9001),
-            ..Default::default()
-        };
-        assert_eq!(config.advertised_port(), 9001);
-    }
-
-    /// Pins the publisher/parser contract for Tor overlay adverts.
-    /// The advert assembly formats Tor endpoints as `<onion>:<port>`;
-    /// `parse_tor_addr` must accept that exact form back. A bare onion
-    /// (no port) was the production bug — assert it does not parse.
-    #[test]
-    fn test_advert_address_round_trips_through_parser() {
-        let onion = "mwvj6q3pnsiaky7i6wg5s42xlfurt5uqr3qzckrlw2graa2ugcgwhiqd.onion";
-        let cfg = TorConfig::default();
-        let advertised = format!("{}:{}", onion, cfg.advertised_port());
-
-        let parsed = parse_tor_addr(&TransportAddr::from_string(&advertised)).unwrap();
-        match parsed {
-            SocksTarget::Hostname(host, port) => {
-                assert_eq!(host, onion);
-                assert_eq!(port, 443);
-            }
-            other => panic!("expected Hostname variant, got {:?}", other),
-        }
-
-        // Sanity-check the inverse: the bare-onion form (the bug) must
-        // not parse, so any future regression in the publisher will be
-        // caught by the round-trip test above.
-        assert!(parse_tor_addr(&TransportAddr::from_string(onion)).is_err());
-    }
-
-    #[tokio::test]
-    async fn test_start_stop() {
-        let (tx, _rx) = packet_channel(32);
-        let mut transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        transport.start_async().await.unwrap();
-        assert_eq!(transport.state(), TransportState::Up);
-
-        transport.stop_async().await.unwrap();
-        assert_eq!(transport.state(), TransportState::Down);
-    }
-
-    #[tokio::test]
-    async fn test_double_start_fails() {
-        let (tx, _rx) = packet_channel(32);
-        let mut transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        transport.start_async().await.unwrap();
-        assert!(transport.start_async().await.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_stop_not_started_fails() {
-        let (tx, _rx) = packet_channel(32);
-        let mut transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        assert!(transport.stop_async().await.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_send_not_started() {
-        let (tx, _rx) = packet_channel(32);
-        let transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        let addr = TransportAddr::from_string("127.0.0.1:2121");
-        let result = transport.send_async(&addr, &[0u8; 10]).await;
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_transport_type() {
-        let (tx, _rx) = packet_channel(32);
-        let transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        let tt = transport.transport_type();
-        assert_eq!(tt.name, "tor");
-        assert!(tt.connection_oriented);
-        assert!(tt.reliable);
-    }
-
-    #[test]
-    fn test_sync_methods_return_not_supported() {
-        let (tx, _rx) = packet_channel(32);
-        let mut transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        assert!(transport.start().is_err());
-        assert!(transport.stop().is_err());
-        let addr = TransportAddr::from_string("127.0.0.1:2121");
-        assert!(transport.send(&addr, &[0u8; 10]).is_err());
-    }
-
-    #[test]
-    fn test_accept_connections_false() {
-        let (tx, _rx) = packet_channel(32);
-        let transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        assert!(!transport.accept_connections());
-    }
-
-    #[test]
-    fn test_discover_returns_empty() {
-        let (tx, _rx) = packet_channel(32);
-        let transport = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-
-        assert!(transport.discover().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn test_invalid_socks5_addr_start_fails() {
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            socks5_addr: Some("not-a-socket-addr".to_string()),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        assert!(transport.start_async().await.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_unsupported_mode_start_fails() {
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            mode: Some("embedded".to_string()),
-            socks5_addr: Some("127.0.0.1:9050".to_string()),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        assert!(transport.start_async().await.is_err());
-    }
-
-    // ========================================================================
-    // Integration tests using MockSocks5Server
-    // ========================================================================
-
-    use crate::config::TcpConfig;
-    use crate::transport::socks5::mock::MockSocks5Server;
-    use crate::transport::tcp::TcpTransport;
-
-    /// msg1 wire size: 4 prefix + 4 sender_idx + 106 noise_msg1 = 114 bytes.
-    const MSG1_WIRE_SIZE: usize = 41;
-    /// msg1 payload_len: sender_idx(4) + noise_msg1(33) = 37.
-    const MSG1_PAYLOAD_LEN: u16 = (MSG1_WIRE_SIZE - 4) as u16;
-
-    /// Build a msg1 frame (41 bytes) for testing.
-    pub(super) fn build_msg1_frame() -> Vec<u8> {
-        let mut frame = vec![0xAA; MSG1_WIRE_SIZE];
-        frame[0] = 0x11; // ver=1, phase=1
-        frame[1] = 0x00; // flags
-        frame[2..4].copy_from_slice(&MSG1_PAYLOAD_LEN.to_le_bytes());
-        frame
-    }
-
-    #[tokio::test]
-    async fn test_send_recv_via_socks5() {
-        // Set up a TCP transport as the "destination" with a listener
-        let (dest_tx, mut dest_rx) = packet_channel(32);
-        let dest_config = TcpConfig {
-            bind_addr: Some("127.0.0.1:0".to_string()),
-            ..Default::default()
-        };
-        let mut dest = TcpTransport::new(TransportId::new(100), None, dest_config, dest_tx);
-        dest.start_async().await.unwrap();
-        let dest_addr = dest.local_addr().unwrap();
-
-        // Set up the mock SOCKS5 proxy pointing at the destination
-        let mock = MockSocks5Server::new(dest_addr).await.unwrap();
-        let proxy_addr = mock.addr();
-        let _proxy_handle = mock.spawn();
-
-        // Set up the Tor transport pointing at the mock proxy
-        let (tor_tx, _tor_rx) = packet_channel(32);
-        let tor_config = TorConfig {
-            socks5_addr: Some(proxy_addr.to_string()),
-            ..Default::default()
-        };
-        let mut tor = TorTransport::new(TransportId::new(200), None, tor_config, tor_tx);
-        tor.start_async().await.unwrap();
-
-        // Send a valid FMP frame (msg1) through the Tor transport
-        let frame = build_msg1_frame();
-        let target = TransportAddr::from_string(&dest_addr.to_string());
-        tor.send_async(&target, &frame).await.unwrap();
-
-        // Receive it on the destination
-        let received = tokio::time::timeout(Duration::from_secs(5), dest_rx.recv())
-            .await
-            .expect("timeout waiting for packet")
-            .expect("channel closed");
-
-        assert_eq!(received.data, frame);
-
-        // Clean up
-        tor.stop_async().await.unwrap();
-        dest.stop_async().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn test_socks5_proxy_down() {
-        // No SOCKS5 server running on this port
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            socks5_addr: Some("127.0.0.1:19999".to_string()),
-            connect_timeout_ms: Some(2000),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        transport.start_async().await.unwrap();
-
-        let addr = TransportAddr::from_string("192.168.1.1:2121");
-        let result = transport.send_async(&addr, &build_msg1_frame()).await;
-        assert!(result.is_err());
-    }
-
-    /// A SOCKS5 server that actively refuses the CONNECT (REP=0x05) must
-    /// increment `connect_refused`, not `socks5_errors`. Drives the
-    /// synchronous connect path via `send_async`.
-    #[tokio::test]
-    async fn test_connect_refused_increments_refused_counter() {
-        // The mock never proxies on the refusal path, so the target addr is
-        // unused; any well-formed address suffices.
-        let dummy_target: SocketAddr = "127.0.0.1:1".parse().unwrap();
-        let mock = MockSocks5Server::with_reply_code(dummy_target, 0x05)
-            .await
-            .unwrap();
-        let proxy_addr = mock.addr();
-        let _proxy_handle = mock.spawn();
-
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            socks5_addr: Some(proxy_addr.to_string()),
-            connect_timeout_ms: Some(2000),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        transport.start_async().await.unwrap();
-
-        let addr = TransportAddr::from_string("192.168.1.1:2121");
-        let result = transport.send_async(&addr, &build_msg1_frame()).await;
-        assert!(result.is_err(), "refused connect should fail");
-
-        let snap = transport.stats().snapshot();
-        assert_eq!(snap.connect_refused, 1, "connect_refused should be 1");
-        assert_eq!(snap.socks5_errors, 0, "socks5_errors should be 0");
-    }
-
-    /// A non-refusal SOCKS5 error reply (e.g. REP=0x01 general failure) must
-    /// still be counted as a generic `socks5_errors`, leaving `connect_refused`
-    /// untouched.
-    #[tokio::test]
-    async fn test_socks5_general_failure_increments_error_counter() {
-        let dummy_target: SocketAddr = "127.0.0.1:1".parse().unwrap();
-        let mock = MockSocks5Server::with_reply_code(dummy_target, 0x01)
-            .await
-            .unwrap();
-        let proxy_addr = mock.addr();
-        let _proxy_handle = mock.spawn();
-
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            socks5_addr: Some(proxy_addr.to_string()),
-            connect_timeout_ms: Some(2000),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        transport.start_async().await.unwrap();
-
-        let addr = TransportAddr::from_string("192.168.1.1:2121");
-        let result = transport.send_async(&addr, &build_msg1_frame()).await;
-        assert!(result.is_err(), "failed connect should fail");
-
-        let snap = transport.stats().snapshot();
-        assert_eq!(snap.socks5_errors, 1, "socks5_errors should be 1");
-        assert_eq!(snap.connect_refused, 0, "connect_refused should be 0");
-    }
-
-    #[tokio::test]
-    async fn test_connect_timeout() {
-        // Use a non-routable address as the SOCKS5 proxy to trigger timeout
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            // 192.0.2.1 is TEST-NET, should be non-routable and timeout
-            socks5_addr: Some("192.0.2.1:9050".to_string()),
-            connect_timeout_ms: Some(500),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        transport.start_async().await.unwrap();
-
-        let addr = TransportAddr::from_string("10.0.0.1:2121");
-        let result = transport.send_async(&addr, &build_msg1_frame()).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_close_connection() {
-        // Set up destination + mock proxy
-        let (dest_tx, _dest_rx) = packet_channel(32);
-        let dest_config = TcpConfig {
-            bind_addr: Some("127.0.0.1:0".to_string()),
-            ..Default::default()
-        };
-        let mut dest = TcpTransport::new(TransportId::new(100), None, dest_config, dest_tx);
-        dest.start_async().await.unwrap();
-        let dest_addr = dest.local_addr().unwrap();
-
-        let mock = MockSocks5Server::new(dest_addr).await.unwrap();
-        let proxy_addr = mock.addr();
-        let _proxy_handle = mock.spawn();
-
-        let (tor_tx, _tor_rx) = packet_channel(32);
-        let tor_config = TorConfig {
-            socks5_addr: Some(proxy_addr.to_string()),
-            ..Default::default()
-        };
-        let mut tor = TorTransport::new(TransportId::new(200), None, tor_config, tor_tx);
-        tor.start_async().await.unwrap();
-
-        // Send to establish a connection
-        let target = TransportAddr::from_string(&dest_addr.to_string());
-        tor.send_async(&target, &build_msg1_frame()).await.unwrap();
-
-        // Verify pool has the connection
-        {
-            let pool = tor.pool.lock().await;
-            assert_eq!(pool.len(), 1);
-        }
-
-        // Close the connection
-        tor.close_connection_async(&target).await;
-
-        // Verify pool is empty
-        {
-            let pool = tor.pool.lock().await;
-            assert_eq!(pool.len(), 0);
-        }
-
-        tor.stop_async().await.unwrap();
-        dest.stop_async().await.unwrap();
-    }
-
-    /// A receive-loop exit and a `close_connection_async` on the same address
-    /// must decrement the outbound pool counter exactly once. The recv-loop
-    /// teardown and `close_connection_async` both remove-then-decrement only
-    /// when their own `remove()` returned the entry, so whichever runs second
-    /// finds nothing and does not double-decrement (which would wrap the
-    /// counter far below zero).
-    #[tokio::test]
-    async fn test_recv_exit_and_close_decrement_pool_once() {
-        let (dest_tx, _dest_rx) = packet_channel(32);
-        let dest_config = TcpConfig {
-            bind_addr: Some("127.0.0.1:0".to_string()),
-            ..Default::default()
-        };
-        let mut dest = TcpTransport::new(TransportId::new(100), None, dest_config, dest_tx);
-        dest.start_async().await.unwrap();
-        let dest_addr = dest.local_addr().unwrap();
-
-        let mock = MockSocks5Server::new(dest_addr).await.unwrap();
-        let proxy_addr = mock.addr();
-        let _proxy_handle = mock.spawn();
-
-        let (tor_tx, _tor_rx) = packet_channel(32);
-        let tor_config = TorConfig {
-            socks5_addr: Some(proxy_addr.to_string()),
-            ..Default::default()
-        };
-        let mut tor = TorTransport::new(TransportId::new(200), None, tor_config, tor_tx);
-        tor.start_async().await.unwrap();
-
-        // Establish an outbound connection: pool_outbound == 1.
-        let target = TransportAddr::from_string(&dest_addr.to_string());
-        tor.send_async(&target, &build_msg1_frame()).await.unwrap();
-        assert_eq!(tor.stats().snapshot().pool_outbound, 1);
-
-        // Drop the destination so the recv loop hits EOF and runs its
-        // teardown, removing the entry and decrementing exactly once.
-        dest.stop_async().await.unwrap();
-
-        let mut waited = 0;
-        while tor.stats().snapshot().pool_outbound != 0 && waited < 100 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            waited += 1;
-        }
-        assert_eq!(
-            tor.stats().snapshot().pool_outbound,
-            0,
-            "recv-loop teardown should decrement the outbound counter once"
-        );
-
-        // A close on the now-absent address must not decrement again.
-        tor.close_connection_async(&target).await;
-        assert_eq!(
-            tor.stats().snapshot().pool_outbound,
-            0,
-            "the second remover must not decrement (no underflow below zero)"
-        );
-
-        tor.stop_async().await.unwrap();
-    }
-
-    // ========================================================================
-    // Control port mode tests
-    // ========================================================================
-
-    use mock_control::MockTorControlServer;
-
-    #[tokio::test]
-    async fn test_control_port_start_stop() {
-        let mock = MockTorControlServer::start().await;
-        let (tx, _rx) = packet_channel(32);
-
-        let config = TorConfig {
-            mode: Some("control_port".to_string()),
-            socks5_addr: Some("127.0.0.1:19050".to_string()),
-            control_addr: Some(mock.addr().to_string()),
-            control_auth: Some("password:testpass".to_string()),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-
-        transport.start_async().await.unwrap();
-        assert_eq!(transport.state(), TransportState::Up);
-        assert!(transport.onion_address().is_none());
-        assert!(!transport.accept_connections());
-
-        transport.stop_async().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn test_config_defaults_phase2() {
-        let config = TorConfig::default();
-        assert_eq!(config.control_addr(), "/run/tor/control");
-        assert_eq!(config.control_auth(), "cookie");
-        assert_eq!(config.cookie_path(), "/var/run/tor/control.authcookie");
-        assert_eq!(config.max_inbound_connections(), 64);
-    }
-
-    // ========================================================================
-    // Directory mode tests
-    // ========================================================================
-
-    use crate::config::DirectoryServiceConfig;
-    use tempfile::TempDir;
-
-    #[test]
-    fn test_directory_service_config_defaults() {
-        let config = DirectoryServiceConfig::default();
-        assert_eq!(
-            config.hostname_file(),
-            "/var/lib/tor/fips_onion_service/hostname"
-        );
-        assert_eq!(config.bind_addr(), "127.0.0.1:8443");
-    }
-
-    #[tokio::test]
-    async fn test_directory_mode_start_stop() {
-        let dir = TempDir::new().unwrap();
-        let hostname_path = dir.path().join("hostname");
-        std::fs::write(
-            &hostname_path,
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2.onion\n",
-        )
-        .unwrap();
-
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            mode: Some("directory".to_string()),
-            socks5_addr: Some("127.0.0.1:19050".to_string()),
-            directory_service: Some(DirectoryServiceConfig {
-                hostname_file: Some(hostname_path.to_str().unwrap().to_string()),
-                bind_addr: Some("127.0.0.1:0".to_string()),
-            }),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-
-        transport.start_async().await.unwrap();
-        assert_eq!(transport.state(), TransportState::Up);
-        assert_eq!(
-            transport.onion_address(),
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2.onion"),
-        );
-        assert!(transport.accept_connections());
-
-        transport.stop_async().await.unwrap();
-        assert_eq!(transport.state(), TransportState::Down);
-    }
-
-    #[tokio::test]
-    async fn test_directory_mode_missing_hostname_file() {
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            mode: Some("directory".to_string()),
-            socks5_addr: Some("127.0.0.1:19050".to_string()),
-            directory_service: Some(DirectoryServiceConfig {
-                hostname_file: Some("/nonexistent/hostname".to_string()),
-                bind_addr: Some("127.0.0.1:0".to_string()),
-            }),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-
-        let result = transport.start_async().await;
-        assert!(result.is_err());
-        let err = format!("{}", result.unwrap_err());
-        assert!(err.contains("hostname"));
-    }
-
-    #[tokio::test]
-    async fn test_directory_mode_invalid_hostname() {
-        let dir = TempDir::new().unwrap();
-        let hostname_path = dir.path().join("hostname");
-        std::fs::write(&hostname_path, "not-an-onion-address\n").unwrap();
-
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            mode: Some("directory".to_string()),
-            socks5_addr: Some("127.0.0.1:19050".to_string()),
-            directory_service: Some(DirectoryServiceConfig {
-                hostname_file: Some(hostname_path.to_str().unwrap().to_string()),
-                bind_addr: Some("127.0.0.1:0".to_string()),
-            }),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-
-        let result = transport.start_async().await;
-        assert!(result.is_err());
-        let err = format!("{}", result.unwrap_err());
-        assert!(err.contains("invalid onion address"));
-    }
-
-    #[tokio::test]
-    async fn test_directory_mode_accept_inbound() {
-        let dir = TempDir::new().unwrap();
-        let hostname_path = dir.path().join("hostname");
-        std::fs::write(
-            &hostname_path,
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2.onion\n",
-        )
-        .unwrap();
-
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            mode: Some("directory".to_string()),
-            socks5_addr: Some("127.0.0.1:19050".to_string()),
-            directory_service: Some(DirectoryServiceConfig {
-                hostname_file: Some(hostname_path.to_str().unwrap().to_string()),
-                bind_addr: Some("127.0.0.1:0".to_string()),
-            }),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        transport.start_async().await.unwrap();
-        assert!(transport.accept_connections());
-
-        transport.stop_async().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn test_socks5_mode_rejects_directory_service_config() {
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            mode: Some("socks5".to_string()),
-            socks5_addr: Some("127.0.0.1:9050".to_string()),
-            directory_service: Some(DirectoryServiceConfig::default()),
-            ..Default::default()
-        };
-        let mut transport = TorTransport::new(TransportId::new(1), None, config, tx);
-        let result = transport.start_async().await;
-        assert!(result.is_err());
-        let err = format!("{}", result.unwrap_err());
-        assert!(err.contains("directory"));
-    }
-
-    // ========================================================================
-    // Inbound first-frame deadline (onion listener)
-    // ========================================================================
-
-    /// Drives `tor_accept_loop` directly: the only production path to it is
-    /// `start_directory_mode`, which needs a Tor-managed hostname file and a
-    /// running daemon, so it is not reachable from a unit test.
-    fn spawn_onion_accept_loop(
-        listener: TcpListener,
-        packet_tx: PacketTx,
-        first_frame: Duration,
-        idle: Duration,
-    ) -> (ProxiedPool<Direction>, Arc<TorStats>, JoinHandle<()>) {
-        let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-        let stats = Arc::new(TorStats::new());
-        let handle = tokio::spawn(tor_accept_loop(
-            listener,
-            TransportId::new(1),
-            packet_tx,
-            pool.clone(),
-            1400,
-            64,
-            InboundDeadline { first_frame, idle },
-            stats.clone(),
-        ));
-        (pool, stats, handle)
-    }
-
-    /// The deadline covers a *complete* first frame, not merely the first
-    /// byte: a remote that dribbles a prefix inside the deadline and the
-    /// remainder after it must still lose its slot, and the late frame must
-    /// not be delivered.
-    #[tokio::test]
-    async fn byte_dripped_first_onion_frame_past_deadline_is_dropped() {
-        let (tx, mut rx) = packet_channel(32);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-        let (_pool, stats, accept) = spawn_onion_accept_loop(
-            listener,
-            tx,
-            Duration::from_millis(300),
-            Duration::from_secs(5),
-        );
-
-        let frame = build_msg1_frame();
-        let mut peer = TcpStream::connect(listen).await.unwrap();
-        // Prefix inside the deadline, remainder well past it.
-        peer.write_all(&frame[..4]).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        let _ = peer.write_all(&frame[4..]).await;
-
-        assert!(
-            tokio::time::timeout(Duration::from_millis(500), rx.recv())
-                .await
-                .is_err(),
-            "a first onion frame completing after the deadline must not be delivered"
-        );
-        assert!(
-            wait_until(|| stats.pool_inbound_count() == 0, Duration::from_secs(2)).await,
-            "the dripped onion connection should have released its slot"
-        );
-
-        drop(peer);
-        accept.abort();
-    }
-
-    /// The smallest frame the reader accepts as established, which the node
-    /// drops without closing the transport when it names no session.
-    fn squatter_frame() -> Vec<u8> {
-        let frame = crate::transport::framing::build_established_frame(0);
-        assert_eq!(frame.len(), crate::proto::fmp::wire::ENCRYPTED_MIN_SIZE);
-        frame
-    }
-
-    /// Mirror of the TCP case: an onion-side remote that sends one frame and
-    /// then goes silent must lose its slot at the idle deadline. The
-    /// first-frame deadline is far above the idle one, so the release is the
-    /// idle deadline's doing. Break-check: scope the deadline in the shared
-    /// loop back to the first read and the count stays at 1.
-    #[tokio::test]
-    async fn onion_connection_that_goes_silent_after_one_frame_releases_its_slot() {
-        let (tx, mut rx) = packet_channel(32);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-        let (pool, stats, accept) = spawn_onion_accept_loop(
-            listener,
-            tx,
-            Duration::from_secs(5),
-            Duration::from_millis(300),
-        );
-
-        let mut squatter = TcpStream::connect(listen).await.unwrap();
-        squatter.write_all(&squatter_frame()).await.unwrap();
-        let packet = tokio::time::timeout(Duration::from_secs(2), rx.recv())
-            .await
-            .expect("timeout waiting for the squatter's frame")
-            .expect("packet channel closed");
-        assert_eq!(packet.data, squatter_frame());
-        assert_eq!(stats.pool_inbound_count(), 1);
-
-        assert!(
-            wait_until(|| stats.pool_inbound_count() == 0, Duration::from_secs(2)).await,
-            "an onion connection silent after its first frame should lose its slot at the idle deadline"
-        );
-        assert!(pool.lock().await.is_empty());
-
-        drop(squatter);
-        accept.abort();
-    }
-
-    /// The healthy path: an onion connection delivering a frame more often
-    /// than the idle deadline keeps its slot across many deadlines.
-    ///
-    /// Break-check: a deadline that does not re-arm on each frame (a single
-    /// deadline from accept) drops the connection after the first second.
-    #[tokio::test]
-    async fn onion_connection_sending_a_frame_every_interval_below_the_idle_deadline_is_kept() {
-        let (tx, mut rx) = packet_channel(32);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-        let (pool, stats, accept) =
-            spawn_onion_accept_loop(listener, tx, Duration::from_secs(1), Duration::from_secs(1));
-
-        let mut peer = TcpStream::connect(listen).await.unwrap();
-        // Twelve frames 250 ms apart: 3 s, three idle deadlines, with 750 ms
-        // of slack between each frame and the deadline it re-arms.
-        for i in 0..12 {
-            peer.write_all(&squatter_frame()).await.unwrap();
-            let packet = tokio::time::timeout(Duration::from_secs(2), rx.recv())
-                .await
-                .unwrap_or_else(|_| panic!("timeout waiting for frame {i}"))
-                .expect("packet channel closed");
-            assert_eq!(packet.data, squatter_frame());
-            assert_eq!(
-                stats.pool_inbound_count(),
-                1,
-                "an onion connection delivering frames inside the idle deadline must keep its slot (frame {i})"
-            );
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        assert!(!pool.lock().await.is_empty());
-
-        drop(peer);
-        accept.abort();
-    }
-
-    // ========================================================================
-    // Accept-loop readiness barrier
-    // ========================================================================
-
-    /// The accept loop can be torn down between the pool insert and the
-    /// `ready_tx.send()`: the sender is dropped, so `ready_rx.await` returns
-    /// `Err`. The receive loop must still fall through to its cleanup, or the
-    /// pooled entry and its inbound-counter increment are stranded with no
-    /// task left to undo them. A bare `return` on the error path fails both
-    /// assertions below.
-    #[tokio::test]
-    async fn onion_receive_loop_cleans_up_when_readiness_signal_is_dropped() {
-        let (tx, _rx) = packet_channel(10);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-        let client = TcpStream::connect(listen).await.unwrap();
-        let (server, peer_addr) = listener.accept().await.unwrap();
-        let remote = TransportAddr::from_string(&peer_addr.to_string());
-        let (read_half, _write_half) = server.into_split();
-
-        let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-        let stats = Arc::new(TorStats::new());
-        let id = next_conn_id();
-        pool.lock().await.insert(
-            remote.clone(),
-            ProxiedConnection {
-                send_tx: tokio::sync::mpsc::channel(1).0,
-                path_tx: tokio::sync::mpsc::channel(1).0,
-                send_task: tokio::spawn(async {}),
-                recv_task: tokio::spawn(async {}),
-                mtu: 1400,
-                established_at: Instant::now(),
-                meta: Direction::Inbound,
-                id,
-            },
-        );
-        stats.record_pool_inbound_added();
-        assert_eq!(stats.pool_inbound_count(), 1);
-
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
-        drop(ready_tx);
-
-        tor_receive_loop(
-            read_half,
-            TransportId::new(1),
-            remote.clone(),
-            id,
-            tx,
-            pool.clone(),
-            stats.clone(),
-            Direction::Inbound,
-            Some(InboundDeadline {
-                first_frame: Duration::from_millis(50),
-                idle: Duration::from_millis(50),
-            }),
-            Some(ready_rx),
-        )
-        .await;
-
-        assert!(
-            pool.lock().await.is_empty(),
-            "an aborted accept must not strand a pool entry"
-        );
-        assert_eq!(
-            stats.pool_inbound_count(),
-            0,
-            "an aborted accept must not strand an inbound-counter increment"
-        );
-        drop(client);
-    }
-
-    /// The losing interleaving, constructed rather than raced for: the peer is
-    /// already gone when the receive task starts, so without the barrier the
-    /// task runs its cleanup against an empty pool, removes nothing, and the
-    /// accept loop's increment lands afterwards and is never undone.
-    ///
-    /// Break-check: pass `None` for `ready_rx`, or delete the `.await` on the
-    /// barrier in the shared loop, and the spawned task completes immediately.
-    /// The first assertion to go red is the "still parked" timeout below;
-    /// the pool-empty and count-zero assertions red after it.
-    #[tokio::test]
-    async fn inbound_slot_is_released_when_the_peer_dies_before_the_pool_insert() {
-        let (tx, _rx) = packet_channel(10);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-        let client = TcpStream::connect(listen).await.unwrap();
-        let (server, peer_addr) = listener.accept().await.unwrap();
-        let remote = TransportAddr::from_string(&peer_addr.to_string());
-        drop(client);
-        let (read_half, _write_half) = server.into_split();
-
-        let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-        let stats = Arc::new(TorStats::new());
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
-
-        let recv_pool = pool.clone();
-        let recv_stats = stats.clone();
-        let recv_addr = remote.clone();
-        let id = next_conn_id();
-        let mut handle = tokio::spawn(async move {
-            tor_receive_loop(
-                read_half,
-                TransportId::new(1),
-                recv_addr,
-                id,
-                tx,
-                recv_pool,
-                recv_stats,
-                Direction::Inbound,
-                Some(InboundDeadline {
-                    first_frame: Duration::from_secs(5),
-                    idle: Duration::from_secs(5),
-                }),
-                Some(ready_rx),
-            )
-            .await;
-        });
-
-        assert!(
-            tokio::time::timeout(Duration::from_millis(100), &mut handle)
-                .await
-                .is_err(),
-            "the receive loop must stay parked on the barrier until the accept tail runs"
-        );
-
-        // The accept loop's tail, in order: insert, count, release.
-        pool.lock().await.insert(
-            remote.clone(),
-            ProxiedConnection {
-                send_tx: tokio::sync::mpsc::channel(1).0,
-                path_tx: tokio::sync::mpsc::channel(1).0,
-                send_task: tokio::spawn(async {}),
-                recv_task: tokio::spawn(async {}),
-                mtu: 1400,
-                established_at: Instant::now(),
-                meta: Direction::Inbound,
-                id,
-            },
-        );
-        stats.record_pool_inbound_added();
-        let _ = ready_tx.send(());
-
-        handle.await.unwrap();
-
-        assert!(
-            pool.lock().await.is_empty(),
-            "the receive loop must remove the entry the accept loop inserted"
-        );
-        assert_eq!(
-            stats.pool_inbound_count(),
-            0,
-            "a peer that dies before the pool insert must not leak its inbound slot"
-        );
-    }
-
-    /// A reused ephemeral forward port can land a second accept on an address
-    /// whose previous entry has not finished cleaning up. The accept loop must
-    /// release the evicted entry's slot: left alone, the old receive task
-    /// later removes the entry the new one just inserted and decrements once,
-    /// leaking a slot and orphaning a live connection.
-    ///
-    /// Break-check: drop the eviction arm in `tor_accept_loop` and the final
-    /// count is 2 rather than 1.
-    #[tokio::test]
-    async fn colliding_pool_key_releases_the_slot_of_the_entry_it_evicts() {
-        use socket2::{Domain, Socket, Type};
-
-        let (tx, _rx) = packet_channel(10);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-
-        // Bind the client socket first so its address is known before the
-        // accept loop ever sees it: that makes the collision deterministic
-        // instead of waiting for the kernel to reuse a port.
-        let sock = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        sock.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
-            .unwrap();
-        let client_addr = sock.local_addr().unwrap().as_socket().unwrap();
-        let remote = TransportAddr::from_string(&client_addr.to_string());
-
-        let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-        let stats = Arc::new(TorStats::new());
-
-        // The stale entry: a receive task that never finishes, so nothing
-        // removes it before the colliding accept arrives.
-        pool.lock().await.insert(
-            remote.clone(),
-            ProxiedConnection {
-                send_tx: tokio::sync::mpsc::channel(1).0,
-                path_tx: tokio::sync::mpsc::channel(1).0,
-                send_task: tokio::spawn(async {}),
-                recv_task: tokio::spawn(std::future::pending::<()>()),
-                mtu: 1400,
-                established_at: Instant::now(),
-                meta: Direction::Inbound,
-                id: next_conn_id(),
-            },
-        );
-        stats.record_pool_inbound_added();
-
-        let accept = tokio::spawn(tor_accept_loop(
-            listener,
-            TransportId::new(1),
-            tx,
-            pool.clone(),
-            1400,
-            64,
-            InboundDeadline {
-                first_frame: Duration::from_secs(5),
-                idle: Duration::from_secs(5),
-            },
-            stats.clone(),
-        ));
-
-        sock.connect(&listen.into()).unwrap();
-
-        assert!(
-            wait_until(
-                || stats.snapshot().connections_accepted == 1,
-                Duration::from_secs(2)
-            )
-            .await,
-            "the colliding connection should have been accepted"
-        );
-
-        assert_eq!(
-            stats.pool_inbound_count(),
-            1,
-            "evicting a stale entry must release its slot, not stack a second one"
-        );
-        assert_eq!(pool.lock().await.len(), 1);
-
-        accept.abort();
-        drop(sock);
-    }
-
-    // ========================================================================
-    // Connection identity and failure teardown
-    // ========================================================================
-
-    /// A connection displaced from the pool by a newer one at the same address
-    /// must not remove the newer one when its own receive loop ends.
-    ///
-    /// Both are built by `promote_connection`, and the MTU marks which entry
-    /// is pooled. The last step checks the newer connection still removes its
-    /// own entry.
-    #[tokio::test]
-    async fn tor_displaced_connection_cannot_remove_its_successor() {
-        let (tx, _rx) = packet_channel(32);
-        let tor = TorTransport::new(TransportId::new(1), None, make_config(), tx);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-        let remote = TransportAddr::from_string(&listen.to_string());
-
-        let a = TcpStream::connect(listen).await.unwrap();
-        let (sa, _) = listener.accept().await.unwrap();
-        let b = TcpStream::connect(listen).await.unwrap();
-        let (sb, _) = listener.accept().await.unwrap();
-
-        tor.promote_connection(&remote, a, 1400);
-        tor.promote_connection(&remote, b, 1300);
-        {
-            let pool = tor.pool.lock().await;
-            assert_eq!(pool.len(), 1);
-            assert_eq!(pool.get(&remote).map(|c| c.mtu), Some(1300));
-        }
-
-        drop(sa);
-        assert!(
-            wait_until(
-                || tor.stats().snapshot().recv_errors == 1,
-                Duration::from_secs(2)
-            )
-            .await,
-            "the displaced connection's receive loop should have read EOF"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(
-            tor.pool.lock().await.get(&remote).map(|c| c.mtu),
-            Some(1300),
-            "the displaced connection's teardown removed its successor"
-        );
-
-        drop(sb);
-        assert!(
-            wait_until(
-                || tor.stats().snapshot().recv_errors == 2,
-                Duration::from_secs(2)
-            )
-            .await,
-            "the newer connection's receive loop should have read EOF"
-        );
-        assert!(
-            wait_until(
-                || tor.pool.try_lock().map(|p| p.is_empty()).unwrap_or(false),
-                Duration::from_secs(2)
-            )
-            .await,
-            "the newer connection's teardown should remove its own entry"
-        );
-    }
-
-    /// A connection admitted by the onion accept loop removes its own entry and
-    /// releases its inbound slot when its receive loop ends.
-    #[tokio::test]
-    async fn onion_accept_teardown_removes_its_own_entry() {
-        use socket2::{Domain, Socket, Type};
-
-        let (tx, mut rx) = packet_channel(10);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-
-        let sock = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        sock.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
-            .unwrap();
-        let client_addr = sock.local_addr().unwrap().as_socket().unwrap();
-        let remote = TransportAddr::from_string(&client_addr.to_string());
-
-        let (pool, stats, accept) =
-            spawn_onion_accept_loop(listener, tx, Duration::from_secs(5), Duration::from_secs(5));
-
-        sock.connect(&listen.into()).unwrap();
-        let std_stream: std::net::TcpStream = sock.into();
-        std_stream.set_nonblocking(true).unwrap();
-        let mut client = TcpStream::from_std(std_stream).unwrap();
-        client.write_all(&build_msg1_frame()).await.unwrap();
-
-        let packet = tokio::time::timeout(Duration::from_secs(2), rx.recv())
-            .await
-            .expect("timeout waiting for the frame")
-            .expect("packet channel closed");
-        assert_eq!(packet.remote_addr, remote);
-        assert!(pool.lock().await.contains_key(&remote));
-        assert_eq!(stats.pool_inbound_count(), 1);
-
-        drop(client);
-        assert!(
-            wait_until(|| stats.pool_inbound_count() == 0, Duration::from_secs(2)).await,
-            "the receive loop should release the inbound slot"
-        );
-        assert!(
-            !pool.lock().await.contains_key(&remote),
-            "the receive loop should remove its own entry"
-        );
-
-        accept.abort();
-    }
-
-    /// When the onion accept loop evicts an entry at a colliding address, it
-    /// must stop that entry's writer as well as its receive task.
-    ///
-    /// The stale writer holds a oneshot sender and never finishes, so the
-    /// sender is dropped only if the task is aborted: dropping its handle
-    /// alone leaves it running.
-    #[tokio::test]
-    async fn evicting_a_colliding_onion_entry_stops_its_writer() {
-        use socket2::{Domain, Socket, Type};
-
-        let (tx, _rx) = packet_channel(10);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let listen = listener.local_addr().unwrap();
-
-        let sock = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        sock.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
-            .unwrap();
-        let client_addr = sock.local_addr().unwrap().as_socket().unwrap();
-        let remote = TransportAddr::from_string(&client_addr.to_string());
-
-        let pool: ProxiedPool<Direction> = Arc::new(Mutex::new(HashMap::new()));
-        let stats = Arc::new(TorStats::new());
-        let (guard_tx, guard_rx) = tokio::sync::oneshot::channel::<()>();
-        pool.lock().await.insert(
-            remote.clone(),
-            ProxiedConnection {
-                send_tx: tokio::sync::mpsc::channel(1).0,
-                path_tx: tokio::sync::mpsc::channel(1).0,
-                send_task: tokio::spawn(async move {
-                    let _guard = guard_tx;
-                    std::future::pending::<()>().await
-                }),
-                recv_task: tokio::spawn(std::future::pending::<()>()),
-                mtu: 1400,
-                established_at: Instant::now(),
-                meta: Direction::Inbound,
-                id: next_conn_id(),
-            },
-        );
-        stats.record_pool_inbound_added();
-
-        let accept = tokio::spawn(tor_accept_loop(
-            listener,
-            TransportId::new(1),
-            tx,
-            pool.clone(),
-            1400,
-            64,
-            InboundDeadline {
-                first_frame: Duration::from_secs(5),
-                idle: Duration::from_secs(5),
-            },
-            stats.clone(),
-        ));
-
-        sock.connect(&listen.into()).unwrap();
-        assert!(
-            wait_until(
-                || stats.snapshot().connections_accepted == 1,
-                Duration::from_secs(2)
-            )
-            .await,
-            "the colliding connection should have been accepted"
-        );
-
-        assert!(
-            matches!(
-                tokio::time::timeout(Duration::from_secs(1), guard_rx).await,
-                Ok(Err(_))
-            ),
-            "the evicted entry's writer was left running"
-        );
-
-        accept.abort();
-        drop(sock);
-    }
-
-    /// A destination TCP transport behind a mock SOCKS5 proxy, and a
-    /// started Tor transport pointed at the proxy.
-    pub(super) async fn tor_behind_mock_proxy() -> (
-        TorTransport,
-        TcpTransport,
-        crate::transport::PacketRx,
-        TransportAddr,
-    ) {
-        let (dest_tx, dest_rx) = packet_channel(32);
-        let dest_config = TcpConfig {
-            bind_addr: Some("127.0.0.1:0".to_string()),
-            ..Default::default()
-        };
-        let mut dest = TcpTransport::new(TransportId::new(100), None, dest_config, dest_tx);
-        dest.start_async().await.unwrap();
-        let dest_addr = dest.local_addr().unwrap();
-
-        let mock = MockSocks5Server::new(dest_addr).await.unwrap();
-        let proxy_addr = mock.addr();
-        let _proxy_handle = mock.spawn();
-
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            socks5_addr: Some(proxy_addr.to_string()),
-            ..Default::default()
-        };
-        let mut t = TorTransport::new(TransportId::new(200), None, config, tx);
-        t.start_async().await.unwrap();
-        let target = TransportAddr::from_string(&dest_addr.to_string());
-        (t, dest, dest_rx, target)
-    }
-
-    /// With no pooled connection and no connect under way, `send_existing`
-    /// fails with `NotConnected` and opens nothing.
-    #[tokio::test]
-    async fn send_existing_without_connection_fails_fast_and_dials_nothing() {
-        let (mut t, mut dest, _dest_rx, target) = tor_behind_mock_proxy().await;
-
-        let result = t.send_existing(&target, &build_msg1_frame()).await;
-
-        assert!(
-            matches!(result, Err(TransportError::NotConnected)),
-            "expected NotConnected, got {result:?}"
-        );
-        assert!(
-            t.connecting.lock().await.is_empty(),
-            "a connect was started"
-        );
-        assert_eq!(t.stats().snapshot().connections_established, 0);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(
-            dest.stats().snapshot().connections_accepted,
-            0,
-            "the destination saw a connection"
-        );
-
-        t.stop_async().await.unwrap();
-        dest.stop_async().await.unwrap();
-    }
-
-    /// A background connect that has finished is moved into the pool and
-    /// carries the send, with no second connection opened.
-    #[tokio::test]
-    async fn send_existing_promotes_a_finished_background_connect_and_sends_on_it() {
-        let (mut t, mut dest, mut dest_rx, target) = tor_behind_mock_proxy().await;
-
-        t.connect_async(&target).await.unwrap();
-        let mut waited = 0;
-        while !t
-            .connecting
-            .try_lock()
-            .is_ok_and(|c| c.get(&target).is_some_and(|e| e.task.is_finished()))
-        {
-            assert!(waited < 150, "background connect never finished");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            waited += 1;
-        }
-        let frame = build_msg1_frame();
-        t.send_existing(&target, &frame).await.unwrap();
-
-        let received = tokio::time::timeout(Duration::from_secs(5), dest_rx.recv())
-            .await
-            .expect("timeout waiting for packet")
-            .expect("channel closed");
-        assert_eq!(received.data, frame);
-        assert!(
-            t.connecting.lock().await.is_empty(),
-            "the finished connect was left in the connecting map"
-        );
-        assert_eq!(t.stats().snapshot().connections_established, 1);
-        assert_eq!(
-            dest.stats().snapshot().connections_accepted,
-            1,
-            "the send used the background connection, not a new one"
-        );
-
-        t.stop_async().await.unwrap();
-        dest.stop_async().await.unwrap();
-    }
-
-    /// When the background connect fails because the SOCKS5 proxy is
-    /// unreachable, `send_existing` fails with `NotConnected`, drops the
-    /// failed connect, and `connect_async` can start a new attempt.
-    #[tokio::test]
-    async fn send_existing_after_a_failed_background_connect_drops_it_so_a_new_one_can_start() {
-        // A proxy port nothing listens on: every connect through it fails.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let proxy_addr = closed.local_addr().unwrap();
-        drop(closed);
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            socks5_addr: Some(proxy_addr.to_string()),
-            ..Default::default()
-        };
-        let mut t = TorTransport::new(TransportId::new(200), None, config, tx);
-        t.start_async().await.unwrap();
-        let target = TransportAddr::from_string("127.0.0.1:9");
-
-        t.connect_async(&target).await.unwrap();
-        let mut waited = 0;
-        while !t
-            .connecting
-            .try_lock()
-            .is_ok_and(|c| c.get(&target).is_some_and(|e| e.task.is_finished()))
-        {
-            assert!(waited < 150, "background connect never finished");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            waited += 1;
-        }
-        let result = t.send_existing(&target, &build_msg1_frame()).await;
-
-        assert!(
-            matches!(result, Err(TransportError::NotConnected)),
-            "expected NotConnected, got {result:?}"
-        );
-        assert!(
-            t.connecting.lock().await.get(&target).is_none(),
-            "the failed connect was left in the connecting map"
-        );
-        assert!(t.pool.lock().await.is_empty());
-        t.connect_async(&target).await.unwrap();
-        assert!(
-            t.connecting.lock().await.get(&target).is_some(),
-            "connect_async did not start a new attempt"
-        );
-
-        t.stop_async().await.unwrap();
-    }
-
-    /// Wait until the background connect to `target` has finished, leaving
-    /// it in the connecting map.
-    async fn wait_background_finished(t: &TorTransport, target: &TransportAddr) {
-        let finished = wait_until(
-            || {
-                t.connecting
-                    .try_lock()
-                    .is_ok_and(|c| c.get(target).is_some_and(|e| e.task.is_finished()))
-            },
-            Duration::from_secs(3),
-        )
-        .await;
-        assert!(finished, "background connect to {target} never finished");
-    }
-
-    /// A background connect through a proxy that accepts the TCP connection
-    /// but never answers the SOCKS5 greeting times out, and is counted in
-    /// `connect_timeouts` as an inline one is.
-    #[tokio::test]
-    async fn background_connect_timeout_is_counted() {
-        // Bound and listening, never accepted: the kernel completes the TCP
-        // handshake and nothing ever replies.
-        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let (tx, _rx) = packet_channel(32);
-        let config = TorConfig {
-            socks5_addr: Some(silent.local_addr().unwrap().to_string()),
-            connect_timeout_ms: Some(200),
-            ..Default::default()
-        };
-        let mut t = TorTransport::new(TransportId::new(200), None, config, tx);
-        t.start_async().await.unwrap();
-        let target = TransportAddr::from_string("127.0.0.1:9");
-
-        t.connect_async(&target).await.unwrap();
-        wait_background_finished(&t, &target).await;
-
-        let stats = t.stats().snapshot();
-        assert_eq!(stats.connect_timeouts, 1, "the timeout was not counted");
-        assert_eq!(stats.connect_refused, 0);
-        assert_eq!(stats.socks5_errors, 0);
-        let result = t.send_existing(&target, &build_msg1_frame()).await;
-        assert!(matches!(result, Err(TransportError::NotConnected)));
-        assert_eq!(
-            t.stats().snapshot().connect_timeouts,
-            1,
-            "taking the result counted the timeout again"
-        );
-
-        t.stop_async().await.unwrap();
-    }
-}
+#[path = "tests/exit.rs"]
+mod exit_tests;
+
+#[cfg(test)]
+#[path = "tests/common.rs"]
+mod test_common;
+
+#[cfg(test)]
+#[path = "tests/addr.rs"]
+mod addr_tests;
+
+#[cfg(test)]
+#[path = "tests/start.rs"]
+mod start_tests;
+
+#[cfg(test)]
+#[path = "tests/inbound.rs"]
+mod inbound_tests;
+
+#[cfg(test)]
+#[path = "tests/connect.rs"]
+mod connect_tests;
+
+#[cfg(test)]
+#[path = "tests/send.rs"]
+mod send_tests;
+
+#[cfg(test)]
+#[path = "tests/close.rs"]
+mod close_tests;

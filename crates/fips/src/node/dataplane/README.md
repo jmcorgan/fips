@@ -14,7 +14,8 @@ per-message behaviour the router hands off to lives in `../handlers/`,
 ## Data flow
 
 1. `Node::run_rx_loop_with_shutdown` (`rx_loop.rs`) takes the node's
-   receivers into locals and runs a `biased` `select!` over them: decrypt
+   receivers from its runtime (`../runtime/`) into locals, an idle channel
+   with its sender in place of each that is not there, and runs a `biased` `select!` over them: decrypt
    worker bounces, transport packets, child exits, interface presence
    edges, the IPv6 adapter's datagrams and learned keys, app-owned TUN
    packets, netmon changes, native API and control requests, the path
@@ -51,7 +52,7 @@ per-message behaviour the router hands off to lives in `../handlers/`,
    0x52 to 0x54.
 5. `handle_session_datagram` (`forwarding.rs`) warms the coordinate cache
    from plaintext session headers, resolves the next hop and carries out
-   the routing core's outcome: local delivery to `../handlers/session.rs`,
+   the routing core's outcome: local delivery to `../handlers/session/`,
    the hop-limit drop, the forward, or a routing error (CoordsRequired,
    PathBroken, MtuExceeded) paced by the per-peer budget
    (`../peer_budget.rs`).
@@ -67,7 +68,7 @@ per-message behaviour the router hands off to lives in `../handlers/`,
   rekeys and purges, path MTU expiry, peering retries, tree and filter
   checks, stats, MMP, heartbeats, link rekeys, lookups, probes, transport
   discovery, congestion sampling, connected UDP activation, worker
-  liveness and, in debug builds, the peer map audit); `process_packet`;
+  liveness, transports that stopped listening and, in debug builds, the peer map audit); `process_packet`;
   and the handling of the IPv6 adapter's datagrams and learned keys.
   Tests on a frozen clock call `tick` to run every timer the daemon runs,
   in its order. The path machines run on their own timer arm, not here.

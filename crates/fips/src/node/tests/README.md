@@ -11,19 +11,22 @@ library tests (`cargo test --lib`, or nextest), named
 Unit tests of a single node module live beside that module instead (for
 example `../settle/tests/`, `../peering/tests/`, `../dataplane/tests/`,
 `../netmon/tests.rs` and
-`../session/tests.rs`). Three files here are not node-level tests but unit
+`../session/tests.rs`). Seven files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
-`../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`)
-and `reloadable.rs` (from `../reloadable.rs`).
+`../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`),
+`effects.rs` (from `../effects.rs`), `names.rs` (from `../names.rs`),
+`probes.rs` (from `../probes.rs`), `reloadable.rs` (from `../reloadable.rs`) and
+`work.rs` (from `../work.rs`).
 
 ## How the tests run
 
 - **Declaration.** `mod.rs` declares every other file. Some are gated:
   `ble.rs`, `ble_address.rs` and `ble_queue.rs` on `cfg(ble_available)`
   (set by `build.rs` where a BLE backend exists), `tun_warning.rs` on Linux,
-  `status.rs`, `link_bench.rs`, `refused_start.rs` and `second_start.rs` on
-  Unix, and `instr_capture.rs` on the `profiling` feature.
+  `status.rs`, `link_bench.rs`, `refused_start.rs`, `second_start.rs` and
+  `session_packets.rs` on Unix, and `instr_capture.rs` on the `profiling`
+  feature.
   `restart_replay.rs` is compiled out (`#[cfg(any())]`): its captures are
   of the two-message IK msg1, and on this line a restart is decided at the
   msg3, which a replayed msg1 cannot reach. `testing/left-off-next.txt`
@@ -61,9 +64,11 @@ and `reloadable.rs` (from `../reloadable.rs`).
   `make_test_node` and its MTU and config forms, `node_as` (a test node
   with a given identity), `ordered_ids` (two identities in a requested
   node-address order, without redrawing), the shared
-  `LOOPBACK_REGISTRY`, `initiate_handshake` and `dial_at`,
+  `LOOPBACK_REGISTRY`, `initiate_handshake` and `dial_at` (both connect
+  the transport and wait for the connection before they send msg1),
   `process_available_packets` and `drain_all_packets`, loopback taps,
-  delays, aliases and silenced links, `restarted_node`, `run_tree_test`,
+  delays, aliases and silenced links, `unplug` and `plug` (an address taken off
+  the registry, so a send to it fails, and put back), `restarted_node`, `run_tree_test`,
   `converge_nodes`, `verify_tree_convergence`, `cleanup_nodes`, and
   `lock_large_network_test`.
 - `bloom.rs` exports the P, M, C filter fixture (`flip_fixture`) that the
@@ -107,12 +112,24 @@ it holds the node to. In outline:
   of a peer already removed),
   `refused_start.rs` (a start refused after its transports came up: the
   state it ends in and whether the transports are closed),
+  `health.rs` (what a node may do while `Faulted`; a start publishes its
+  health once, counting an interface edge
+  that comes after its last child; reading the queued edges at a start
+  publishes nothing, while the receive loop publishes the health of each edge
+  it reads; a stop and a drain forget which children had failed or were
+  absent; and, on real UDP, a transport that stops listening is logged and
+  published once, as `Degraded` beside another and as `Faulted` when it was
+  the last, after which the node still runs its loop, retries, answers
+  `show_status`, drains, stops and starts again, while a node that only dials,
+  waits for its interface or drains reports nothing),
   `link_created_at.rs` (the creation time `show_links` reports),
-  `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
-  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
-  instance a numeric address is dialled on: a dual-stack `[::]` one takes an
-  IPv4 address where no IPv4 one is up; and a new peer found by mDNS, from the
-  instance bound to its advert's interface), `udp_iface.rs` (a UDP
+  `tun_warning.rs`, `app_tun.rs` (the app-owned TUN, and the order in which a
+  node dropped without a stop drops its adapter, its transports and its packet
+  channel), `host_link.rs` (the IPv6 adapter link), `dns_mesh.rs`,
+  `udp_dns.rs`, `udp_family.rs` (the UDP instance a numeric address is dialled
+  on: a dual-stack `[::]` one takes an IPv4 address where no IPv4 one is up; and
+  a new peer found by mDNS, from the instance bound to its advert's interface),
+  `udp_iface.rs` (a UDP
   instance whose interface is missing at start), `advert_dial.rs` (an
   open-discovery advert's host name dialed only at an address the advert
   endpoint rule admits, by the retry schedule and by the fallback after a
@@ -124,7 +141,8 @@ it holds the node to. In outline:
   the dial that starts the first fetch),
   `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, which take the
-  operator's UDP settings but not its interface, a traversal
+  operator's UDP settings but not its interface, one adopted by a node with no
+  listener left, a traversal
   that finishes while the peer is being dialled in another way, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs`, `task_wait.rs` and `order.rs` (the steps of the tick,
@@ -132,7 +150,8 @@ it holds the node to. In outline:
   drain, each compared with a written list through the marks of
   `../order.rs`, with the lifecycle's log lines by level, target and
   message; that a passed drain deadline still waits for an arm that is
-  ready and for a tick due with it; that each step of the tick is named
+  ready and for a tick due with it; that the loop of a node never started
+  reaches its tick; that each step of the tick is named
   after the method it calls, read from the source; the steps inside an adapter attach and detach, a
   failed adoption of a traversal and the start of Nostr rendezvous; and a
   stopping node's peer hearing of it. The start, stop and drain of a node
@@ -164,7 +183,8 @@ it holds the node to. In outline:
   `link_dead_floor.rs`, `disconnect.rs`, `netmon.rs` (the reaction to a
   network change), `mmp_accounting.rs` (what a link's MMP takes from
   the peer's reports, and what it leaves out of loss), `mmp_chartests.rs`
-  and `traffic_diag.rs`.
+  (the report handlers, and the name their metrics lines carry) and
+  `traffic_diag.rs`.
 - **Tree, filters, routing and lookups:** `spanning_tree.rs`,
   `tree_gate.rs`, `tree_send_failure.rs`, `tree_mtu.rs` (TreeAnnounce
   sends the link refuses as too large), `tree_distance_json.rs`
@@ -182,32 +202,56 @@ it holds the node to. In outline:
   `coord_forgery.rs`,
   `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs`, `lookup_floors.rs`
   (a request remembered for at least 10 s and a retry refused for at most
-  2 s, whatever is configured) and
+  2 s, whatever is configured), `lookup_sends.rs` (a copy of a request that
+  cannot be sent among several, two retries in one tick, a retry and a lookup
+  given up in one tick, a first attempt and a retry nobody was asked for, the
+  settings a request goes out with, that a refused lookup allocates nothing, and
+  when the lines about a full lookup table come), `lookup_takers.rs` (a Leaf
+  passes no request on, and a lookup asks no peer that is not Full or whose link
+  is smaller than the IPv6 adapter's MTU),
+  `lookup_answers.rs` (what an accepted answer changes beyond the route: the
+  open session's coordinate warmup and the key cache) and
   `route_clock.rs` (the routing tables and pending native flows against
   steps of the wall clock, and the Unix-millisecond times the control
   socket shows for them).
 - **End-to-end sessions:** `session.rs` (the largest file),
   `session_peer_coords.rs`, `session_admission.rs` (the node's own sessions
   held to the session table cap and not to the half-open share that bounds
-  received setups), `session_idle_floor.rs` (an idle session held for at
+  received setups), `session_handshake_size.rs` (a handshake message of the
+  wrong size dropped before the session table is asked), `session_steps.rs`
+  (what a step does first, where that is what it is for, and when a session says
+  that it is up and is told of as gone), `session_packets.rs`
+  (what a data message allocates each way, and what one sent from the hold does,
+  that a frame moves its session to new
+  keys before it is delivered, the size a session's own message is known by, and
+  the counters a message that cannot leave spends and records),
+  `session_idle_floor.rs` (an idle session held for at
   least 90 s, whatever is configured), `nested_signal.rs` (no routing signal
   answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host packets
-  held behind a lost route or a session in setup, and their release) and
-  `native_mtu.rs` (the native API's payload bound against a session's path
-  MTU).
+  held behind a lost route or a session in setup, their release, what is left
+  of it when a send fails, and their end with an idle session), `held_native.rs`
+  (what a flush of held native datagrams does when one of its sends fails or its
+  event is dropped while one is out, the last for the host's packets too, and
+  that a flush with nothing held allocates nothing) and `native_mtu.rs` (the
+  native API's payload bound against a session's path MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
-- **Transports at node level:** `tcp.rs`, `ble.rs` and `ble_address.rs`
+- **Transports at node level:** `tcp.rs`, `late_connect.rs` (a TCP connect
+  that opens after the node has given its dial up, or whose connection has
+  closed again before the node looks), `ble.rs` and `ble_address.rs`
   (which radio and which link address a configured BLE peer address
   resolves to).
-- **Diagnostics:** `probe.rs`.
+- **Diagnostics:** `probe.rs` (probes of a direct peer, and of a target two
+  hops away that only a lookup finds).
 - **Measurements:** `link_bench.rs` (the instructions and time one frame
   costs the node's loop to send, receive and forward, inline and with crypto
-  workers; an ignored test run by hand in a release build, whose module doc
+  workers, session data by each door it comes in by among them, and the host's
+  over a transport that refuses most sends, so that they are held and sent from
+  the hold; an ignored test run by hand in a release build, whose module doc
   gives the command and the environment variables). The node calls its
   `added_clones` in `send_frame`, `process_packet` and
-  `try_send_session_data_pipelined`, in test builds only, so a run can add
+  `send_by_worker`, in test builds only, so a run can add
   clones to each frame and show what the measurement notices. It calls the
   node's methods and names no field of `Node`, so that one copy of the file
   can measure two builds whose fields differ.

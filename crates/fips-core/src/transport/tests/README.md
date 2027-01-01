@@ -1,7 +1,13 @@
 # crates/fips-core/src/transport/tests
 
-Unit tests for the transport value types one level up.
+Unit tests for the files one level up. `stream/` has its own.
 
+- `framing.rs`: tests for `framing.rs` (`transport::framing::tests::...`):
+  where a frame of each kind ends, read from prefixes written by hand; the
+  prefixes that are refused, for their version, phase or length, at the
+  largest frame accepted and at each handshake message's own size; and the
+  text of each refusal, which a host logs. Reading the bytes is fips-mesh's,
+  and so are the tests of it.
 - `types.rs`: tests for `types.rs`, attached from there with
   `#[cfg(test)] #[path = "tests/types.rs"] mod tests;`, so they are a
   child module of `types` and keep their names

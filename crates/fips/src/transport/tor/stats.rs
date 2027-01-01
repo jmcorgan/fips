@@ -5,6 +5,7 @@ use portable_atomic::{AtomicU64, Ordering};
 use serde::Serialize;
 
 use crate::transport::PoolCounters;
+use crate::transport::pool::PoolCounts;
 use crate::transport::socks5::{ProxiedStats, ProxiedStatsBase};
 
 /// Statistics for a Tor transport instance.
@@ -19,8 +20,8 @@ pub struct TorStats {
     pub connections_rejected: AtomicU64,
     pub control_errors: AtomicU64,
     /// Inbound (accepted via onion service) / outbound (SOCKS5 connect)
-    /// connection-pool occupancy. Inbound drives the
-    /// `max_inbound_connections` admission check.
+    /// connection-pool occupancy, as the transport's table of connections had
+    /// it after its last change.
     pub pool: PoolCounters,
 }
 
@@ -97,27 +98,7 @@ impl TorStats {
         self.control_errors.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Increment the inbound pool count (called on accept).
-    pub fn record_pool_inbound_added(&self) {
-        self.pool.record_inbound_added();
-    }
-
-    /// Decrement the inbound pool count (called on inbound receive-loop exit).
-    pub fn record_pool_inbound_removed(&self) {
-        self.pool.record_inbound_removed();
-    }
-
-    /// Increment the outbound pool count (called on SOCKS5-connect promote).
-    pub fn record_pool_outbound_added(&self) {
-        self.pool.record_outbound_added();
-    }
-
-    /// Decrement the outbound pool count (called on outbound receive-loop exit).
-    pub fn record_pool_outbound_removed(&self) {
-        self.pool.record_outbound_removed();
-    }
-
-    /// Load the current inbound pool count for the admission gate.
+    /// Load the current inbound pool count.
     pub fn pool_inbound_count(&self) -> u64 {
         self.pool.inbound_count()
     }
@@ -145,6 +126,12 @@ impl TorStats {
     }
 }
 
+impl PoolCounts for TorStats {
+    fn hold(&self, inbound: u64, outbound: u64) {
+        self.pool.set(inbound, outbound);
+    }
+}
+
 impl Default for TorStats {
     fn default() -> Self {
         Self::new()
@@ -166,6 +153,10 @@ impl ProxiedStats for TorStats {
 
     fn record_send_error(&self) {
         TorStats::record_send_error(self);
+    }
+
+    fn record_connection_established(&self) {
+        TorStats::record_connection_established(self);
     }
 }
 

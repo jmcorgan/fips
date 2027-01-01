@@ -28,24 +28,37 @@ changing anything here.
 - `identity/`: node and peer identity types and their encodings. Its own
   README describes it.
 - `node/`: node-level bookkeeping that is not a protocol layer: the
-  handshake, session-setup and lookup-signing rate limiters, and the
-  stats history. Its own README describes it.
+  identity cache, the path MTU of each destination, what is held for a
+  destination until its session opens, the handshake and session-setup
+  rate limiters, and the stats history. Its own README
+  describes it.
 - `noise/`: the Noise handshakes, the transport sessions, the replay
   window, the cipher state and the AEAD under it, and the fixed sizes of
   the handshake messages. Its own README describes it.
 - `proto/`: the protocol: wire codecs and sans-IO state machines for
   every layer. The fips-mesh crate reaches it as `crate::proto`. Its own
   README describes it.
+- `scan.rs`: the reading of Rust source that both crates' tests hold code
+  by: its tokens, a struct's fields against a list of them
+  (`assert_listed`), and whether an owner, a part of the node that only
+  decides, does more than that (`assert_decides`). Each crate scans its own
+  sources, since a packaged crate has no other's beside it. `OWNERS` lists
+  the owners of this crate with their fields; a new one goes there.
+  Compiled for tests and under the `test-hooks` feature only, and hidden
+  from the documentation.
 - `time/`: the `Clock` and `Instant` traits, through which the host
   supplies the time. The core takes instants as arguments and never
   reads a clock. Its own README describes it.
 - `transport/`: the transport value types (identifiers, address,
-  statistics) that transports and the protocol cores both name. Its own
-  README describes it.
+  statistics) that transports and the protocol cores both name, and what the
+  transports decide without a socket. The rest of the crate uses the types
+  only. Its own README describes it.
 - `utils/`: small shared value types: the session index and its
   allocator, which draws from the host's entropy source, the hash
-  map for keys a peer can choose, keyed from that source, and the set
-  of this node's interface prefixes.
+  map for keys a peer can choose, keyed from that source, the set of
+  this node's interface prefixes, the latch that holds the log of a full
+  table to two lines, the trait by which an owner adds to counters the
+  host keeps, and what an owner is told of a send.
   Its own README describes it.
 - `tests/`: the unit tests of the files at this level, attached from
   each file by `#[path]`. Its own README describes it.

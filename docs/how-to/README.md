@@ -41,6 +41,7 @@ X" to "X is done".
 | [write-a-native-api-client.md](write-a-native-api-client.md) | Speak the native datagram API's line protocol directly from C, Python or Go, where there is no client library |
 | [serve-many-peers-on-one-thread.md](serve-many-peers-on-one-thread.md) | Handle every native API flow from one `poll` loop instead of a thread per peer |
 | [migrate-an-embedder-to-v0.6.md](migrate-an-embedder-to-v0.6.md) | Move code that uses the `fips` library crate to v0.6.0: the core types' new import paths, then each other change that can stop it building or change what it does, and what to do |
+| [migrate-an-embedder-to-v0.7.md](migrate-an-embedder-to-v0.7.md) | Move code that uses the `fips` library crate from v0.6 to v0.7.0: each change that can stop it building or change what it does, and what to do |
 | [push-network-changes-from-an-embedder.md](push-network-changes-from-an-embedder.md) | Have an Android or iOS app that embeds the `fips` library tell its node when the phone's network moves |
 | [build-fips-core-for-bare-metal.md](build-fips-core-for-bare-metal.md) | Add the `fips-core` crate to microcontroller firmware and run a link handshake as a check |
 | [upgrade-a-node-to-v0.6.md](upgrade-a-node-to-v0.6.md) | Move a node that runs the `fips` daemon from v0.5.x to v0.6.0: the settings it now refuses or runs differently, changed peering behaviour, renamed log targets and socket fields, the mesh firewall merge, and the OpenWrt steps |

@@ -107,8 +107,8 @@ fn lookup_node(config: Config) -> (Node, NodeAddr) {
 
 /// The attempt number of the pending lookup for `target`.
 fn attempt(node: &Node, target: &NodeAddr) -> u8 {
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight()
         .get(target)
         .expect("precondition: the lookup is still pending")
         .attempt
@@ -136,8 +136,8 @@ fn suppressed(node: &Node) -> u64 {
 
 /// Record `request_id` as outstanding for `target`, as a sent lookup does.
 fn seed_pending_lookup(node: &mut Node, target: NodeAddr, request_id: u64) {
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .entry(target)
         .or_insert_with(|| crate::proto::lookup::PendingLookup::new(route_now()))
         .record(request_id);
@@ -498,6 +498,7 @@ async fn a_transit_mtu_exceeded_is_emitted_after_a_backward_wall_clock_step() {
 
     let (mut node, peer, _stats, _remote) = peer_behind_the_encrypt_workers().await;
     let mtu = node
+        .runtime
         .transports
         .get(&fips_core::transport::TransportId::new(1))
         .expect("precondition: the fixture's UDP transport")
@@ -537,7 +538,7 @@ async fn a_transit_mtu_exceeded_is_emitted_after_a_backward_wall_clock_step() {
     pass(PAST_ERROR_INTERVAL);
     forward(&mut node, &peer, &oversize).await;
     let suppressed = suppressed(&node);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
     assert_eq!(

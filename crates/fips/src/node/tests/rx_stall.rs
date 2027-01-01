@@ -179,18 +179,21 @@ async fn node_from(mut node: Node, connect_timeout_ms: u64) -> (Node, PacketTx, 
     let mut tcp = TcpTransport::new(TransportId::new(TCP_ID), None, tcp_cfg, tx.clone());
     tcp.start_async().await.unwrap();
 
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(UDP_ID), TransportHandle::Udp(udp));
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
-    node.packet_rx = Some(rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(None, rx);
+    node.supervisor.force(NodeState::Running);
     (node, tx, udp_addr)
 }
 
 /// The node's TCP transport.
 fn tcp(node: &Node) -> &TransportHandle {
-    node.transports
+    node.runtime
+        .transports
         .get(&TransportId::new(TCP_ID))
         .expect("no TCP transport")
 }
@@ -205,7 +208,7 @@ fn tcp_stats(node: &Node) -> TcpStatsSnapshot {
 
 /// Stop every transport the node holds.
 async fn stop_all(node: &mut Node) {
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -417,7 +420,7 @@ async fn msg1_over_real_tcp(node: &mut Node) -> (TcpStream, ReceivedPacket) {
     let mut client = TcpStream::connect(listen).await.unwrap();
     let data = craft_msg1(node, 0x51);
     client.write_all(&data).await.unwrap();
-    let rx = node.packet_rx.as_mut().expect("packet channel");
+    let rx = node.packet_rx().expect("packet channel");
     let packet = timeout(Duration::from_secs(2), rx.recv())
         .await
         .expect("msg1 never reached the packet channel")
@@ -903,7 +906,7 @@ async fn tick_progress(poisoned: usize) -> TickProgress {
         TransportHandle::Tcp(t) => t.stats().clone(),
         _ => unreachable!(),
     };
-    let live_udp = match node.transports.get(&TransportId::new(UDP_ID)) {
+    let live_udp = match node.runtime.transports.get(&TransportId::new(UDP_ID)) {
         Some(TransportHandle::Udp(t)) => t.stats().clone(),
         _ => unreachable!(),
     };
@@ -1173,7 +1176,7 @@ async fn arm_site(row: ReplySite, bh: &Blackhole) -> Armed {
             let dir = tempfile::tempdir().unwrap();
             let sender = Identity::generate();
             let mut base = make_node();
-            base.peer_acl = PeerAclReloader::with_paths(
+            base.runtime.acl = PeerAclReloader::with_paths(
                 dir.path().join("peers.allow"),
                 dir.path().join("peers.deny"),
             );

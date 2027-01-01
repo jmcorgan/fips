@@ -10,7 +10,7 @@ use super::{IPV6_ADDRESS_PREFIX, IdentityError, NodeAddr, NodePrefix};
 /// The address uses the IPv6 Unique Local Address (ULA) prefix `fd00::/8`,
 /// providing 120 bits for the node_addr hash. This format allows applications
 /// designed for IP transports to bind to these addresses via a TUN interface.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ipv6Address([u8; 16]);
 
 impl Ipv6Address {

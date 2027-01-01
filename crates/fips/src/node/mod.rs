@@ -17,6 +17,7 @@ mod dataplane;
 #[cfg(unix)]
 pub(crate) mod decrypt_worker;
 pub(crate) mod diag;
+mod effects;
 #[cfg(unix)]
 pub(crate) mod encrypt_worker;
 mod handlers;
@@ -24,18 +25,21 @@ pub(crate) mod handoff;
 pub(crate) mod identities;
 pub(crate) mod lifecycle;
 pub(crate) mod metrics;
+mod names;
 pub(crate) mod netmon;
 pub use netmon::NetmonTrigger;
 pub(crate) mod path_mtu;
 mod peer_budget;
 mod peering;
+mod probes;
 mod rate_limit;
 pub(crate) mod reject;
 mod reloadable;
+mod runtime;
 pub(crate) mod session;
 pub(crate) mod settle;
-pub(crate) use handlers::probe::ProbeJob;
 pub(crate) use handlers::rekey::REKEY_HANDSHAKE;
+pub(crate) use probes::ProbeJob;
 
 pub(crate) mod stats;
 pub(crate) mod stats_history;
@@ -43,14 +47,14 @@ pub(crate) mod stats_history;
 mod tests;
 mod tree;
 pub(crate) mod unsent;
+mod work;
 #[cfg(unix)]
 pub(crate) mod worker_set;
 
 #[cfg(test)]
 use self::order::Mark;
 use self::peer_budget::PeerBudget;
-use self::rate_limit::{HandshakeRateLimiter, LookupSignRateLimiter, SessionSetupRateLimiter};
-use self::reloadable::Reloadable;
+use self::rate_limit::{HandshakeRateLimiter, SessionSetupRateLimiter};
 
 /// Half-range of the symmetric jitter applied to the per-session rekey timer.
 /// Each session draws an offset uniformly from `[-REKEY_JITTER_SECS,
@@ -97,11 +101,11 @@ use crate::proto::fmp::wire::{
     prepend_inner_header,
 };
 use crate::proto::fmp::{Fmp, NodeProfile};
-use crate::proto::fsp::Fsp;
 use crate::proto::fsp::quorum::LinkQuorum;
-use crate::proto::lookup::{Lookup, LookupBackoff, LookupForwardRateLimiter};
+use crate::proto::lookup::{LookupBackoff, LookupForwardRateLimiter, Lookups};
 use crate::proto::mmp::Mmp;
-use crate::proto::routing::{self, Router, RoutingErrorRateLimiter};
+use crate::proto::probe::{NextHopFacts, NoHopReason};
+use crate::proto::routing::{self, RouteClass, Router};
 use crate::proto::stp::TreeState;
 use crate::time::{HostClock, WallStamp};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -115,11 +119,15 @@ use crate::utils::index::IndexAllocator;
 use crate::{Config, ConfigError, Identity};
 use fips_core::cache::{Funding, Placed};
 use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
+use fips_core::node::hold::native::NativeHold;
+use fips_core::node::hold::tun::TunHold;
+use fips_core::node::identities::IdentityCache;
+use fips_core::node::path_mtus::PathMtus;
 use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use rand::Rng;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 use thiserror::Error;
@@ -238,14 +246,14 @@ impl Node {
     /// Test-only: place a transport into the node's map directly.
     ///
     /// The snapshot tests live in `crate::control` and so cannot reach the
-    /// private `transports` field, but the interface-presence block they need
+    /// private `runtime` field, but the interface-presence block they need
     /// to pin only exists on a real interface-bound transport. Mirrors
     /// `isolate_peer_acl_for_test`: a narrow hook, so the fixture stays honest
     /// rather than the snapshot being hand-authored JSON that nothing
     /// produces.
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn insert_transport_for_test(&mut self, id: TransportId, handle: TransportHandle) {
-        self.transports.insert(id, handle);
+        self.runtime.transports.insert(id, handle);
     }
 }
 
@@ -272,8 +280,23 @@ pub enum NodeState {
     /// Operational but degraded: ≥1 transport is up and the
     /// node is serving, but one or more configured optional children (a
     /// transport beyond the first, Nostr, mDNS, TUN, DNS, or a worker pool)
-    /// failed to start. Still operational — a degraded node serves traffic.
+    /// failed to start or has since ended, or an interface is away. Still
+    /// operational — a degraded node serves traffic.
     Degraded,
+    /// Running, but every transport that came up has since lost the task
+    /// that listens on it, so no new session can come in. The node still
+    /// sends. A session goes on if something else receives for it: the task of
+    /// its TCP, Tor or BLE connection, or its UDP peer's own connected socket,
+    /// which only Linux and macOS open. On any other, as over Ethernet, the
+    /// node hears nothing more, and drops the peer after
+    /// `node.link_dead_timeout_secs`.
+    ///
+    /// The state says this and changes nothing the node does: it peers,
+    /// retries, stops and drains as a `Running` node would. It stays until the
+    /// node is restarted, whatever comes up later. Unlike `Failed`, which a
+    /// start ends in, it is reached only by a node that is running; a
+    /// `Degraded` node still has a transport up.
+    Faulted,
     /// Bounded graceful drain in progress: a shutdown
     /// `Disconnect` has been broadcast and the node is waiting for peers to
     /// clear (bounded by `node.drain_timeout_secs`) before teardown. Not
@@ -292,9 +315,14 @@ pub enum NodeState {
 
 impl NodeState {
     /// Check if node is operational. A `Degraded` node is operational — it is
-    /// serving, just missing an optional child.
+    /// serving, just missing an optional child. So is a `Faulted` one: it
+    /// still sends, serves the sessions something still receives for, and can
+    /// take a transport handed to it.
     pub fn is_operational(&self) -> bool {
-        matches!(self, NodeState::Running | NodeState::Degraded)
+        matches!(
+            self,
+            NodeState::Running | NodeState::Degraded | NodeState::Faulted
+        )
     }
 
     /// Check if node can be started. A `Failed` node is not restartable
@@ -304,10 +332,13 @@ impl NodeState {
         matches!(self, NodeState::Created | NodeState::Stopped)
     }
 
-    /// Check if node can be stopped. Both `Running` and `Degraded` nodes are
-    /// operational and can be stopped or drained.
+    /// Check if node can be stopped. `Running`, `Degraded` and `Faulted` nodes
+    /// are operational and can be stopped or drained.
     pub fn can_stop(&self) -> bool {
-        matches!(self, NodeState::Running | NodeState::Degraded)
+        matches!(
+            self,
+            NodeState::Running | NodeState::Degraded | NodeState::Faulted
+        )
     }
 }
 
@@ -318,6 +349,7 @@ impl fmt::Display for NodeState {
             NodeState::Starting => "starting",
             NodeState::Running => "running",
             NodeState::Degraded => "degraded",
+            NodeState::Faulted => "faulted",
             NodeState::Draining => "draining",
             NodeState::Failed => "failed",
             NodeState::Stopping => "stopping",
@@ -374,18 +406,6 @@ pub struct AppOwnedUdpSocket {
 /// Key for the link table's reverse lookup.
 type AddrKey = (TransportId, TransportAddr);
 
-/// Per-transport kernel drop tracking for congestion detection.
-///
-/// Sampled every tick (1s). The `dropping` flag indicates whether new
-/// kernel drops were observed since the previous sample.
-#[derive(Debug, Default)]
-struct TransportDropState {
-    /// Previous `recv_drops` sample (cumulative counter).
-    prev_drops: u64,
-    /// True if drops increased since the last sample.
-    dropping: bool,
-}
-
 /// State for a link waiting for transport-level connection establishment.
 ///
 /// For connection-oriented transports (TCP, Tor), the transport connect runs
@@ -438,121 +458,6 @@ fn tree_role_of(
     diag::TreeRole::None
 }
 
-/// How long a bounded table must stay below its bound before its log latch
-/// clears.
-const BOUND_LOG_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Holds the log for one bounded table to two lines a minute.
-///
-/// The first refusal at the bound sets the latch, and the caller logs one
-/// `warn!`. While latched, refusals are only counted. The latch clears once
-/// the table has stayed below its bound for [`BOUND_LOG_HOLD`], and the caller
-/// logs one `info!` carrying the count. It decides and returns; it never logs.
-#[derive(Default)]
-pub(in crate::node) struct BoundLog {
-    latched: bool,
-    refused: u64,
-    below_since: Option<std::time::Instant>,
-}
-
-impl BoundLog {
-    /// Note `n` refusals; true when this note sets the latch, and the caller
-    /// logs one `warn!`.
-    pub(in crate::node) fn refused(&mut self, n: u64) -> bool {
-        if n == 0 {
-            return false;
-        }
-        self.refused = self.refused.saturating_add(n);
-        self.below_since = None;
-        let newly = !self.latched;
-        self.latched = true;
-        newly
-    }
-
-    /// Note the table's state on a tick; `Some(refused)` when the latch
-    /// clears, and the caller logs one `info!`.
-    pub(in crate::node) fn tick(&mut self, at_bound: bool, now: std::time::Instant) -> Option<u64> {
-        if !self.latched {
-            return None;
-        }
-        if at_bound {
-            self.below_since = None;
-            return None;
-        }
-        let since = *self.below_since.get_or_insert(now);
-        if now.saturating_duration_since(since) < BOUND_LOG_HOLD {
-            return None;
-        }
-        self.latched = false;
-        self.below_since = None;
-        Some(std::mem::take(&mut self.refused))
-    }
-}
-
-#[cfg(test)]
-mod bound_log_tests {
-    use super::{BOUND_LOG_HOLD, BoundLog};
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn a_thousand_refusals_set_the_latch_once() {
-        let mut log = BoundLog::default();
-        let latches = (0..1000).filter(|_| log.refused(1)).count();
-        assert_eq!(latches, 1);
-        assert!(!log.refused(0), "no refusals is not a note");
-    }
-
-    #[test]
-    fn the_latch_clears_only_after_a_full_hold_below_the_bound_with_the_count() {
-        let mut log = BoundLog::default();
-        let t0 = Instant::now();
-        assert!(log.refused(1000));
-        assert_eq!(log.tick(true, t0), None);
-        assert_eq!(log.tick(false, t0), None, "the hold starts here");
-        assert_eq!(
-            log.tick(false, t0 + BOUND_LOG_HOLD - Duration::from_millis(1)),
-            None,
-            "59,999 ms below the bound must not clear the latch"
-        );
-        assert_eq!(log.tick(false, t0 + BOUND_LOG_HOLD), Some(1000));
-        assert_eq!(
-            log.tick(false, t0 + BOUND_LOG_HOLD * 2),
-            None,
-            "cleared once"
-        );
-        assert!(log.refused(1), "a refusal after the clear latches again");
-    }
-
-    #[test]
-    fn a_return_to_the_bound_inside_the_hold_restarts_the_wait_without_a_second_latch() {
-        let mut log = BoundLog::default();
-        let t0 = Instant::now();
-        assert!(log.refused(1));
-        assert_eq!(log.tick(false, t0), None);
-        assert_eq!(log.tick(true, t0 + Duration::from_secs(30)), None);
-        assert!(!log.refused(1), "still latched: no second warn");
-        assert_eq!(log.tick(false, t0 + Duration::from_secs(40)), None);
-        assert_eq!(
-            log.tick(
-                false,
-                t0 + Duration::from_secs(40) + BOUND_LOG_HOLD - Duration::from_millis(1)
-            ),
-            None,
-            "the wait restarted when the table returned to its bound"
-        );
-        assert_eq!(
-            log.tick(false, t0 + Duration::from_secs(40) + BOUND_LOG_HOLD),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn an_unlatched_log_never_clears() {
-        let mut log = BoundLog::default();
-        assert_eq!(log.tick(false, Instant::now() + BOUND_LOG_HOLD), None);
-    }
-}
-
 /// A running FIPS node instance.
 ///
 /// This is the top-level container holding all node state.
@@ -578,12 +483,13 @@ pub struct Node {
     context: Arc<context::NodeContext>,
 
     // === Lifecycle Supervisor ===
-    /// Owner of the lifecycle-managed substrate handles (packet-send channel,
-    /// TUN plumbing, DNS task, Nostr/LAN rendezvous, encrypt/decrypt worker
-    /// pools) plus the published `NodeState` and the sans-IO supervisor FSM
-    /// that authors their spawn/teardown ordering. Reached via
-    /// `self.supervisor.*`.
+    /// Owner of the published `NodeState` and the sans-IO supervisor FSM that
+    /// authors the spawn/teardown ordering, both changed through its methods.
     supervisor: lifecycle::supervisor::Supervisor,
+
+    // === Work in hand ===
+    /// What is left to do of the event being handled. Empty between events.
+    work: work::Work<effects::NodeEffect>,
 
     // === Spanning Tree ===
     /// Local spanning tree state.
@@ -596,80 +502,25 @@ pub struct Node {
     // === Routing ===
     /// Address -> coordinates cache (from session setup and discovery).
     coord_cache: CoordCache,
-    /// Per-destination path MTU lookup, keyed by Ipv6Address (mirrors
-    /// `coord_cache.entries[*].path_mtu`). Every change is published to the
-    /// IPv6 adapter, whose SYN/SYN-ACK clamp uses the smaller of the
-    /// local-egress floor and the learned per-destination path MTU.
-    path_mtu_lookup: crate::node::path_mtu::PathMtuMap,
-    /// What this node has published to the IPv6 adapter of its node-wide
-    /// payload limit, and the TCP MSS ceiling it last logged.
-    ///
-    /// Sits beside `path_mtu_lookup` because the two answer halves of the
-    /// same question: that map supplies the per-destination limit, this the
-    /// local-egress one, and the adapter's clamp takes the smaller.
-    node_mtu: handlers::host_link::NodeMtuFeed,
-    /// Which transport last supplied a *link seed* into `path_mtu_lookup`,
-    /// per destination.
-    ///
-    /// A `PathMtuEntry` is released when the link that seeded it goes away,
-    /// but two links to one peer can be up at the same time — a phone on both
-    /// BLE and Wi-Fi Aware, say. Then nothing releases the first entry and a
-    /// wider seed from the second transport is refused by the never-loosen
-    /// rule forever. Recording the seeding transport is what distinguishes a
-    /// value that still describes the current path from one that describes a
-    /// path the peer has left. Absent for destinations reached over multiple
-    /// hops: those are never link-seeded, so never-loosen applies unchanged.
-    ///
-    /// An entry lives exactly as long as the `path_mtu_lookup` entry it
-    /// describes: `path_mtu_lookup_release` drops both together, and peer
-    /// removal is one of its callers, so a peer that never comes back leaves
-    /// nothing behind.
-    path_mtu_seeded_by: HashMap<fips_core::identity::Ipv6Address, TransportId>,
-    /// The embedder's wake-up for the medium-change detector, handed out by
-    /// [`Node::netmon_trigger`] and into the detector at `start()`. Always
-    /// allocated so the trigger works whenever it is fetched.
-    netmon_trigger: netmon::NetmonTrigger,
+    /// The path MTU of each destination, which link seeded it, and the pace
+    /// of its releases. Every change is told to the IPv6 adapter, whose
+    /// SYN/SYN-ACK clamp uses the smaller of the local-egress floor and the
+    /// path MTU of the destination.
+    path_mtus: PathMtus<crate::time::HostInstant>,
 
-    // === Transports & Links ===
-    /// Active transports (owned by Node).
-    transports: HashMap<TransportId, TransportHandle>,
-    /// Per-transport kernel drop tracking for congestion detection.
-    transport_drops: HashMap<TransportId, TransportDropState>,
+    // === Links ===
     /// Active links, with the reverse lookup from (transport_id, remote_addr)
     /// to link_id, and for an inbound handshake leg that took over a key at
     /// msg1, the key and the link it named before.
     links: settle::LinkTable,
 
-    // === Packet Channel ===
-    /// Packet receiver (for event loop).
-    packet_rx: Option<PacketRx>,
-
-    // === Child Exit Channel ===
-    /// Sender half of the runtime child-liveness channel. Cloned into the
-    /// mDNS/Nostr liveness monitor so it self-reports its
-    /// [`Child`](crate::node::lifecycle::supervisor::Child) when it exits; the
-    /// IPv6 adapter's TUN threads and DNS task report on the adapter's own exit
-    /// channel instead. Held on `self` for the rx_loop's lifetime as the
-    /// keep-alive sender so the receiver never observes a spuriously-closed
-    /// channel.
-    child_exit_tx: Option<tokio::sync::mpsc::Sender<crate::node::lifecycle::supervisor::Child>>,
-    /// Receiver half of the runtime child-liveness channel, `take()`-en by the
-    /// rx_loop select arm that feeds `Event::ChildExited` to the supervisor FSM.
-    child_exit_rx: Option<tokio::sync::mpsc::Receiver<crate::node::lifecycle::supervisor::Child>>,
-
-    // === Interface Presence Channel ===
-    /// Sender half of the interface-presence channel, cloned into every
-    /// interface-bound transport so its binder task can report attach and
-    /// detach. Held on `self` for the rx_loop's lifetime as the keep-alive
-    /// sender, exactly like [`Self::child_exit_tx`].
-    ///
-    /// Separate from the child-exit channel because presence is *reversible*:
-    /// an exit is one-way, an interface comes back.
-    transport_presence_tx: Option<crate::transport::PresenceTx>,
-    /// Receiver half of the interface-presence channel, `take()`-en by the
-    /// rx_loop select arm that feeds `Event::ChildAbsent` / `Event::ChildPresent`
-    /// to the supervisor FSM.
-    transport_presence_rx: Option<crate::transport::PresenceRx>,
+    // === Runtime ===
+    /// The node's plumbing beside its protocol state: the seams an embedder
+    /// armed, the Nostr and mDNS rendezvous, the crypto worker pools, the IPv6
+    /// adapter's handles and link, the transports, the channels the receive
+    /// loop reads, the network change detector, the peer access list, and the
+    /// snapshots the control socket's queries answer from.
+    runtime: runtime::Runtime,
 
     // === Handshake Entries ===
     /// The handshake entries (`crate::peer::handshake::Handshake`), keyed by
@@ -696,76 +547,49 @@ pub struct Node {
     peers: settle::PeerMap,
 
     // === End-to-End Sessions ===
-    /// Session table for end-to-end encrypted sessions.
-    /// Keyed by remote NodeAddr.
-    sessions: HashMap<NodeAddr, SessionEntry>,
+    /// The end-to-end encrypted sessions, with who may open one and what they
+    /// count.
+    sessions: session::Sessions,
 
     // === Identity Cache ===
     /// Maps Ipv6Address prefix bytes (bytes 1-15) to (NodeAddr, PublicKey).
     /// Enables reverse lookup from IPv6 destination to session/routing identity.
-    identity_cache: identities::IdentityCache,
+    identity_cache: IdentityCache,
 
     // === Pending TUN Packets ===
-    /// The IPv6 adapter's datagrams queued while waiting for session
-    /// establishment, compressed, with the key they were sent to.
-    /// Keyed by destination NodeAddr, bounded per-dest and total.
-    pending_tun_packets: HashMap<NodeAddr, handlers::session::HeldTun>,
-    /// When each destination in `pending_tun_packets` was first held or last
-    /// had a lookup or session started for it; read only by the held-packet
-    /// backstop. Monotonic, so a clock step neither underflows the age nor
-    /// releases every held destination at once.
-    pending_tun_since: HashMap<NodeAddr, handlers::session::HeldStamp>,
-    /// Whether routing information may still be arriving, which keeps
-    /// packets to destinations no filter reaches held rather than answered.
-    routing_hold: handlers::session::RoutingHold,
-    /// Log latch for `pending_tun_packets` at its destination bound.
-    pending_tun_bound_log: BoundLog,
-    /// Link and session counters used for frames that never left the node,
-    /// waiting to reach the MMP state measuring their epoch. The encrypt
-    /// workers hold clones; see `unsent.rs`.
-    unsent: Arc<unsent::UnsentQueue>,
+    /// The IPv6 adapter's datagrams held while the session to their destination
+    /// opens, or its route is looked up.
+    tun_hold: TunHold<crate::time::HostInstant>,
 
     /// Native API registry: which local ports are held, and where an inbound
     /// datagram goes. Reached only from the `rx_loop`, so it takes no lock.
     native: crate::native::registry::Registry,
 
-    /// Native datagrams held per destination while its session establishes.
+    /// Native datagrams held while the session to their destination opens.
     ///
-    /// Deliberately **not** `pending_tun_packets`: that queue is drained
-    /// through `send_ipv6_packet`, which compresses its bytes as an IPv6
-    /// header, and it records neither a port nor a kind, so nothing could tell
-    /// a native datagram from an IPv6 packet once it was in there.
-    pending_native: HashMap<NodeAddr, VecDeque<crate::node::handlers::PendingNative>>,
+    /// Deliberately **not** `tun_hold`: what that holds goes out on the IPv6
+    /// adapter's port and carries neither a port nor a kind of its own, so
+    /// nothing could tell a native datagram from an IPv6 packet once it was in
+    /// there.
+    native_hold: NativeHold,
 
     // === Discovery ===
-    /// Discovery-subsystem state: recent-request dedup cache, in-flight
-    /// lookups, originator-side backoff, and transit-side forward limiter.
-    lookup: Lookup<crate::time::HostInstant>,
-    /// Signing budget for lookups we answer about ourselves (target-side),
-    /// keyed on the link peer the request arrived over. Held here rather than
-    /// inside `lookup` because it is an `Instant`-based limiter and the
-    /// `proto` tree is clockless.
-    discovery_sign_limiter: LookupSignRateLimiter,
-    /// Log latch for the lookup failure table at its bound. Held here rather
-    /// than inside `lookup` because the shell logs it on the monotonic clock.
-    backoff_bound_log: BoundLog,
-    /// Log latch for the lookup forward limiter at `MAX_FORWARD_ENTRIES`.
-    forward_bound_log: BoundLog,
+    /// The lookups: those in flight, the requests of others, and the limits
+    /// on both.
+    lookups: Lookups<crate::time::HostInstant>,
 
     // === Diagnostics ===
-    /// In-flight `probe` jobs plus their per-target ownership claims. Driven
-    /// once per tick by `poll_probes`; see `node::handlers::probe`.
-    probes: handlers::probe::ProbeRegistry,
+    /// The `probe` diagnostic's jobs, and which of them may open a session to
+    /// its target. Stepped once per tick by `poll_probes`.
+    probes: probes::Probes,
 
     // === Counters ===
     /// Next link ID to allocate.
     next_link_id: u64,
-    /// Next transport ID to allocate.
-    next_transport_id: u32,
 
     // === Node Statistics ===
-    /// Session, handshake, MMP and transport counters; the other families
-    /// live on `metrics`.
+    /// Handshake, MMP and transport counters; the sessions count their own, and
+    /// the other families live on `metrics`.
     stats: stats::NodeStats,
 
     /// Lock-free atomic counters for the forwarding, lookup, tree, bloom,
@@ -775,44 +599,6 @@ pub struct Node {
 
     /// Time-series history of node-level metrics (1s/1m rings).
     stats_history: stats_history::StatsHistory,
-
-    /// Read-side snapshot of `stats_history` plus the scalar gauges/counts
-    /// `show_status` reports, published from the tick (the natural mutator)
-    /// so those queries serve off the rx_loop. The dual-ring read copy: the
-    /// live mutable `stats_history` above stays on the tick.
-    stats_snapshot: std::sync::Arc<arc_swap::ArcSwap<crate::control::snapshot::StatsSnapshot>>,
-
-    /// Read-side snapshot of the derived/routing/cache subsystems
-    /// (tree / bloom / coord cache / identity cache + F-queue scalars) that the
-    /// `show_tree` / `show_bloom` / `show_cache` / `show_routing` /
-    /// `show_identity_cache` queries render off the rx_loop. Published from the
-    /// tick (see [`Self::publish_routing_snapshot`] for the rationale).
-    routing_snapshot: std::sync::Arc<arc_swap::ArcSwap<crate::control::snapshot::RoutingSnapshot>>,
-
-    /// Read-side snapshot of the per-entity tables (peers / sessions
-    /// / links / connections / transports + mmp) that the `show_peers` /
-    /// `show_sessions` / `show_links` / `show_connections` / `show_transports`
-    /// / `show_mmp` queries render off the rx_loop. Published from the tick with
-    /// `Vec<Arc<Row>>` structural sharing (unchanged rows reused by pointer);
-    /// see [`Self::publish_entities_snapshot`] for the rationale.
-    entities_snapshot: std::sync::Arc<arc_swap::ArcSwap<crate::control::snapshot::EntitySnapshot>>,
-
-    /// Read-side snapshot of the native datagram API registry (flows
-    /// / listeners) that the `show_native_flows` query renders off the rx_loop.
-    /// Published from the tick; see [`Self::publish_native_snapshot`] for why
-    /// the registry itself cannot be shared instead.
-    native_snapshot: std::sync::Arc<arc_swap::ArcSwap<crate::control::snapshot::NativeSnapshot>>,
-
-    /// Slot the embedder installs its BLE radio into, armed by
-    /// [`Self::enable_app_owned_ble_radio`]. `None` unless armed.
-    ///
-    /// Gated on the BLE transport existing *and* on its backend being the
-    /// embedder-supplied one — the same condition
-    /// `transport::ble::io_android` itself is compiled under, so the seam is
-    /// absent on platforms whose radio is opened in process, and present in a
-    /// test build so its contract is covered on an ordinary runner.
-    #[cfg(all(ble_available, any(target_os = "android", test)))]
-    ble_radio: Option<Arc<crate::transport::ble::io_android::BleRadioSlot>>,
 
     // === Index-Based Session Dispatch ===
     /// Allocator for session indices.
@@ -877,18 +663,10 @@ pub struct Node {
     // === Rate Limiting ===
     /// Rate limiter for msg1 processing (DoS protection).
     msg1_rate_limiter: HandshakeRateLimiter,
-    /// Rate limiter for inbound FSP SessionSetup, keyed on the link peer.
-    setup_rate_limiter: SessionSetupRateLimiter,
     /// The clock [`Self::setup_now`] reads instead of [`HostClock`], so a
     /// test can drive the setup limiter's refill.
     #[cfg(test)]
     setup_clock: Option<fn() -> crate::time::HostInstant>,
-    /// The tick period [`Self::tick_period`] returns instead of [`TICK`],
-    /// so a test can stop the receive loop ticking again after its first
-    /// tick. Only the loop's interval reads it; the rekey, probe and timeout
-    /// bounds derived from the tick stay at [`TICK`].
-    #[cfg(test)]
-    test_tick: Option<std::time::Duration>,
     /// Budget bounding the routing errors one authenticated link peer can
     /// induce this node to emit. Keyed on the link peer because that is the
     /// only value at the emission point a sender cannot mint; the
@@ -904,20 +682,9 @@ pub struct Node {
     /// FMP connection-lifecycle decision anchor (stateless; drives the
     /// tick-poll maintain/teardown decisions).
     fmp: Fmp,
-    /// FSP session-lifecycle decision anchor (stateless; drives the rekey /
-    /// epoch-reaction decisions).
-    fsp: Fsp,
     /// MMP reporting decision anchor (stateless; drives the report-fan-out /
     /// liveness / heartbeat decisions).
     mmp: Mmp,
-    /// Rate limiter for source-side CoordsRequired/PathBroken responses.
-    coords_response_rate_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
-    /// Rate limiter for PathBroken-driven path-MTU releases, per destination.
-    /// Deliberately its own instance rather than a share of
-    /// `coords_response_rate_limiter`: a budget another signal can spend is
-    /// not a bound on this one, and one PathBroken drives both responses, so
-    /// a shared limiter would let the coord-warmup arm pay for the release.
-    path_mtu_release_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
     /// Distinct links that recently delivered a PathBroken naming a
     /// destination whose coordinates a lookup verified. A verified entry is
     /// demoted only when this reaches its quorum; any number of reports over
@@ -957,19 +724,9 @@ pub struct Node {
     seq_origin: (u64, std::time::Instant),
 
     // === Display Names ===
-    /// Human-readable names for configured peers (alias or short npub).
-    /// Populated at startup from peer config and updated by `update_peers`.
-    peer_aliases: HashMap<NodeAddr, String>,
-
-    /// Reloadable peer ACL state from standard allow/deny files.
-    peer_acl: acl::PeerAclReloader,
-
-    // === Host Map ===
-    /// Static hostname → npub mapping for DNS resolution.
-    /// Built at construction from peer aliases and /etc/fips/hosts, with the
-    /// peer aliases replaced by `update_peers`, and published through a
-    /// lock-free snapshot for the display path.
-    host_map: reloadable::HostMapReloadable,
+    /// What the node calls the others: the host map, and the display name
+    /// each peer was given.
+    names: names::Names,
 
     /// Sessions whose recv cipher + replay window have been handed
     /// off to a decrypt shard worker. Lookup gate on the hot receive
@@ -979,24 +736,10 @@ pub struct Node {
     #[cfg(unix)]
     pub(crate) decrypt_registered_sessions: std::collections::HashSet<u32>,
 
-    /// The buffer the rekey machines open frames into, kept across frames
+    /// The buffer the links' rekey machines open frames into, kept across frames
     /// so an open reuses its allocation. Its contents mean nothing between
     /// calls.
     open_buf: Vec<u8>,
-
-    /// Decrypt worker fallback channel: workers bounce
-    /// authenticated-FMP-plaintext back here for the rx_loop to
-    /// finish the per-peer side-effects (stats, MMP, ECN
-    /// propagation, dispatch_link_message). `Option` so the receive
-    /// end can be `take()`-en by the rx_loop arm, which drops it when the
-    /// loop returns; `start_decrypt_workers` makes a new channel when it
-    /// is gone, so a node started again has one.
-    #[cfg(unix)]
-    pub(crate) decrypt_fallback_rx:
-        Option<tokio::sync::mpsc::UnboundedReceiver<decrypt_worker::DecryptWorkerEvent>>,
-    #[cfg(unix)]
-    pub(crate) decrypt_fallback_tx:
-        tokio::sync::mpsc::UnboundedSender<decrypt_worker::DecryptWorkerEvent>,
 }
 
 /// Build the msg1 limiter's two buckets and shared pending ceiling.
@@ -1139,25 +882,23 @@ impl Node {
             config.node.cache.coord_ttl() * 1000,
         );
         let msg1_rate_limiter = build_msg1_rate_limiter(&config);
-        let setup_rate_limiter = build_setup_rate_limiter(&config);
+        let setups = build_setup_rate_limiter(&config);
 
         let max_connections = config.node.limits.max_connections;
         let max_peers = config.node.limits.max_peers;
         let max_links = config.node.limits.max_links;
         let coords_response_interval_ms = config.node.session.coords_response_interval_ms;
-        let backoff_base_secs = config.node.lookup.backoff_base_secs;
-        let backoff_max_secs = config.node.lookup.backoff_max_secs;
-        let forward_min_interval_secs = config.node.lookup.forward_min_interval_secs;
+        let metrics = Arc::new(metrics::MetricsRegistry::new());
+        let lookup = &config.node.lookup;
+        let lookups = Lookups::new(
+            LookupBackoff::with_params(lookup.backoff_base_secs, lookup.backoff_max_secs),
+            LookupForwardRateLimiter::with_interval_ms(lookup.forward_min_interval_secs * 1000),
+        );
 
         let base_host_map = HostMap::from_peer_configs(config.peers());
         let hosts_path = std::path::PathBuf::from(crate::hosts::DEFAULT_HOSTS_PATH);
-        let host_map =
-            reloadable::HostMapReloadable::new(base_host_map.clone(), hosts_path.clone());
+        let names = names::Names::new(base_host_map.clone(), hosts_path.clone());
         let peer_acl = acl::PeerAclReloader::with_default_paths(base_host_map, hosts_path);
-
-        #[cfg(unix)]
-        let (decrypt_fallback_tx, decrypt_fallback_rx) =
-            tokio::sync::mpsc::unbounded_channel::<decrypt_worker::DecryptWorkerEvent>();
 
         let started_at = std::time::Instant::now();
         let context = Arc::new(context::NodeContext::new(
@@ -1174,57 +915,34 @@ impl Node {
 
         Ok(Self {
             context,
-            supervisor: lifecycle::supervisor::Supervisor::new(
+            supervisor: lifecycle::supervisor::Supervisor::new(),
+            work: work::Work::new(),
+            runtime: runtime::Runtime::new(
                 crate::ipv6tun::lifecycle::Handles::new(
                     identity.address().to_ipv6(),
                     adapter_settings(&config),
                 ),
+                peer_acl,
             ),
             tree_state,
             bloom_state,
             coord_cache,
-            transports: HashMap::new(),
-            transport_drops: HashMap::new(),
             links: settle::LinkTable::default(),
-            packet_rx: None,
-            child_exit_tx: None,
-            child_exit_rx: None,
-            transport_presence_tx: None,
-            transport_presence_rx: None,
             handshakes: settle::HandshakeMap::default(),
             peers: settle::PeerMap::default(),
-            sessions: HashMap::new(),
-            identity_cache: identities::IdentityCache::new(),
-            pending_tun_packets: HashMap::new(),
-            pending_tun_since: HashMap::new(),
-            routing_hold: handlers::session::RoutingHold::default(),
-            pending_tun_bound_log: BoundLog::default(),
-            unsent: Arc::default(),
-            pending_native: HashMap::new(),
+            sessions: session::Sessions::new(setups, coords_response_interval_ms),
+            identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
+            tun_hold: TunHold::new(),
+            native_hold: NativeHold::new(),
             native: crate::native::registry::Registry::new(crate::native::registry::Limits {
                 per_flow: config.node.native_api.pending_per_flow,
                 backlog: config.node.native_api.backlog,
                 max_flows: config.node.native_api.max_flows,
             }),
             next_link_id: 1,
-            next_transport_id: 1,
             stats: stats::NodeStats::new(),
-            metrics: std::sync::Arc::new(metrics::MetricsRegistry::new()),
+            metrics,
             stats_history: stats_history::StatsHistory::new(),
-            stats_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::StatsSnapshot::empty(),
-            )),
-            routing_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::RoutingSnapshot::empty(),
-            )),
-            entities_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::EntitySnapshot::empty(),
-            )),
-            native_snapshot: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(
-                crate::control::snapshot::NativeSnapshot::empty(),
-            )),
-            #[cfg(all(ble_available, any(target_os = "android", test)))]
-            ble_radio: None,
             index_allocator: IndexAllocator::new(),
             peers_by_index: settle::BindMap::default(),
             // Raw clock on purpose: these budgets gate only log lines and are read
@@ -1240,55 +958,27 @@ impl Node {
             replanted: Box::default(),
             paths: handlers::path::PathDriver::default(),
             msg1_rate_limiter,
-            setup_rate_limiter,
             #[cfg(test)]
             setup_clock: None,
-            #[cfg(test)]
-            test_tick: None,
             peer_error_budget: PeerBudget::new(),
             coord_hint_budget: PeerBudget::coord_hints(),
             routing: Router::new(),
             fmp: Fmp::new(),
-            fsp: Fsp::new(),
             mmp: Mmp::new(),
-            coords_response_rate_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                coords_response_interval_ms,
-            ),
-            path_mtu_release_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                handlers::session::PATH_MTU_RELEASE_MIN_INTERVAL.as_millis() as u64,
-            ),
             broken_quorum: LinkQuorum::new(),
-            probes: handlers::probe::ProbeRegistry::new(),
-            lookup: Lookup::new(
-                LookupBackoff::with_params(backoff_base_secs, backoff_max_secs),
-                LookupForwardRateLimiter::with_interval_ms(forward_min_interval_secs * 1000),
-            ),
-            discovery_sign_limiter: LookupSignRateLimiter::new(),
-            backoff_bound_log: BoundLog::default(),
-            forward_bound_log: BoundLog::default(),
+            probes: probes::Probes::new(),
+            lookups,
             peering: peering::reconcile::Peering::new(),
             last_parent_reeval: None,
             last_congestion_log: None,
             estimated_mesh_size: None,
             last_mesh_size_log: None,
             seq_origin: bloom::new_seq_origin(),
-            peer_aliases: HashMap::new(),
-            peer_acl,
-            host_map,
-            path_mtu_lookup: Default::default(),
-            // Seeded at the IPv6 minimum, which is what `transport_mtu()`
-            // itself falls back to when nothing is bound. Refreshed before
-            // the TUN threads start and on every change to the bound set.
-            node_mtu: handlers::host_link::NodeMtuFeed::new(),
-            path_mtu_seeded_by: HashMap::new(),
-            netmon_trigger: netmon::NetmonTrigger::new(),
+            names,
+            path_mtus: PathMtus::new(),
             #[cfg(unix)]
             decrypt_registered_sessions: std::collections::HashSet::new(),
             open_buf: Vec::new(),
-            #[cfg(unix)]
-            decrypt_fallback_rx: Some(decrypt_fallback_rx),
-            #[cfg(unix)]
-            decrypt_fallback_tx,
         })
     }
 
@@ -1320,21 +1010,14 @@ impl Node {
             .map(|(name, config)| (name.map(|s| s.to_string()), config.clone()))
             .collect();
 
-        // Create UDP transport instances. With Nostr rendezvous enabled,
-        // each carries its datagram classifier from creation, so it is in
-        // place before the instance receives anything; without it, the
-        // default filter applies.
-        let nostr = self.config().node.rendezvous.nostr.enabled;
+        // Create UDP transport instances
         for (name, udp_config) in udp_instances {
             let transport_id = self.allocate_transport_id();
             let bound_to_interface = udp_config.interface.is_some();
             let mut udp = UdpTransport::new(transport_id, name, udp_config, packet_tx.clone());
-            if nostr {
-                udp.set_classifier(crate::nostr::classify_datagram);
-            }
             // An instance bound to an interface reports it coming and going,
             // as an Ethernet transport does, so node health tracks it.
-            if bound_to_interface && let Some(tx) = self.transport_presence_tx.clone() {
+            if bound_to_interface && let Some(tx) = self.runtime.inlets.presence_tx() {
                 udp.set_presence_tx(tx);
             }
             transports.push(TransportHandle::Udp(udp));
@@ -1356,7 +1039,7 @@ impl Node {
                     EthernetTransport::new(transport_id, name, eth_config, packet_tx.clone());
                 // The binder task reports attach and detach here, so node
                 // health tracks the interface in both directions.
-                if let Some(tx) = self.transport_presence_tx.clone() {
+                if let Some(tx) = self.runtime.inlets.presence_tx() {
                     eth.set_presence_tx(tx);
                 }
                 transports.push(TransportHandle::Ethernet(eth));
@@ -1468,7 +1151,7 @@ impl Node {
         // the slot per operation, so one that arrives later is adopted in
         // place rather than needing the node rebuilt around it.
         #[cfg(all(target_os = "android", not(bluer_available), not(test)))]
-        if let Some(slot) = self.ble_radio.clone() {
+        if let Some(slot) = self.runtime.seams.ble().cloned() {
             let ble_instances: Vec<_> = self
                 .config()
                 .transports
@@ -1551,7 +1234,7 @@ impl Node {
     /// before `start()`.
     #[cfg(all(target_os = "android", not(bluer_available), not(test)))]
     fn ble_blocker(&self) -> Option<&'static str> {
-        if self.ble_radio.is_some() {
+        if self.runtime.seams.ble().is_some() {
             None
         } else {
             Some("no BLE radio was armed before start")
@@ -1580,7 +1263,8 @@ impl Node {
 
     /// Find an operational transport that matches the given transport type name.
     fn find_transport_for_type(&self, transport_type: &str) -> Option<TransportId> {
-        self.transports
+        self.runtime
+            .transports
             .iter()
             .find(|(_, handle)| {
                 handle.transport_type().name == transport_type && handle.is_operational()
@@ -1609,6 +1293,7 @@ impl Node {
 
             // Find the Ethernet transport bound to this interface
             let transport_id = self
+                .runtime
                 .transports
                 .iter()
                 .find(|(_, handle)| {
@@ -1654,6 +1339,7 @@ impl Node {
             NodeError::NoTransportForType(format!("invalid BLE address '{}': {}", addr_str, e))
         })?;
         let radios: Vec<_> = self
+            .runtime
             .transports
             .iter()
             .filter_map(|(id, handle)| Some((*id, handle.ble_adapter()?, handle)))
@@ -1716,7 +1402,7 @@ impl Node {
     ///
     /// Returns `true` if a new snapshot was published.
     pub(crate) async fn reload_host_map(&mut self) -> bool {
-        self.host_map.reload().await
+        self.names.reload().await
     }
 
     /// Rebuild every peer-alias map from the current peer list.
@@ -1727,11 +1413,10 @@ impl Node {
     pub(crate) async fn rebase_aliases(&mut self) {
         let base = HostMap::from_peer_configs(self.config().peers());
         tracing::debug!(entries = base.len(), "Rebuilding peer alias maps");
-        self.host_map.set_base(base.clone());
-        self.peer_acl.rebase(base).await;
-        self.supervisor
-            .ipv6tun
-            .replace_aliases(adapter_aliases(self.config().peers()));
+        self.names.rebase(base.clone());
+        self.runtime.acl.rebase(base).await;
+        let aliases = adapter_aliases(self.config().peers());
+        self.runtime.adapter.ipv6tun_mut().replace_aliases(aliases);
     }
 
     /// Return a human-readable display name for a NodeAddr.
@@ -1752,17 +1437,13 @@ impl Node {
     /// the session out of the table, which the receive path reproduces now
     /// that it steps the session in place.
     pub(crate) fn display_name(&self, addr: &NodeAddr, sessions: bool) -> String {
-        let hosts = self.host_map.load();
-        if let Some(hostname) = hosts.lookup_hostname(addr) {
-            return hostname.to_string();
-        }
-        if let Some(name) = self.peer_aliases.get(addr) {
-            return name.clone();
+        if let Some(name) = self.names.known(addr) {
+            return name;
         }
         if let Some(peer) = self.peers.get(addr) {
             return peer.short_npub().to_string();
         }
-        if sessions && let Some(key) = self.sessions.get(addr).and_then(SessionEntry::peer_key) {
+        if sessions && let Some(key) = self.sessions.peer_key(addr) {
             return PeerIdentity::from_pubkey(key).short_npub();
         }
         addr.short_hex()
@@ -1776,10 +1457,10 @@ impl Node {
     }
 
     /// The receive loop's tick period: [`TICK`], or in tests the period a
-    /// test set in `test_tick`.
+    /// test set.
     fn tick_period(&self) -> std::time::Duration {
         #[cfg(test)]
-        if let Some(period) = self.test_tick {
+        if let Some(period) = self.runtime.seams.tick() {
             return period;
         }
         TICK
@@ -1813,7 +1494,7 @@ impl Node {
     /// a tick push can move the adapter's ceiling without moving this one.
     #[cfg(test)]
     pub(crate) fn tun_mss_ceiling(&self) -> u16 {
-        self.node_mtu.logged()
+        self.runtime.adapter.mtu().logged()
     }
 
     /// Publish the node-wide payload limit to the IPv6 adapter after a
@@ -1841,7 +1522,7 @@ impl Node {
     /// at SYN time, so a change applies to connections opened after it.
     pub(crate) fn refresh_tun_mss_ceiling(&self) {
         let ceiling = crate::ipv6tun::mtu::mss_ceiling(self.transport_mtu());
-        let previous = self.node_mtu.swap_logged(ceiling);
+        let previous = self.runtime.adapter.mtu().swap_logged(ceiling);
         if previous != ceiling {
             tracing::info!(
                 previous_max_mss = previous,
@@ -1867,7 +1548,7 @@ impl Node {
     /// `transport_mtu`: an interface-bound transport whose interface is
     /// absent is operational but carries nothing.
     pub(crate) fn ipv6_shortfall(&self) -> Option<u16> {
-        if !self.transports.values().any(|h| h.is_bound()) {
+        if !self.runtime.transports.values().any(|h| h.is_bound()) {
             return None;
         }
         let short = crate::ipv6tun::tun::IPV6_MIN_MTU.saturating_sub(self.effective_ipv6_mtu());
@@ -1882,7 +1563,7 @@ impl Node {
     /// short, such as when a narrow interface-bound transport binds after
     /// start, and not again while it stays short.
     pub(crate) fn warn_shortfall(&self) {
-        self.node_mtu.arm_short();
+        self.runtime.adapter.mtu().arm_short();
         self.judge_shortfall();
     }
 
@@ -1890,7 +1571,7 @@ impl Node {
     /// minimum while a TUN is up.
     fn judge_shortfall(&self) {
         let short = self.ipv6_shortfall();
-        if !self.node_mtu.judge_short(short.is_some()) {
+        if !self.runtime.adapter.mtu().judge_short(short.is_some()) {
             return;
         }
         if let Some(short) = short {
@@ -1927,6 +1608,7 @@ impl Node {
         // binding a transport that could not bind was never inserted here at
         // all, so the distinction did not exist to get wrong.
         let min_operational = self
+            .runtime
             .transports
             .values()
             .filter(|h| h.is_bound())
@@ -1947,7 +1629,7 @@ impl Node {
 
     /// Get the node state.
     pub fn state(&self) -> NodeState {
-        self.supervisor.state
+        self.supervisor.state()
     }
 
     /// Get the node uptime.
@@ -1957,7 +1639,7 @@ impl Node {
 
     /// Check if node is operational.
     pub fn is_running(&self) -> bool {
-        self.supervisor.state.is_operational()
+        self.supervisor.state().is_operational()
     }
 
     /// Check if this is a leaf-only node.
@@ -2150,6 +1832,12 @@ impl Node {
         &self.stats
     }
 
+    /// The sessions' counts, for a test outside the node module.
+    #[cfg(test)]
+    pub(crate) fn session_stats_mut(&mut self) -> &mut stats::SessionStats {
+        self.sessions.stats_mut()
+    }
+
     /// Get mutable node statistics.
     pub(crate) fn stats_mut(&mut self) -> &mut stats::NodeStats {
         &mut self.stats
@@ -2169,10 +1857,10 @@ impl Node {
         crate::control::read_handle::ControlReadHandle::new(
             self.context.clone(),
             self.metrics.clone(),
-            self.stats_snapshot.clone(),
-            self.routing_snapshot.clone(),
-            self.entities_snapshot.clone(),
-            self.native_snapshot.clone(),
+            self.runtime.published.stats().clone(),
+            self.runtime.published.routing().clone(),
+            self.runtime.published.entities().clone(),
+            self.runtime.published.native().clone(),
         )
     }
 
@@ -2180,7 +1868,7 @@ impl Node {
     /// that the off-loop queries answer from, or the node's construction
     /// time before the first tick.
     pub(crate) fn published_ms(&self) -> u64 {
-        self.stats_snapshot.load().published_ms
+        self.runtime.published.stats().load().published_ms
     }
 
     /// Get the stats history collector.
@@ -2308,25 +1996,28 @@ impl Node {
         let snapshot = crate::control::snapshot::StatsSnapshot {
             history: std::sync::Arc::new(self.stats_history.clone()),
             estimated_mesh_size: self.estimated_mesh_size,
-            state: self.supervisor.state,
+            state: self.supervisor.state(),
             connection_count: self.connection_count(),
             peer_count: self.peers.len(),
             link_count: self.links.len(),
-            transport_count: self.transports.len(),
+            transport_count: self.runtime.transports.len(),
             session_count: self.sessions.len(),
             root: *tree.root(),
             is_root: tree.is_root(),
             transport_peer_counts,
-            peer_aliases: std::sync::Arc::new(self.peer_aliases.clone()),
+            peer_aliases: std::sync::Arc::new(self.names.aliases().clone()),
             acl_status: self.peer_acl_status(),
             peer_meta: std::sync::Arc::new(peer_meta),
             handshake: self.stats.handshake.snapshot(),
-            session: self.stats.session.snapshot(),
+            session: self.sessions.stats().snapshot(self.tun_hold.refused()),
             mmp: self.stats.mmp.snapshot(),
             transport: self.stats.transport.snapshot(),
             published_ms: Self::now_ms(),
         };
-        self.stats_snapshot.store(std::sync::Arc::new(snapshot));
+        self.runtime
+            .published
+            .stats()
+            .store(std::sync::Arc::new(snapshot));
 
         // Publish the routing read view alongside the stats
         // snapshot, from the same tick.
@@ -2379,7 +2070,9 @@ impl Node {
             })
             .collect();
 
-        self.native_snapshot
+        self.runtime
+            .published
+            .native()
             .store(std::sync::Arc::new(snap::NativeSnapshot {
                 flows,
                 listeners,
@@ -2628,7 +2321,10 @@ impl Node {
             routing: routing_view,
             identity: identity_view,
         };
-        self.routing_snapshot.store(std::sync::Arc::new(snapshot));
+        self.runtime
+            .published
+            .routing()
+            .store(std::sync::Arc::new(snapshot));
     }
 
     /// Project the per-entity tables (peers / sessions / links /
@@ -2662,7 +2358,7 @@ impl Node {
     fn publish_entities_snapshot(&self) {
         use crate::control::snapshot as snap;
 
-        let prev = self.entities_snapshot.load();
+        let prev = self.runtime.published.entities().load();
 
         // --- peers (show_peers) ---
         let tree = self.tree_state();
@@ -2768,7 +2464,7 @@ impl Node {
                     bound_source: None,
                     probe_bind: peer
                         .transport_id()
-                        .and_then(|id| self.transports.get(&id))
+                        .and_then(|id| self.runtime.transports.get(&id))
                         .and_then(|t| match t {
                             TransportHandle::Udp(u) => u.local_addr(),
                             _ => None,
@@ -3018,25 +2714,28 @@ impl Node {
             mmp_peers: snap::reconcile_rows(&prev.mmp_peers, mmp_peer_rows, |r| r.peer),
             mmp_sessions: snap::reconcile_rows(&prev.mmp_sessions, mmp_session_rows, |r| r.remote),
         };
-        self.entities_snapshot.store(std::sync::Arc::new(snapshot));
+        self.runtime
+            .published
+            .entities()
+            .store(std::sync::Arc::new(snapshot));
     }
 
     // === TUN Interface ===
 
     /// Get the TUN state.
     pub fn tun_state(&self) -> TunState {
-        self.supervisor.ipv6tun.tun_state()
+        self.runtime.adapter.ipv6tun().tun_state()
     }
 
     /// Get the TUN interface name, if active.
     pub fn tun_name(&self) -> Option<&str> {
-        self.supervisor.ipv6tun.tun_name()
+        self.runtime.adapter.ipv6tun().tun_name()
     }
 
     /// The IPv6 adapter's status as its status socket would answer it now.
     #[cfg(test)]
     pub(crate) fn ipv6tun_status(&self) -> crate::ipv6tun::status::Ipv6TunStatus {
-        self.supervisor.ipv6tun.status().read()
+        self.runtime.adapter.ipv6tun().status().read()
     }
 
     // === Resource Limits ===
@@ -3091,36 +2790,34 @@ impl Node {
 
     /// Number of active transports.
     pub fn transport_count(&self) -> usize {
-        self.transports.len()
+        self.runtime.transports.len()
     }
 
     // === Transport Management ===
 
     /// Allocate a new transport ID.
     pub fn allocate_transport_id(&mut self) -> TransportId {
-        let id = TransportId::new(self.next_transport_id);
-        self.next_transport_id += 1;
-        id
+        self.runtime.transports.next_id()
     }
 
     /// Get a transport by ID.
     pub fn get_transport(&self, id: &TransportId) -> Option<&TransportHandle> {
-        self.transports.get(id)
+        self.runtime.transports.get(id)
     }
 
     /// Get mutable transport by ID.
     pub fn get_transport_mut(&mut self, id: &TransportId) -> Option<&mut TransportHandle> {
-        self.transports.get_mut(id)
+        self.runtime.transports.get_mut(id)
     }
 
     /// Iterate over transport IDs.
     pub fn transport_ids(&self) -> impl Iterator<Item = &TransportId> {
-        self.transports.keys()
+        self.runtime.transports.keys()
     }
 
     /// Get the packet receiver for the event loop.
     pub fn packet_rx(&mut self) -> Option<&mut PacketRx> {
-        self.packet_rx.as_mut()
+        self.runtime.inlets.packets()
     }
 
     // === Link Management ===
@@ -3203,7 +2900,7 @@ impl Node {
             );
             return;
         }
-        if let Some(transport) = self.transports.get(&transport_id) {
+        if let Some(transport) = self.runtime.transports.get(&transport_id) {
             transport.close_connection(addr).await;
         }
     }
@@ -3362,11 +3059,7 @@ impl Node {
     /// active or not, is on it. A transport some path uses is kept, so no
     /// path is ever left on a transport dropped here.
     pub(crate) fn cleanup_bootstrap_transport_if_unused(&mut self, transport_id: TransportId) {
-        if !self
-            .supervisor
-            .nostr_rendezvous
-            .is_bootstrap_transport(&transport_id)
-        {
+        if !self.runtime.transports.adopted().contains(&transport_id) {
             return;
         }
         if self.transport_in_use(transport_id) {
@@ -3378,11 +3071,9 @@ impl Node {
             "bootstrap transport has no remaining references; dropping"
         );
 
-        self.supervisor
-            .nostr_rendezvous
-            .remove_bootstrap_transport(&transport_id);
-        self.transport_drops.remove(&transport_id);
-        self.transports.remove(&transport_id);
+        self.runtime.transports.adopted_mut().remove(&transport_id);
+        self.runtime.transports.forget_drops(&transport_id);
+        self.runtime.transports.remove(&transport_id);
         self.refresh_tun_mss_ceiling();
     }
 
@@ -3561,7 +3252,7 @@ impl Node {
     /// Used by control queries (`show_peers` per-peer Nostr-traversal
     /// state) to read failure-state without taking shared ownership.
     pub fn nostr_rendezvous_handle(&self) -> Option<&crate::nostr::NostrRendezvous> {
-        self.supervisor.nostr_rendezvous.engine()
+        self.runtime.features.nostr().engine()
     }
 
     /// Iterate over all peer node IDs.
@@ -3575,20 +3266,23 @@ impl Node {
     /// Set the per-link-peer lookup signing budget (for tests).
     #[cfg(test)]
     pub(crate) fn set_discovery_sign_budget(&mut self, burst: f64, rate: f64) {
-        self.discovery_sign_limiter = LookupSignRateLimiter::with_params(burst, rate);
+        self.lookups.set_sign_budget(burst, rate);
     }
 
     /// Replace the bucket of Destination Unreachable replies to the host
     /// with a full one of `burst` at `rate` a second (for tests).
     #[cfg(test)]
     pub(crate) fn budget_unreachable(&mut self, burst: u32, rate: f64) {
-        self.supervisor.ipv6tun.budget_unreachable(burst, rate);
+        self.runtime
+            .adapter
+            .ipv6tun_mut()
+            .budget_unreachable(burst, rate);
     }
 
     /// Disable the discovery forward rate limiter (for tests).
     #[cfg(test)]
     pub(crate) fn disable_discovery_forward_rate_limit(&mut self) {
-        self.lookup.forward_limiter.set_interval_ms(0);
+        self.lookups.forward_limiter_mut().set_interval_ms(0);
     }
 
     #[cfg(test)]
@@ -3614,16 +3308,16 @@ impl Node {
         &self,
         fips_addr: &fips_core::identity::Ipv6Address,
     ) -> Option<u16> {
-        self.path_mtu_lookup.get(fips_addr).map(|e| e.mtu)
+        self.path_mtus.get(fips_addr).map(|e| e.mtu)
     }
 
-    /// Read the whole path_mtu_lookup entry, including how it is released.
+    /// Read the whole path MTU entry, including how it is released.
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_entry(
         &self,
         fips_addr: &fips_core::identity::Ipv6Address,
     ) -> Option<crate::node::path_mtu::PathMtuEntry> {
-        self.path_mtu_lookup.get(fips_addr).copied()
+        self.path_mtus.get(fips_addr).copied()
     }
 
     /// The per-peer limits the IPv6 adapter would hold for this node's map,
@@ -3632,14 +3326,27 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn test_replica(&self) -> crate::ipv6tun::core::PathMtuReplica {
         let limits = self
-            .path_mtu_lookup
+            .path_mtus
             .iter()
             .map(|(addr, e)| (*addr, crate::node::path_mtu::payload_limit(e.mtu)))
             .collect();
         std::sync::Arc::new(std::sync::RwLock::new(limits))
     }
 
-    /// Write a path_mtu_lookup entry directly (for tests that pre-seed the map).
+    /// Store a path MTU `entry` whatever is there, under the key `key` of the
+    /// destination's peer if a test has one, and tell the adapter of it.
+    #[cfg(test)]
+    pub(crate) fn plant_path_mtu(
+        &mut self,
+        addr: fips_core::identity::Ipv6Address,
+        key: Option<crate::ipv6tun::link::PeerKey>,
+        entry: crate::node::path_mtu::PathMtuEntry,
+    ) {
+        let news = self.path_mtus.insert(addr, key, entry);
+        self.runtime.adapter.tell(news);
+    }
+
+    /// Write a path MTU entry directly (for tests that pre-seed the map).
     ///
     /// Writes a held entry, which is what a locally derived seed or a
     /// session-carried value stores, so pre-seeding does not put a test at
@@ -3651,11 +3358,11 @@ impl Node {
         fips_addr: fips_core::identity::Ipv6Address,
         mtu: u16,
     ) {
-        self.path_mtu_lookup
-            .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(mtu));
+        let entry = crate::node::path_mtu::PathMtuEntry::held(mtu);
+        self.plant_path_mtu(fips_addr, None, entry);
     }
 
-    /// Write an expiring path_mtu_lookup entry directly, as the discovery
+    /// Write an expiring path MTU entry directly, as the discovery
     /// `LookupResponse` carrier does (for tests that drive the expiry pass).
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_learn(
@@ -3664,72 +3371,8 @@ impl Node {
         mtu: u16,
         at: crate::time::HostInstant,
     ) {
-        self.path_mtu_lookup.insert_unkeyed(
-            fips_addr,
-            crate::node::path_mtu::PathMtuEntry::learned(mtu, at),
-        );
-    }
-
-    /// Drop the remote-learned path MTU for a destination whose path is no
-    /// longer valid, then restore what is known locally.
-    ///
-    /// Entries in `path_mtu_lookup` come from two sources: values a remote
-    /// party supplied (discovery responses, `MtuExceeded`, path MTU
-    /// notifications) and the link MTU this node reads from its own transport
-    /// configuration for a directly connected peer. When the path is declared
-    /// broken or the session goes away, the remote-supplied value describes a
-    /// path that no longer exists and must not outlive it, but the locally
-    /// derived one is still true. Removing the entry and then re-running the
-    /// link-peer seed keeps the second while discarding the first; a plain
-    /// removal would silently drop a direct peer back to the conservative
-    /// ceiling until its link re-handshakes.
-    ///
-    /// Three stores describe the same dead path, so this releases all of
-    /// them: the `Ipv6Address`-keyed map the TCP MSS clamp reads, the record
-    /// of which transport last link-seeded that map, and the session's own
-    /// source-side path MTU estimate.
-    fn path_mtu_lookup_release(&mut self, addr: &NodeAddr) {
-        // The evidence that corroborates a reactive MtuExceeded described the
-        // path being released, so it does not vouch for whatever replaces it.
-        if let Some(entry) = self.sessions.get_mut(addr) {
-            entry.clear_sent_wire_len();
-        }
-
-        // The session's own source-side estimate described the same dead path,
-        // and the increase ladder is the only thing that would ever raise it
-        // again. Reset it here so the two halves of "this path is gone" stay
-        // together. Every caller but the PathBroken route removes the session
-        // before calling this, so this arm is reached only from that route,
-        // where the session survives the event.
-        //
-        // It runs first so the `&mut self.sessions` borrow ends before the
-        // shared `self.peers` borrow the reseed below takes.
-        if let Some(entry) = self.sessions.get_mut(addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            mmp.path_mtu.reset_source_mtu();
-        }
-
-        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(addr);
-        if self.path_mtu_lookup.remove(&fips_addr).is_some() {
-            tracing::debug!(
-                dest = %self.peer_display_name(addr),
-                fips_addr = %fips_addr,
-                "Released path_mtu_lookup entry for an invalidated path"
-            );
-        }
-        // The seeding record describes the path just released, so it goes with
-        // it, before the reseed below, so a peer whose link is still up writes
-        // its transport straight back in.
-        self.path_mtu_seeded_by.remove(&fips_addr);
-
-        if let Some(peer) = self.peers.get(addr)
-            && let Some(transport_id) = peer.transport_id()
-            && let Some(transport_addr) = peer.current_addr().cloned()
-        {
-            let key = crate::ipv6tun::link::PeerKey::from_xonly(&peer.pubkey());
-            self.seed_path_mtu_for_link_peer(addr, key, transport_id, &transport_addr);
-        }
+        let entry = crate::node::path_mtu::PathMtuEntry::learned(mtu, at);
+        self.plant_path_mtu(fips_addr, None, entry);
     }
 
     /// Number of end-to-end sessions.
@@ -3742,85 +3385,9 @@ impl Node {
         self.sessions.iter()
     }
 
-    // === Identity Cache ===
-
-    /// Register a node in the identity cache for Ipv6Address → NodeAddr lookup.
-    pub(crate) fn register_identity(&mut self, node_addr: NodeAddr, pubkey: secp256k1::PublicKey) {
-        let prefix = node_addr.prefix();
-        self.identity_cache
-            .insert(prefix, (node_addr, pubkey, Self::now_ms()));
-        // LRU eviction, never of the entry just registered: stamps are in
-        // milliseconds, so it can tie with the oldest.
-        let max = self.config().node.cache.identity_size;
-        if self.identity_cache.len() > max
-            && let Some(oldest_key) = self
-                .identity_cache
-                .iter()
-                .filter(|(key, _)| **key != prefix)
-                .min_by_key(|(_, (_, _, ts))| *ts)
-                .map(|(k, _)| *k)
-        {
-            self.identity_cache.remove(&oldest_key);
-        }
-    }
-
-    /// Look up a destination by Ipv6Address prefix (bytes 1-15 of the IPv6 address).
-    ///
-    /// The store is bounded and evicts by age without regard to the session
-    /// table, so a live session peer's entry can age out while its traffic is
-    /// still arriving. On a miss, an established session whose address carries
-    /// the prefix answers instead, with the key its handshake proved, and its
-    /// entry is registered again so the next lookup hits the store.
-    pub(crate) fn lookup_by_fips_prefix(
-        &mut self,
-        prefix: &fips_core::identity::NodePrefix,
-    ) -> Option<(NodeAddr, secp256k1::PublicKey)> {
-        if let Some(found) = self.identity_cache.touch(prefix, Self::now_ms()) {
-            return Some(found);
-        }
-        let (addr, pubkey) = self.sessions.iter().find_map(|(addr, entry)| {
-            if addr.prefix() != *prefix {
-                return None;
-            }
-            entry
-                .peer_key()
-                .map(|key| (*addr, key.public_key(secp256k1::Parity::Even)))
-        })?;
-        self.register_identity(addr, pubkey);
-        Some((addr, pubkey))
-    }
-
-    /// Check if a node's identity is in the cache (without LRU touch).
-    pub(crate) fn has_cached_identity(&self, addr: &NodeAddr) -> bool {
-        let prefix = addr.prefix();
-        self.identity_cache.contains_key(&prefix)
-    }
-
-    /// Number of identity cache entries.
-    pub fn identity_cache_len(&self) -> usize {
-        self.identity_cache.len()
-    }
-
-    /// Iterate over identity cache entries.
-    ///
-    /// Returns `(NodeAddr, PublicKey, last_seen_ms)` for each cached identity.
-    /// Used by the `show_identity_cache` control query.
-    pub fn identity_cache_iter(
-        &self,
-    ) -> impl Iterator<Item = (&NodeAddr, &secp256k1::PublicKey, u64)> {
-        self.identity_cache
-            .values()
-            .map(|(addr, pk, ts)| (addr, pk, *ts))
-    }
-
-    /// Configured maximum identity cache size.
-    pub fn identity_cache_max(&self) -> usize {
-        self.config().node.cache.identity_size
-    }
-
     /// Number of pending discovery lookups.
     pub fn pending_lookup_count(&self) -> usize {
-        self.lookup.pending_lookups.len()
+        self.lookups.pending().len()
     }
 
     /// Iterate over pending discovery lookups for diagnostics.
@@ -3832,17 +3399,17 @@ impl Node {
             &crate::proto::lookup::PendingLookup<crate::time::HostInstant>,
         ),
     > {
-        self.lookup.pending_lookups.iter()
+        self.lookups.pending()
     }
 
     /// Number of recent discovery requests tracked.
     pub fn recent_request_count(&self) -> usize {
-        self.lookup.recent_requests.len()
+        self.lookups.recent_count()
     }
 
     /// Count of destinations with queued TUN packets awaiting session setup.
     pub fn pending_tun_destinations(&self) -> usize {
-        self.pending_tun_packets.len()
+        self.tun_hold.len()
     }
 
     /// Queue a TUN packet for a destination directly (for tests that need a
@@ -3853,13 +3420,12 @@ impl Node {
     /// otherwise, under the key cached for `dest` or held by its session.
     #[cfg(test)]
     pub(crate) fn queue_pending_tun_packet_for_test(&mut self, dest: NodeAddr, packet: Vec<u8>) {
-        let prefix = dest.prefix();
         let key = self
             .identity_cache
-            .iter()
-            .find(|(p, _)| **p == prefix)
-            .map(|(_, entry)| entry.1.x_only_public_key().0)
-            .or_else(|| self.sessions.get(&dest).and_then(|s| s.key()))
+            .values()
+            .find(|entry| entry.0.prefix() == dest.prefix())
+            .map(|entry| entry.1.x_only_public_key().0)
+            .or_else(|| self.sessions.key(&dest))
             .expect("the destination's key is cached or held by its session; use test_hold");
         self.test_hold(
             dest,
@@ -3879,11 +3445,8 @@ impl Node {
         packet: Vec<u8>,
     ) {
         let payload = crate::ipv6tun::ipv6_shim::compress_ipv6(&packet).unwrap_or(packet);
-        self.pending_tun_packets
-            .entry(dest)
-            .or_insert_with(|| handlers::session::HeldTun::new(peer))
-            .payloads
-            .push_back(payload);
+        let now = crate::time::mono_now().into();
+        self.tun_hold.plant(dest, peer, payload, now);
     }
 
     /// Move the start of the routing hold back by `by`, after noting the
@@ -3891,9 +3454,21 @@ impl Node {
     /// waiting. A node whose peers were inserted directly is armed here.
     #[cfg(test)]
     pub(in crate::node) fn backdate_hold_for_test(&mut self, by: std::time::Duration) {
-        self.routing_hold
-            .observe(!self.peers.is_empty(), crate::time::mono_now());
-        self.routing_hold.backdate(by);
+        self.routing_hold_active(crate::time::mono_now());
+        self.tun_hold.backdate_routing(by);
+    }
+
+    /// Whether the routing hold applies at `now`, after noting the current
+    /// peer table.
+    #[cfg(test)]
+    pub(in crate::node) fn routing_hold_active(&mut self, now: std::time::Instant) -> bool {
+        self.tun_hold.in_hold(!self.peers.is_empty(), now.into())
+    }
+
+    /// When the age of what is held for `dest` started, if it has one.
+    #[cfg(test)]
+    pub(in crate::node) fn held_since(&self, dest: &NodeAddr) -> Option<std::time::Instant> {
+        self.tun_hold.since(dest).map(Into::into)
     }
 
     /// Move `dest`'s held-packet stamp back by `by`.
@@ -3903,42 +3478,38 @@ impl Node {
         dest: &NodeAddr,
         by: std::time::Duration,
     ) {
-        if let Some(stamp) = self.pending_tun_since.get_mut(dest) {
-            stamp.since = stamp
-                .since
-                .checked_sub(by)
-                .expect("host uptime exceeds the backdate");
-        }
+        self.tun_hold.backdate(dest, by);
     }
 
     /// Total TUN packets queued across all destinations.
     pub fn pending_tun_total_packets(&self) -> usize {
-        self.pending_tun_packets.values().map(|q| q.len()).sum()
+        self.tun_hold.total()
     }
 
     /// Count of destinations with native datagrams held awaiting session setup.
     pub(crate) fn pending_native_destinations(&self) -> usize {
-        self.pending_native.len()
+        self.native_hold.len()
     }
 
     /// Total native datagrams held across all destinations.
     pub(crate) fn pending_native_datagrams(&self) -> usize {
-        self.pending_native.values().map(|q| q.len()).sum()
+        self.native_hold.total()
     }
 
     /// Queue a native datagram for a destination directly (for tests that need
     /// a held native queue without driving a native API client).
     #[cfg(test)]
     pub(crate) fn queue_pending_native_for_test(&mut self, dest: NodeAddr, payload: Vec<u8>) {
-        let key = crate::native::registry::FlowKey {
-            peer: dest,
-            remote: 1,
+        let held = fips_core::node::hold::native::HeldNative {
             local: 1,
+            remote: 1,
+            payload,
         };
-        self.pending_native
-            .entry(dest)
-            .or_default()
-            .push_back(crate::node::handlers::PendingNative { key, payload });
+        let limits = fips_core::node::hold::HoldLimits {
+            dests: usize::MAX,
+            per_dest: usize::MAX,
+        };
+        self.native_hold.hold(dest, held, limits);
     }
 
     /// Iterate over retry state for diagnostics.
@@ -4124,6 +3695,70 @@ impl Node {
         self.peers.get(&next_hop_id)
     }
 
+    /// Non-touching mirror of [`Node::find_next_hop`]: the same five steps in
+    /// the same order, but reading the coord cache without the LRU touch and
+    /// taking `route_now` as a parameter instead of reading the clock inline.
+    /// A diagnostic must not perturb the state it reports on.
+    pub(in crate::node) fn preview_next_hop(
+        &self,
+        dest: &NodeAddr,
+        route_now: crate::time::HostInstant,
+    ) -> (Option<NextHopFacts>, Option<NoHopReason>) {
+        if dest == self.node_addr() {
+            return (None, Some(NoHopReason::Local));
+        }
+        if self.peers.contains_key(dest) {
+            return (
+                Some(NextHopFacts {
+                    node_addr: *dest,
+                    class: RouteClass::DirectPeer,
+                    direct_peer: true,
+                    leaves_tree_walk: false,
+                }),
+                None,
+            );
+        }
+        let Some(dest_coords) = self.coord_cache.get(dest, route_now).cloned() else {
+            return (None, Some(NoHopReason::NoCoords));
+        };
+
+        let selected = {
+            let view = crate::node::NodeRoutingView {
+                coord_cache: &self.coord_cache,
+                peers: &self.peers,
+                tree_state: &self.tree_state,
+                congested: false,
+            };
+            routing::select_best_candidate(&view, dest, &dest_coords, self.tree_state.my_coords())
+        }
+        .or_else(|| {
+            self.tree_state
+                .find_next_hop(&dest_coords, &std::collections::BTreeSet::new())
+        });
+
+        let Some(hop) = selected else {
+            return (None, Some(NoHopReason::NoCloserPeer));
+        };
+        if !self.peers.contains_key(&hop) {
+            return (None, Some(NoHopReason::HopNotSendReady));
+        }
+        let class = self.classify_forward(dest, &hop);
+        (
+            Some(NextHopFacts {
+                node_addr: hop,
+                class,
+                direct_peer: hop == *dest,
+                leaves_tree_walk: matches!(
+                    class,
+                    RouteClass::TreeDownCross
+                        | RouteClass::CrosslinkDescend
+                        | RouteClass::CrosslinkAscend
+                ),
+            }),
+            None,
+        )
+    }
+
     /// Classify a transit forward by route class from tree coordinates.
     ///
     /// Thin shell adapter over the pure [`routing::classify_forward`]: it
@@ -4151,14 +3786,17 @@ impl Node {
     ///
     /// Returns None if TUN is not active or the node hasn't been started.
     pub fn tun_tx(&self) -> Option<&TunTx> {
-        self.supervisor.ipv6tun.tun_tx()
+        self.runtime.adapter.ipv6tun().tun_tx()
     }
 
     /// Install a TUN packet sender, standing in for the TUN writer, so a
     /// test can read what the node delivers toward the host.
     #[cfg(test)]
     pub(crate) fn install_tun(&mut self, tun_tx: impl Into<TunTx>) {
-        self.supervisor.ipv6tun.install_sender(tun_tx.into());
+        self.runtime
+            .adapter
+            .ipv6tun_mut()
+            .install_sender(tun_tx.into());
     }
 
     /// Set up an **app-owned TUN**: rather than FIPS creating a system TUN
@@ -4200,7 +3838,7 @@ impl Node {
     /// dropped and counted in [`Self::tun_tx`]'s [`TunTx::dropped`], and the
     /// node logs a warning at the first drop and at each doubling.
     pub fn enable_app_owned_tun(&mut self) -> (TunOutboundTx, std::sync::mpsc::Receiver<Vec<u8>>) {
-        self.supervisor.ipv6tun.install_app_tun()
+        self.runtime.adapter.ipv6tun_mut().install_app_tun()
     }
 
     /// Set up an **app-owned UDP socket option**: FIPS keeps the socket, and
@@ -4264,14 +3902,12 @@ impl Node {
     ///
     /// Unix-only: `RawFd` is a unix concept and the Windows UDP backend has no
     /// descriptor. The channel is a [`std::sync::mpsc`] one because the
-    /// embedder is not necessarily on a tokio runtime; the sending end lives on
-    /// the supervisor as `udp_fd_tx` and [`Self::start`] fires it from the
+    /// embedder is not necessarily on a tokio runtime; the sending end lives
+    /// with the node's other seams and [`Self::start`] fires it from the
     /// transport-spawn arm, right after the handle reports a successful start.
     #[cfg(unix)]
     pub fn enable_app_owned_udp_fd(&mut self) -> std::sync::mpsc::Receiver<AppOwnedUdpSocket> {
-        let (udp_fd_tx, udp_fd_rx) = std::sync::mpsc::channel();
-        self.supervisor.udp_fd_tx = Some(udp_fd_tx);
-        udp_fd_rx
+        self.runtime.seams.arm_udp()
     }
 
     /// Set up an **app-owned BLE radio**: the embedder supplies the radio the
@@ -4319,9 +3955,7 @@ impl Node {
     pub fn enable_app_owned_ble_radio(
         &mut self,
     ) -> Arc<crate::transport::ble::io_android::BleRadioSlot> {
-        Arc::clone(self.ble_radio.get_or_insert_with(|| {
-            Arc::new(crate::transport::ble::io_android::BleRadioSlot::new())
-        }))
+        self.runtime.seams.arm_ble()
     }
 
     /// Address the built-in `.fips` DNS responder is listening on, or `None`
@@ -4371,7 +4005,7 @@ impl Node {
     /// Reading live node state from a backgrounded loop is a general gap, not
     /// one this accessor tries to close.
     pub fn dns_local_addr(&self) -> Option<std::net::SocketAddr> {
-        self.supervisor.ipv6tun.dns_local_addr()
+        self.runtime.adapter.ipv6tun().dns_local_addr()
     }
 
     /// A handle that wakes the medium-change detector (`node.netmon.*`) now
@@ -4390,7 +4024,7 @@ impl Node {
     /// so the poke does nothing. A new `Node` has a new trigger — an embedder
     /// that rebuilds the node must fetch it again.
     pub fn netmon_trigger(&self) -> NetmonTrigger {
-        self.netmon_trigger.clone()
+        self.runtime.watch.trigger()
     }
 
     // === Sending ===
@@ -4567,8 +4201,8 @@ impl Node {
 
         #[cfg(unix)]
         {
-            if let Some(workers) = self.supervisor.encrypt_workers.as_ref().cloned()
-                && let Some(transport) = self.transports.get(&transport_id)
+            if let Some(workers) = self.runtime.pools.encrypt().cloned()
+                && let Some(transport) = self.runtime.transports.get(&transport_id)
                 && let TransportHandle::Udp(udp) = transport
                 && let Some(socket) = udp.async_socket()
             {
@@ -4628,7 +4262,7 @@ impl Node {
                         counter,
                     };
                     let Some(fmp_cipher) = sealed.key.key().cloned() else {
-                        self.unsent.push(unsent);
+                        self.runtime.unsent.push(unsent);
                         return Err(NodeError::SendFailed {
                             node_addr: *node_addr,
                             reason: "no noise session".into(),
@@ -4657,7 +4291,11 @@ impl Node {
                         stats: udp.stats().clone(),
                         drop_on_backpressure,
                         queued_at: None,
-                        unsent: Some(unsent::UnsentNote::new(self.unsent.clone(), unsent, None)),
+                        unsent: Some(unsent::UnsentNote::new(
+                            self.runtime.unsent.clone(),
+                            unsent,
+                            None,
+                        )),
                     });
                     let sent_bytes = match dispatched {
                         Ok(()) => predicted_bytes,
@@ -4736,7 +4374,7 @@ impl Node {
         let ciphertext =
             fips_core::noise::seal(sealed.key.key(), counter, &header, &inner_plaintext).map_err(
                 |e| {
-                    self.unsent.push(unsent);
+                    self.runtime.unsent.push(unsent);
                     NodeError::SendFailed {
                         node_addr: *node_addr,
                         reason: format!("encryption failed: {}", e),
@@ -4747,8 +4385,8 @@ impl Node {
         let wire_packet = build_encrypted(&header, &ciphertext);
 
         // Re-borrow peer for stats update after sending
-        let Some(transport) = self.transports.get(&transport_id) else {
-            self.unsent.push(unsent);
+        let Some(transport) = self.runtime.transports.get(&transport_id) else {
+            self.runtime.unsent.push(unsent);
             return Err(NodeError::TransportNotFound(transport_id));
         };
 
@@ -4763,7 +4401,7 @@ impl Node {
             .nowait_on(lane, transport, link_id, &remote_addr, &wire_packet)
             .await
             .map_err(|e| {
-                self.unsent.push(unsent);
+                self.runtime.unsent.push(unsent);
                 send_err(e)
             })?;
 
@@ -4816,6 +4454,7 @@ impl Node {
         let wire_packet = build_encrypted(&header, &ciphertext);
 
         let transport = self
+            .runtime
             .transports
             .get(&transport_id)
             .ok_or(NodeError::TransportNotFound(transport_id))?;
@@ -4847,8 +4486,8 @@ impl Node {
     /// [`TransportError::NotConnected`]. If `addr` is the address this node
     /// dialed for `link_id` (see [`Self::may_dial`]), a background connect
     /// is started first; it returns at once, and is a no-op while one is in
-    /// flight. A later send takes the finished connection into the pool and
-    /// uses it.
+    /// flight. Its connection joins the transport's pool as soon as it opens,
+    /// and a later send uses it.
     ///
     /// This is the send for the tick, dial and forwarding paths, which the
     /// rx loop awaits. Replies to a msg1 use
@@ -5067,7 +4706,7 @@ impl fmt::Debug for Node {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Node")
             .field("node_addr", self.node_addr())
-            .field("state", &self.supervisor.state)
+            .field("state", &self.supervisor.state())
             .field("is_leaf_only", &self.is_leaf_only())
             .field("connections", &self.connection_count())
             .field("peers", &self.peer_count())

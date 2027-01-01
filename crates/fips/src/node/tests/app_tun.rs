@@ -271,35 +271,40 @@ async fn the_queue_toward_an_embedder_that_stops_reading_is_bounded() {
 /// With the TUN disabled in the configuration, a user may be granted port
 /// 256. An embedder that then installs an app-owned TUN would have the
 /// adapter serve that port too, so the node refuses to start, naming the
-/// conflict, and never attaches the adapter.
+/// conflict, and never attaches the adapter. The refusal comes before the DNS
+/// responder starts where one is configured, and after the last child where
+/// none is.
 #[tokio::test]
 async fn an_app_owned_tun_on_a_node_that_grants_port_256_to_a_user_fails_start_unattached() {
-    let mut config = app_tun_config();
-    config.tun.enabled = false;
-    config.node.native_api.grants = vec![crate::config::GrantConfig {
-        uid: Some(0),
-        ports: vec![256],
-        ..Default::default()
-    }];
-    config
-        .validate()
-        .expect("precondition: the configuration loads");
-    let mut node = Node::new(config).unwrap();
-    let (_outbound, _inbound) = node.enable_app_owned_tun();
+    for dns in [false, true] {
+        let mut config = app_tun_config();
+        config.tun.enabled = false;
+        config.dns.enabled = dns;
+        config.dns.port = Some(0);
+        config.node.native_api.grants = vec![crate::config::GrantConfig {
+            uid: Some(0),
+            ports: vec![256],
+            ..Default::default()
+        }];
+        config
+            .validate()
+            .expect("precondition: the configuration loads");
+        let mut node = Node::new(config).unwrap();
+        let (_outbound, _inbound) = node.enable_app_owned_tun();
 
-    let err = node
-        .start()
-        .await
-        .expect_err("the adapter cannot have port 256");
-    assert!(
-        matches!(&err, NodeError::Config(_)) && err.to_string().contains("port 256"),
-        "got: {err}"
-    );
-    assert!(
-        node.supervisor.host_link.is_none(),
-        "the adapter was attached"
-    );
-    let _ = node.stop().await;
+        let Err(err) = node.start().await else {
+            panic!("the adapter cannot have port 256, with DNS enabled = {dns}");
+        };
+        assert!(
+            matches!(&err, NodeError::Config(_)) && err.to_string().contains("port 256"),
+            "got, with DNS enabled = {dns}: {err}"
+        );
+        assert!(
+            !node.runtime.adapter.linked(),
+            "the adapter was attached, with DNS enabled = {dns}"
+        );
+        let _ = node.stop().await;
+    }
 }
 
 /// With no grants configured, an app-owned TUN's adapter is attached
@@ -309,12 +314,9 @@ async fn with_no_grants_an_app_owned_tun_is_attached_serving_port_256() {
     let mut node = Node::new(app_tun_config()).unwrap();
     let (_outbound, _inbound) = node.enable_app_owned_tun();
     node.start().await.unwrap();
-    assert!(
-        node.supervisor.host_link.is_some(),
-        "the adapter is attached"
-    );
+    assert!(node.runtime.adapter.linked(), "the adapter is attached");
     assert_eq!(
-        node.supervisor.ipv6tun.attach_request().port,
+        node.runtime.adapter.ipv6tun().attach_request().port,
         Some(crate::ipv6tun::link::IPV6_PORT)
     );
     node.stop().await.unwrap();
@@ -438,8 +440,77 @@ async fn an_app_owned_tun_with_the_tun_enabled_starts_and_stops_no_tun_child() {
     assert_eq!(node.state(), crate::node::NodeState::Running);
     assert_eq!(node.tun_state(), crate::ipv6tun::tun::TunState::Active);
     assert_eq!(node.tun_name(), None);
-    assert!(!node.supervisor.ipv6tun.tun_up(), "no TUN child is up");
+    assert!(
+        !node.runtime.adapter.ipv6tun().tun_up(),
+        "no TUN child is up"
+    );
     node.stop().await.unwrap();
     assert_eq!(node.tun_state(), crate::ipv6tun::tun::TunState::Active);
     assert!(node.tun_tx().is_some(), "the embedder's queue stays");
+}
+
+/// A wait for the other end of a channel to go.
+#[cfg(unix)]
+type End = std::pin::Pin<Box<dyn Future<Output = ()>>>;
+
+/// Writes `name` down in `order` when it is woken.
+#[cfg(unix)]
+struct Note {
+    name: &'static str,
+    order: Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+#[cfg(unix)]
+impl std::task::Wake for Note {
+    fn wake(self: Arc<Self>) {
+        self.order.lock().unwrap().push(self.name);
+    }
+}
+
+/// A node dropped without a stop drops its workers' channel, then the IPv6
+/// adapter with the TUN's queue, then its transports, then the packet channel.
+///
+/// Each is seen by a channel whose last other end goes with it: a channel wakes
+/// who waits for that at once, on the thread that drops the end, so the order
+/// of the wakes is the order of the drops. The node is not started, so no task
+/// or thread holds an end too, and the transport sends on a channel of its own.
+#[cfg(unix)]
+#[test]
+fn a_node_dropped_without_a_stop_drops_its_transports_between_its_adapter_and_its_packet_channel() {
+    let mut node = Node::new(app_tun_config()).unwrap();
+    let (tun, _inbound) = node.enable_app_owned_tun();
+    let events = node.runtime.pools.events_tx().clone();
+    let packets = node.runtime.inlets.open_packets(1);
+    let (own, mut received) = crate::transport::packet_channel(1);
+    let id = node.allocate_transport_id();
+    let udp = crate::transport::udp::UdpTransport::new(id, None, Default::default(), own);
+    node.runtime
+        .transports
+        .insert(id, TransportHandle::Udp(udp));
+
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut ends: [(&str, End); 4] = [
+        ("packets", Box::pin(async move { packets.closed().await })),
+        (
+            "transport",
+            Box::pin(async move { assert!(received.recv().await.is_none()) }),
+        ),
+        ("adapter", Box::pin(async move { tun.closed().await })),
+        ("workers", Box::pin(async move { events.closed().await })),
+    ];
+    for (name, end) in &mut ends {
+        let order = Arc::clone(&order);
+        let waker = std::task::Waker::from(Arc::new(Note { name, order }));
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(
+            end.as_mut().poll(&mut cx).is_pending(),
+            "precondition: the node holds the end of {name}"
+        );
+    }
+
+    drop(node);
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["workers", "adapter", "transport", "packets"]
+    );
 }

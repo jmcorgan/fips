@@ -8,9 +8,9 @@ use crate::peer::handshake::{DialOrigin, TimerKind};
 use crate::proto::fmp::flow::In;
 use crate::proto::settle::input::Input as CoreInput;
 use crate::proto::settle::legs::LegOut;
-use fips_core::identity::NodeAddr;
+use fips_core::identity::{Ipv6Address, NodeAddr};
+use fips_core::node::hold::tun::Stranded;
 use fips_core::proto::path::{Input, Source};
-use fips_core::time::Instant;
 use fips_core::transport::{LinkId, TransportAddr, TransportId};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -155,16 +155,17 @@ impl Node {
             .link_dead_timeout_secs
             .saturating_mul(1000);
         let used: HashSet<TransportId> = self
+            .runtime
             .transports
             .keys()
             .filter(|id| self.transport_in_use(**id))
             .copied()
             .collect();
-        let unused = self.supervisor.nostr_rendezvous.unused_bootstraps(
-            Self::interval_ms(),
-            limit_ms,
-            |id| used.contains(&id),
-        );
+        let unused =
+            self.runtime
+                .transports
+                .adopted_mut()
+                .unused(Self::interval_ms(), limit_ms, |id| used.contains(&id));
         for id in unused {
             // A peer may still hold an address on the transport as a path
             // candidate, which could not be reached again.
@@ -464,7 +465,7 @@ impl Node {
     ) {
         // `active_peer_link_is_live` answers true for a peer not held.
         if !self.config().node.path.enabled
-            || !self.transports.contains_key(&transport)
+            || !self.runtime.transports.contains_key(&transport)
             || !self.peers.contains_key(&peer)
             || !self.active_peer_link_is_live(&peer)
         {
@@ -553,7 +554,7 @@ impl Node {
                 _ => continue,
             };
 
-            let sent = if let Some(transport) = self.transports.get(&transport_id) {
+            let sent = if let Some(transport) = self.runtime.transports.get(&transport_id) {
                 match self
                     .send_nowait(transport, link, &remote_addr, &bytes)
                     .await
@@ -594,50 +595,31 @@ impl Node {
     /// A destination is live while it has a session entry in any state, a
     /// pending lookup, or some peer's filter reaching it (a filter that
     /// arrived inside the routing hold keeps the destination until its next
-    /// retransmit starts a lookup). Inside the hold no destination is
-    /// released for being not live; the age bound applies always. Each
-    /// released packet is answered with ICMPv6 no-route.
+    /// retransmit starts a lookup). Each released packet is answered with ICMPv6
+    /// no-route.
     pub(in crate::node) fn release_stranded_tun_packets(&mut self, now: std::time::Instant) {
-        let in_hold = self.routing_hold_active(now);
+        let (sessions, lookups, peers) = (&self.sessions, &self.lookups, &self.peers);
+        let live = |dest: &NodeAddr| {
+            sessions.contains_key(dest)
+                || lookups.is_pending(dest)
+                || peers.values().any(|peer| peer.may_reach(dest))
+        };
+        let (limits, max_age) = (self.hold_limits(), self.pending_tun_max_age());
+        let has_peers = !peers.is_empty();
+        let (stranded, refused) = self
+            .tun_hold
+            .tick(limits, max_age, has_peers, now.into(), live);
 
-        // Queues written without a stamp still age out; stamps left behind by
-        // a removal site that does not clear them are dropped.
-        for dest in self.pending_tun_packets.keys() {
-            self.pending_tun_since
-                .entry(*dest)
-                .or_insert_with(|| super::session::HeldStamp::new(now));
-        }
-        let held = &self.pending_tun_packets;
-        self.pending_tun_since
-            .retain(|dest, _| held.contains_key(dest));
-
-        let max_age = self.pending_tun_max_age();
-        let stranded: Vec<(fips_core::identity::NodeAddr, &'static str)> = self
-            .pending_tun_since
-            .iter()
-            .filter_map(|(dest, stamp)| {
-                let live = self.sessions.contains_key(dest)
-                    || self.lookup.pending_lookups.contains_key(dest)
-                    || self.peers.values().any(|peer| peer.may_reach(dest));
-                let age = now.saturating_duration_since(stamp.since);
-                is_stranded(live, in_hold, age, max_age)
-                    .then_some((*dest, if age > max_age { "max-age" } else { "not-live" }))
-            })
-            .collect();
-
-        for (dest, reason) in stranded {
-            let packets = self.release_held_tun(&dest);
+        for Stranded { dest, held, aged } in stranded {
+            let packets = self.answer_held(Some(held));
             debug!(
                 dest = %self.peer_display_name(&dest),
                 packets,
-                reason,
+                reason = if aged { "max-age" } else { "not-live" },
                 "Released held TUN packets nothing is still working to deliver"
             );
         }
-
-        let at_bound =
-            self.pending_tun_packets.len() >= self.config().node.session.pending_max_destinations;
-        if let Some(refused) = self.pending_tun_bound_log.tick(at_bound, now) {
+        if let Some(refused) = refused {
             info!(
                 refused,
                 "Held-packet destination table below its bound again; packets to new destinations were refused while it was full"
@@ -647,7 +629,7 @@ impl Node {
 
     /// The longest a destination's TUN packets stay held, counted from the
     /// destination's stamp (when it was first held, or the latest lookup or
-    /// session started for it; see `HeldStamp`), not from when each packet
+    /// session started for it), not from when each packet
     /// was held: the whole lookup schedule plus the handshake timeout, the
     /// longest a legitimate destination waits for its lookup and then its
     /// session, with one tick of margin per lookup rung and one for the
@@ -675,29 +657,16 @@ impl Node {
             return; // disabled
         }
 
-        let idle: Vec<_> = self
-            .sessions
-            .iter()
-            .filter(|(_, entry)| {
-                entry.is_established()
-                    && now.saturating_duration_since(entry.last_activity())
-                        > Duration::from_millis(timeout_ms)
-            })
-            .map(|(addr, _)| *addr)
-            .collect();
-
-        for addr in idle {
-            // Compute display name before removing the session
+        for addr in self.sessions.idle(now, Duration::from_millis(timeout_ms)) {
+            // The name both lines have is the one from before the session goes.
             let name = self.peer_display_name(&addr);
-
-            // Log MMP teardown metrics before removing the session
-            if let Some(entry) = self.sessions.get(&addr)
-                && let Some(mmp) = entry.mmp()
-            {
-                Self::log_session_mmp_teardown(&name, mmp);
+            if let Some(ended) = self.sessions.end(&addr) {
+                self.session_gone(ended, Some(&name));
             }
-            self.sessions.remove(&addr);
-            self.pending_tun_packets.remove(&addr);
+            if node_fault!(IdlePurgeAnswersHeld) {
+                self.release_held_tun(&addr);
+            }
+            let _ = self.tun_hold.forget(&addr);
             self.path_mtu_lookup_release(&addr);
             debug!(
                 dest = %name,
@@ -707,7 +676,7 @@ impl Node {
         }
     }
 
-    /// Expire `path_mtu_lookup` entries that nothing else will ever release.
+    /// Expire path MTU entries that nothing else will ever release.
     ///
     /// The callers of `path_mtu_lookup_release` all fire on session or peer
     /// state, so an entry written by the discovery `LookupResponse` carrier
@@ -723,108 +692,30 @@ impl Node {
     /// lifetime (`CacheConfig::coord_ttl`) shortens this with it. A TTL of
     /// zero disables the pass, matching `purge_idle_sessions`.
     pub(in crate::node) fn purge_expired_path_mtu(&mut self, now: crate::time::HostInstant) {
-        use crate::node::path_mtu::PathMtuEntry;
-
         let ttl_ms = self.config().node.cache.coord_ttl() * 1000;
         if ttl_ms == 0 {
             return; // disabled
         }
-        let ttl = std::time::Duration::from_millis(ttl_ms);
-        let stale = |e: &PathMtuEntry| {
-            e.learned
-                .is_some_and(|at| now.saturating_duration_since(at) >= ttl)
-        };
-
-        let expired: Vec<fips_core::identity::Ipv6Address> = self
-            .path_mtu_lookup
-            .iter()
-            .filter(|(_, e)| stale(e))
-            .map(|(a, _)| *a)
-            .collect();
+        let expired = self.path_mtus.expire(Duration::from_millis(ttl_ms), now);
         if expired.is_empty() {
             return;
         }
-        for addr in &expired {
-            self.path_mtu_lookup.remove(addr);
+        let mut gone = HashSet::new();
+        for (addr, news) in expired {
+            self.runtime.adapter.tell(news);
+            gone.insert(addr);
         }
 
-        // Restore what local configuration knows, the same way
-        // `path_mtu_lookup_release` does. A tighter remote claim overwrites a
-        // direct peer's link MTU under keep-tighter, so an expired entry may
-        // be sitting on top of a seed, and a bare removal would drop that peer
-        // to the conservative ceiling until its link re-handshakes.
-        let gone: std::collections::HashSet<fips_core::identity::Ipv6Address> =
-            expired.iter().copied().collect();
-        let seeds: Vec<(
-            fips_core::identity::NodeAddr,
-            crate::ipv6tun::link::PeerKey,
-            fips_core::transport::TransportId,
-            fips_core::transport::TransportAddr,
-        )> = self
-            .peers
-            .iter()
-            .filter(|(addr, _)| {
-                gone.contains(&fips_core::identity::Ipv6Address::from_node_addr(addr))
-            })
-            .filter_map(|(addr, p)| {
-                let key = crate::ipv6tun::link::PeerKey::from_xonly(&p.pubkey());
-                Some((*addr, key, p.transport_id()?, p.current_addr()?.clone()))
-            })
-            .collect();
-        for (addr, key, tid, taddr) in seeds {
-            self.seed_path_mtu_for_link_peer(&addr, key, tid, &taddr);
+        // Restore what local configuration knows, as a release does.
+        let gone_addr = |addr: &&NodeAddr| gone.contains(&Ipv6Address::from_node_addr(addr));
+        let peers: Vec<NodeAddr> = self.peers.keys().filter(gone_addr).copied().collect();
+        for addr in &peers {
+            self.reseed_path_mtu(addr);
         }
 
         debug!(
-            expired = expired.len(),
+            expired = gone.len(),
             "Expired remote-learned path_mtu_lookup entries"
         );
-    }
-}
-
-/// Whether a held TUN destination is released: nothing is working to deliver
-/// it once routing has had time to converge, or it has waited past the age
-/// bound whatever else is true.
-fn is_stranded(
-    live: bool,
-    in_hold: bool,
-    age: std::time::Duration,
-    max_age: std::time::Duration,
-) -> bool {
-    (!live && !in_hold) || age > max_age
-}
-
-#[cfg(test)]
-mod stranded_tests {
-    use super::is_stranded;
-    use std::time::Duration;
-
-    #[test]
-    fn is_stranded_releases_a_destination_with_no_session_lookup_or_filter_only_after_the_hold_or_past_its_age()
-     {
-        let max = Duration::from_secs(50);
-        let young = Duration::ZERO;
-        let at_max = max;
-        let old = max + Duration::from_millis(1);
-        // (live, in_hold, age, released)
-        let table = [
-            (false, false, young, true),
-            (false, true, young, false),
-            (true, false, young, false),
-            (true, true, young, false),
-            (false, true, at_max, false),
-            (true, false, at_max, false),
-            (true, true, old, true),
-            (true, false, old, true),
-            (false, true, old, true),
-            (false, false, old, true),
-        ];
-        for (live, in_hold, age, want) in table {
-            assert_eq!(
-                is_stranded(live, in_hold, age, max),
-                want,
-                "live={live}, in_hold={in_hold}, age={age:?}"
-            );
-        }
     }
 }

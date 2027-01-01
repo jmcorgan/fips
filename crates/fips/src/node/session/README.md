@@ -4,8 +4,8 @@ End-to-end (FSP) session state for the node: one `SessionEntry` per remote
 endpoint, from the first message of its handshake to its removal, holding
 the session's rekey machine (`fips_core::proto::rekey::Rekey` on the
 profile `FspProfile`, Noise XX on this line). The machine runs the first
-handshake: the shell
-opens it with `SessionEntry::opened` when this node wants a session, with
+handshake: it is opened with `SessionEntry::opened` when this node wants a
+session, with
 `SessionEntry::answering` for the first setup naming an address, and with
 `SessionEntry::open` (the machine's `Open`) on a session the peer's setups
 opened, which starts this node's own attempt at once beside them. Every
@@ -51,43 +51,44 @@ its rekey setup once. The setup is admitted against the table that poll
 leaves, so a session the poll ends is charged anew. A start instant that
 has come starts this node's own rekey before the setup is judged, the
 order a shell polling at the machine's next wake produces.
-The machine resends an unanswered rekey setup on its ladder, which the
-executor wraps afresh with the destination's coordinates of the moment. It
+The machine resends an unanswered rekey setup on its ladder, which
+`Sessions::build` wraps afresh with the destination's coordinates of the moment. It
 starts a rekey after 30 s in which this node sent data and heard nothing
 from the peer under the current keys, and a completion whose peer startup
 epoch changed is a restart: the old keys are retired rather than drained,
 an initiator cuts over at its msg3 and resends it until the peer is heard,
-and the executor counts and logs the restart (`peer_restarted`) and keeps
-the session. The entry keeps no handshake or rekey state of its own.
+and the restart is counted (`peer_restarted`) and logged and the session
+kept. The entry keeps no handshake or rekey state of its own.
 
-- `mod.rs`: the session table types (`SessionEntry`, `SessionRekey`,
-  `SessionOutputs`), the machine's parameters (`session_params`, which
-  takes the node's rekey thresholds, handshake timeout, tick and resend
-  count, with a fallback to the defaults for a part the machine refuses),
-  the constructors of a session's machine for a first handshake either way,
-  the seal and the frame and handshake steps the send and receive paths
-  use, the machine's poll, whether a poll is due (`wake_due`) and the
-  prompt seal, the query the half-open share of the session table is
-  charged by (`grows`), and the session clock aliases. Test builds add
-  constructors of an established, an opened and an answering session.
-  `key()` gives the peer's key as far as this node knows it: proven by a
-  completion, or else the key it opened the session toward.
-  The process-wide epoch tag source and the thread-RNG jitter source here
-  serve the link rekey machines too (`GlobalTags`, `ThreadJitter`), so no
-  epoch tag repeats across the two layers. `GlobalTags` takes the source's
-  lock for each draw alone, so a step that draws no tag, as a frame in
-  steady state does not, never takes it.
-  The handlers that send and receive session messages, and the executor
-  of the machine's outputs (`run_session_outputs` in
-  `handlers/rekey.rs`), live under `crates/fips/src/node/handlers/`, not here.
-- `tests.rs`: unit tests for `mod.rs`, declared from it as
-  `#[cfg(test)] #[path = "tests.rs"] mod overlapping_epoch_tests;` so they stay
-  a child module that can reach private items and keep their test names.
-  `twin_receivers_on_real_noise_keys_agree_after_every_frame_whether_it_takes_step_frame_or_the_full_row`
-  forks one XX responder before msg3, builds two entries alike with
-  `keyed_twin` (private tag and jitter sources), and requires
-  `step_frame` and the full frame row (`step_full`) to leave the same
-  outputs, bytes, machine and MMP epoch after every frame.
+- `effect.rs`: what the sessions ask the node for through its work queue
+  (`SessionEffect`), what they are told of it (`SessionAnswer`), and the lines
+  they have logged (`SessionNote`), all plain data.
+- `host.rs`: everything of a session that is the host's: the session clock's
+  aliases and its milliseconds, the parameters of a session's machine from the
+  node's configuration (`session_params`, which takes the rekey thresholds,
+  handshake timeout, tick and resend count, with a fallback to the defaults
+  and a warning for a part the machine refuses), and the environment a call of
+  a machine borrows (`with_env`). The process-wide epoch tag source and the
+  thread-RNG jitter source here serve the link rekey machines too
+  (`GlobalTags`, `ThreadJitter`), so no epoch tag repeats across the two
+  layers. `GlobalTags` takes the source's lock for each draw alone, so a step
+  that draws no tag, as a frame in steady state does not, never takes it.
+- `table/`: `Sessions`, the node's sessions by their remote node's address, and
+  everything decided about them. It has a README of its own.
+- `mod.rs`: `SessionEntry` and the types of its machine (`SessionRekey`,
+  `SessionOutputs`): the constructors of a session's machine for a first
+  handshake either way, the seal and the frame and handshake steps the send
+  and receive paths use, the machine's poll, whether a poll is due
+  (`wake_due`) and the prompt seal, and the query the half-open share of the
+  session table is charged by (`grows`). Test builds add constructors of an
+  established, an opened and an answering session. `left` counts a message that
+  went out, by the size of its frame and by its seal. `key()` gives the peer's
+  key as far as this node knows it: proven by a completion, or else the key it
+  opened the session toward.
+  What the machine's outputs ask for is in `table/`, and the handlers that
+  carry it out, and send and receive session messages, live under
+  `crates/fips/src/node/handlers/`.
+- `tests/`: unit tests, with a README of their own.
   The scan that keeps the deployed session rekey shell out of this
   directory, and out of the rest of fips-mesh, is
   `node/tests/survivors.rs`, which covers both layers' shells.
@@ -111,5 +112,4 @@ Two rules about epochs hold here, and a change must keep them:
   SRTT and the sender-side counts are properties of the path and the
   session, not of an epoch, and are kept across a cutover.
 
-Unit tests go in `tests.rs`, never in an inline `mod tests` block in
-`mod.rs`.
+Unit tests go in `tests/`, never in an inline `mod tests` block.

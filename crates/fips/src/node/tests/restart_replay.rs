@@ -95,7 +95,10 @@ async fn restart_a(pair: &mut Pair) -> [u8; 8] {
     let mut old = std::mem::replace(&mut pair.nodes[0], restarted);
     cleanup_nodes(std::slice::from_mut(&mut old)).await;
     pair.cut_b(false);
-    pair.nodes[0].node.supervisor.state = crate::node::NodeState::Running;
+    pair.nodes[0]
+        .node
+        .supervisor
+        .force(crate::node::NodeState::Running);
     let id = PeerIdentity::from_pubkey_full(pair.nodes[1].node.identity().pubkey_full());
     let (tid, b_addr) = (pair.nodes[0].transport_id, pair.nodes[1].addr.clone());
     pair.nodes[0]

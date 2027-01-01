@@ -16,7 +16,7 @@ async fn setup() -> (crate::Node, Arc<NostrRendezvous>) {
     config.node.rendezvous.nostr.policy = NostrRendezvousPolicy::Open;
     config.node.rendezvous.nostr.startup_sweep_delay_secs = DELAY_SECS;
     let mut node = crate::Node::new(config).unwrap();
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
     let peer = crate::Identity::generate();
     let npub = fips_core::identity::encode_npub(&peer.pubkey());
     let bootstrap = Arc::new(NostrRendezvous::new_for_test());
@@ -32,7 +32,7 @@ async fn setup() -> (crate::Node, Arc<NostrRendezvous>) {
     bootstrap.insert_advert_for_test(npub, advert).await;
     crate::time::freeze();
     // The stamp the overlay start writes; it reads its own clock.
-    node.supervisor.nostr_rendezvous.mark_started();
+    node.runtime.features.nostr_mut().mark_started();
     (node, bootstrap)
 }
 
@@ -41,7 +41,7 @@ async fn startup_sweep_waits_out_its_delay_when_no_time_passes() {
     let (mut node, bootstrap) = setup().await;
     node.maybe_run_startup_open_discovery_sweep(&bootstrap)
         .await;
-    assert!(!node.supervisor.nostr_rendezvous.startup_sweep_done());
+    assert!(!node.runtime.features.nostr().startup_sweep_done());
 }
 
 #[tokio::test]
@@ -51,7 +51,7 @@ async fn startup_sweep_runs_once_the_delay_passes_on_both_clocks() {
     crate::time::step_wall(((DELAY_SECS + 1) * 1000) as i64);
     node.maybe_run_startup_open_discovery_sweep(&bootstrap)
         .await;
-    assert!(node.supervisor.nostr_rendezvous.startup_sweep_done());
+    assert!(node.runtime.features.nostr().startup_sweep_done());
     assert_eq!(node.peering.reconciler.retry_pending.len(), 1);
 }
 
@@ -63,7 +63,7 @@ async fn startup_sweep_does_not_run_early_after_a_forward_wall_step() {
     node.maybe_run_startup_open_discovery_sweep(&bootstrap)
         .await;
     assert!(
-        !node.supervisor.nostr_rendezvous.startup_sweep_done(),
+        !node.runtime.features.nostr().startup_sweep_done(),
         "a forward wall-clock step ran the startup sweep before its delay"
     );
     assert!(node.peering.reconciler.retry_pending.is_empty());
@@ -80,7 +80,7 @@ async fn startup_sweep_runs_after_its_delay_despite_a_backward_wall_step() {
     node.maybe_run_startup_open_discovery_sweep(&bootstrap)
         .await;
     assert!(
-        node.supervisor.nostr_rendezvous.startup_sweep_done(),
+        node.runtime.features.nostr().startup_sweep_done(),
         "a backward wall-clock step held the startup sweep past its delay"
     );
 }

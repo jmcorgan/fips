@@ -9,7 +9,9 @@
 //! and counted itself, tree roles from `show_peers`, and names from the peers
 //! the test chose.
 
-use super::discovery::{flood_requests, lookup_request_payload, register_peers, unexpiring_node};
+use super::discovery::{
+    flood_requests, insert_filter_peer, lookup_request_payload, register_peers, unexpiring_node,
+};
 use super::link_setup_diag::{expect_line, field};
 use super::spanning_tree::{TestNode, cleanup_nodes, run_tree_test};
 use super::*;
@@ -685,6 +687,26 @@ async fn a_forwarded_lookup_names_its_sender_origin_and_recipients() {
 }
 
 #[tokio::test]
+async fn a_lookup_forwarded_outside_the_tree_says_so() {
+    let mut node = unexpiring_node();
+    let target = make_node_addr(0xBB);
+    let outside = insert_filter_peer(&mut node, &[target], false);
+    let request = transit_request(0x6833_0003, target);
+
+    let (logs, guard) = capture_logs_scoped();
+    node.handle_lookup_request(&make_node_addr(0xAA), &request.encode()[1..])
+        .await;
+    drop(guard);
+
+    let line = expect_line(&logs, "Forwarding LookupRequest via non-tree fallback");
+    assert_eq!(
+        field(&line, "to"),
+        node.peer_display_name(&outside),
+        "{line}"
+    );
+}
+
+#[tokio::test]
 async fn a_lookup_whose_matching_tree_peers_include_its_sender_is_not_sent_back_to_it() {
     // node3 — node1 — node0 — node2. Node 3's filter at node 1 is made to
     // carry node 2, as a filter reflected back through a child would.
@@ -738,7 +760,11 @@ async fn node_with_full_share(from: &NodeAddr) -> Node {
     let mut node = unexpiring_node();
     register_peers(&mut node, 64);
     flood_requests(&mut node, from, 1, 64).await;
-    assert_eq!(node.lookup.peer_entries(from), 64, "setup: a full share");
+    assert_eq!(
+        node.lookups.recent().peer_entries(from),
+        64,
+        "setup: a full share"
+    );
     node
 }
 
@@ -751,8 +777,9 @@ async fn a_dedup_eviction_logs_the_evicted_entrys_age_and_whether_it_was_answere
     // the request was sent on to may answer it, so request 1 is recorded as
     // forwarded to the responder.
     let responder = make_node_addr(0xAB);
-    node.lookup
-        .recent_requests
+    node.lookups
+        .recent_mut()
+        .requests
         .get_mut(&1)
         .expect("request 1 is cached")
         .forwarded_to
@@ -760,7 +787,7 @@ async fn a_dedup_eviction_logs_the_evicted_entrys_age_and_whether_it_was_answere
     node.handle_lookup_response(&responder, &response_payload(1))
         .await;
     assert!(
-        !node.lookup.recent_requests[&1].relayed.is_empty(),
+        !node.lookups.recent().requests[&1].relayed.is_empty(),
         "setup: request 1 was answered"
     );
 
@@ -799,7 +826,7 @@ async fn a_response_for_an_evicted_request_is_logged_as_evicted() {
     node.handle_lookup_request(&from, &lookup_request_payload(65, &target))
         .await;
     assert!(
-        !node.lookup.recent_requests.contains_key(&1),
+        !node.lookups.recent().requests.contains_key(&1),
         "setup: request 1 was evicted"
     );
 

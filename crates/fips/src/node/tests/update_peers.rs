@@ -6,7 +6,7 @@ use super::*;
 use crate::config::{ConnectPolicy, PeerAddress, PeerConfig};
 use crate::hosts::HostMap;
 use crate::node::acl::{PeerAclDecision, PeerAclReloader};
-use crate::node::reloadable::HostMapReloadable;
+use crate::node::names::Names;
 use std::net::Ipv6Addr;
 
 /// A suffix taken from a fresh npub's data part, so alias names cannot
@@ -72,10 +72,10 @@ fn alias_node(
     config.peers = peers;
     let mut node = make_node_with(config);
     let base = || HostMap::from_peer_configs(node.config().peers());
-    let host_map = HostMapReloadable::new(base(), hosts_path.clone());
+    let names = Names::new(base(), hosts_path.clone());
     let peer_acl = PeerAclReloader::with_alias_sources(allow_path, deny_path, base(), hosts_path);
-    node.host_map = host_map;
-    node.peer_acl = peer_acl;
+    node.names = names;
+    node.runtime.acl = peer_acl;
 
     let seeded: Vec<_> = node
         .config()
@@ -87,18 +87,20 @@ fn alias_node(
             (*id.node_addr(), name)
         })
         .collect();
-    node.peer_aliases.extend(seeded);
+    for (addr, name) in seeded {
+        node.names.set_alias(addr, name);
+    }
     (dir, node)
 }
 
 /// The npub a name resolves to in the node's display host map.
 fn resolved(node: &Node, name: &str) -> Option<String> {
-    node.host_map.load().lookup_npub(name).map(String::from)
+    node.names.npub(name)
 }
 
 /// The ACL decision the node's authorization path would make for `id`.
 fn decision(node: &Node, id: &Identity) -> PeerAclDecision {
-    node.peer_acl.acl().check(&ident(id))
+    node.runtime.acl.acl().check(&ident(id))
 }
 
 /// Aliases renamed, removed and moved by `update_peers` are reflected in the
@@ -140,7 +142,7 @@ async fn update_peers_rebuilds_host_map_display_names_and_the_stats_snapshot_fro
     );
     assert_eq!(node.peer_display_name(&addr(&a)), alpha, "before: A's name");
     assert_eq!(
-        node.peer_aliases.get(&addr(&d)),
+        node.names.alias(&addr(&d)),
         Some(&delta),
         "before: D's seeded display entry"
     );
@@ -180,7 +182,7 @@ async fn update_peers_rebuilds_host_map_display_names_and_the_stats_snapshot_fro
     );
 
     node.record_stats_history();
-    let snapshot = node.stats_snapshot.load();
+    let snapshot = node.runtime.published.stats().load();
     assert_eq!(
         snapshot.peer_aliases.get(&addr(&d)),
         Some(&d_short),
@@ -262,8 +264,9 @@ async fn update_peers_applies_the_rebuilt_acl_before_dialing_an_added_peer() {
         None,
     );
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
         transport_id,
@@ -275,7 +278,8 @@ async fn update_peers_applies_the_rebuilt_acl_before_dialing_an_added_peer() {
         packet_tx,
     );
     udp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     node.update_peers(vec![
@@ -303,7 +307,7 @@ async fn update_peers_applies_the_rebuilt_acl_before_dialing_an_added_peer() {
     );
     assert_eq!(dialed[0], addr(&z), "the one dial is the control peer Z");
 
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }

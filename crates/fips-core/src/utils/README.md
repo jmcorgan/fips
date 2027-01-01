@@ -7,9 +7,16 @@ as `fips_core::utils::...`.
 
 ## Files
 
-- `mod.rs`: declares the submodules. `hash` and `onlink` are
-  `#[doc(hidden)]`: public because fips-mesh uses them, and outside the
-  crate's semver promise. `index` is documented.
+- `mod.rs`: declares the submodules. `bound_log`, `counts`, `hash`,
+  `onlink`, `punch`, `routable` and `verdict` are `#[doc(hidden)]`: public because
+  fips-mesh uses them, and outside the crate's semver promise. `index` is
+  documented.
+- `bound_log.rs`: `BoundLog`, the latch that holds the log of a table at its
+  bound to two lines, one as it fills and one once it has had room for a
+  minute, with how often it was full. It decides and never logs.
+- `counts.rs`: `Counts`, the trait by which an owner, a part that only
+  decides, adds to a family of counters that the host keeps. An owner that
+  keeps its own plain integers does not need it.
 - `hash.rs`: `HashMap`, `hashbrown`'s map with `KeyedHasher`, which
   builds SipHash-1-3 hashers under a 128-bit key drawn from the host's
   `EntropySource`. That is how `std` builds its own `HashMap`, which
@@ -41,6 +48,28 @@ as `fips_core::utils::...`.
   `read_suspect`, which says whether a read produced a set that cannot
   be trusted. Reading the set from the system needs `getifaddrs`, so
   that stays in fips-mesh as `utils::onlink::read_system`.
+- `punch.rs`: the two four-byte prefixes FRC-1301 reserves for punch
+  packets (`PUNCH_MAGIC`, `PUNCH_ACK_MAGIC`) and `is_punch_packet`, the
+  test for either. In fips-mesh the UDP transport's default filter
+  discards what it matches, and the Nostr rendezvous's punch codec writes
+  and reads the prefixes; both take them from here, so each value is
+  written once. fips-mesh re-exports all three from `fips::nostr`, and
+  the test from its crate root too.
+- `routable.rs`: which addresses a direct dial or a punch packet may be
+  sent to. `is_never_punchable_ip` (loopback, link-local, unspecified,
+  multicast, broadcast and carrier-grade NAT), `is_private_ip`,
+  `is_doc_ip` (the IPv4 documentation ranges) and `is_reserved_ip`
+  (`0.0.0.0/8`, `240.0.0.0/4` and `2001:db8::/32`) each hold one set of
+  ranges, and `is_unroutable_direct_advert_ip` is all four, for an address
+  an overlay advert names, judging an IPv6 address that carries an IPv4
+  one by where a dial to it lands. In fips-mesh the Nostr rendezvous's
+  advert rule and punch planner use them, and so does the node's check of
+  the address an advert's host name resolves to.
+- `verdict.rs`: `Verdict`, whether a send that an owner asked for was taken or
+  refused, as the code that made it says before anything else happens. A refusal
+  has its `Cause`, the reason in that code's words, for a line or for whoever
+  asked. Nothing is decided by it: words are added when an owner decides by
+  them.
 - `tests/`: the unit tests for the files here; its README describes it.
 
 ## Invariants
@@ -65,3 +94,11 @@ as `fips_core::utils::...`.
   addresses with an `OnLinkPrefixes` refuses every one when the set is
   empty, including the set a failed read yields (`failed()`, told apart
   from a read that found nothing by `read_failed()`).
+- **The punch prefixes are reserved on every UDP instance**, with or
+  without a Nostr rendezvous. They are wire format, and changing either
+  also changes what the UDP transport keeps from FMP.
+- **The advert rule and the punch planner differ on purpose.** The planner
+  uses `is_never_punchable_ip` and `is_private_ip` alone, and still
+  punches a private IPv4 address that shares a link with one of ours; the
+  documentation and reserved terms are the advert's. A range added to
+  `is_never_punchable_ip` changes both.

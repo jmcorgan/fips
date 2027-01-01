@@ -83,8 +83,8 @@ host, under the `#[cfg(test)]` the guard requires, and may use `std`.
   the validity horizon's arithmetic), the cache of peers' adverts, the
   local advert's assembly from the node's transports, and the local advert
   with its publishing decision.
-- `punch/`: the punch packet's prefixes and codec, punch planning, the
-  punch attempt, and the suspicious-offer warning limit.
+- `punch/`: the punch packet's codec, punch planning, the punch attempt, and
+  the suspicious-offer warning limit.
 - `stun/`: the STUN codec, the STUN client, and local-candidate selection.
 - `traversal/`: what the node remembers about traversal attempts: the
   failure streaks and cooldowns, the initiator election and the seen-sessions

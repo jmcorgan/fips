@@ -77,7 +77,7 @@ async fn the_open_discovery_sweep_does_not_queue_a_peer_configured_in_upper_case
     config.node.rendezvous.nostr.policy = NostrRendezvousPolicy::Open;
     config.peers = vec![peer_named(&npub.to_ascii_uppercase())];
     let mut node = make_node_with(config);
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
 
     let bootstrap = std::sync::Arc::new(NostrRendezvous::new_for_test());
     let endpoint = OverlayEndpointAdvert {

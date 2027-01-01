@@ -3,6 +3,7 @@
 use super::*;
 use crate::EstablishedTraversal;
 use crate::config::{TcpConfig, TransportInstances, UdpConfig};
+use crate::node::runtime::{MismatchEvidence, TransportDropState};
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2, PHASE_MSG3};
 use crate::transport::tcp::TcpTransport;
 use crate::transport::udp::UdpTransport;
@@ -35,18 +36,23 @@ async fn test_adopted_udp_traversal_completes_handshake() {
     let (packet_tx_a, packet_rx_a) = packet_channel(64);
     let (packet_tx_b, packet_rx_b) = packet_channel(64);
 
-    node_a.supervisor.packet_tx = Some(packet_tx_a.clone());
-    node_a.packet_rx = Some(packet_rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_a.clone(), packet_rx_a);
+    node_a.supervisor.force(NodeState::Running);
 
     let mut transport_b = UdpTransport::new(transport_id_b, None, udp_config, packet_tx_b.clone());
     transport_b.start_async().await.unwrap();
 
     let addr_b = transport_b.local_addr().unwrap();
-    node_b.supervisor.packet_tx = Some(packet_tx_b.clone());
-    node_b.packet_rx = Some(packet_rx_b);
-    node_b.supervisor.state = NodeState::Running;
     node_b
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_b.clone(), packet_rx_b);
+    node_b.supervisor.force(NodeState::Running);
+    node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -64,8 +70,16 @@ async fn test_adopted_udp_traversal_completes_handshake() {
     //   2. node_b receives msg1, generates msg2 (reveals node_b identity)
     //   3. node_a receives msg2, generates msg3 (reveals node_a identity)
     //   4. node_b receives msg3, promotes node_a as peer
-    let mut rx_a = node_a.packet_rx.take().expect("node_a packet_rx");
-    let mut rx_b = node_b.packet_rx.take().expect("node_b packet_rx");
+    let mut rx_a = node_a
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_a packet_rx");
+    let mut rx_b = node_b
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_b packet_rx");
 
     let pkt_at_b = timeout(Duration::from_secs(1), rx_b.recv())
         .await
@@ -106,10 +120,10 @@ async fn test_adopted_udp_traversal_completes_handshake() {
     assert!(node_a.get_peer(&peer_b_node_addr).unwrap().has_session());
     assert!(node_b.get_peer(&peer_a_node_addr).unwrap().has_session());
 
-    for (_, transport) in node_a.transports.iter_mut() {
+    for (_, transport) in node_a.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_b.transports.iter_mut() {
+    for (_, transport) in node_b.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -118,9 +132,8 @@ async fn test_adopted_udp_traversal_completes_handshake() {
 async fn test_failed_adopted_traversal_cleans_up_transport() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
+    node.supervisor.force(NodeState::Running);
     node.index_allocator = IndexAllocator::with_max_attempts(0);
 
     let peer = make_node();
@@ -139,18 +152,138 @@ async fn test_failed_adopted_traversal_cleans_up_transport() {
         "handoff should fail when handshake setup cannot allocate a session index"
     );
     assert!(
-        node.transports.is_empty(),
+        node.runtime.transports.is_empty(),
         "failed handoff should remove the adopted transport"
     );
+}
+
+/// The hand-over brings its own socket, so it does not depend on the
+/// listeners the node has lost.
+#[tokio::test]
+async fn a_faulted_node_still_adopts_a_traversal() {
+    let mut config = Config::new();
+    config.node.control.enabled = false;
+    config.dns.enabled = false;
+    config.transports.udp = TransportInstances::Single(UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        ..Default::default()
+    });
+    let mut node = make_node_with(config);
+    node.start().await.expect("precondition: the node starts");
+    match node.runtime.transports.values().next() {
+        Some(TransportHandle::Udp(udp)) => udp.end_receive().await,
+        _ => panic!("precondition: a UDP transport"),
+    }
+    node.poll_transport_exits();
+    assert_eq!(node.state(), NodeState::Faulted, "precondition");
+
+    let handoff = EstablishedTraversal::new(
+        "sess-faulted",
+        make_peer_identity().npub(),
+        "127.0.0.1:9".parse().unwrap(),
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    let adopted = node
+        .adopt_established_traversal(handoff)
+        .await
+        .expect("defect: a node with no listener left refuses a hole-punched path");
+    assert!(node.runtime.transports.contains_key(&adopted.transport_id));
+    node.stop().await.unwrap();
+}
+
+/// A transport's drop sample as the tick leaves it while the kernel drops.
+fn dropping_sample() -> TransportDropState {
+    TransportDropState {
+        prev_drops: 100,
+        dropping: true,
+    }
+}
+
+/// A stop takes an adopted transport out, and leaves what is kept beside it:
+/// the record of its adoption and its last drop sample.
+#[tokio::test]
+async fn a_stop_leaves_the_record_and_the_drop_sample_of_an_adopted_transport() {
+    let mut node = lan_node().await;
+    let handoff = EstablishedTraversal::new(
+        "sess-stop",
+        make_peer_identity().npub(),
+        "127.0.0.1:9".parse().unwrap(),
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    let adopted = node
+        .adopt_established_traversal(handoff)
+        .await
+        .expect("precondition: the adoption succeeds");
+    let id = adopted.transport_id;
+    node.runtime
+        .transports
+        .drops_mut()
+        .insert(id, dropping_sample());
+
+    node.stop().await.expect("precondition: the node stops");
+
+    assert!(
+        node.runtime.transports.is_empty(),
+        "precondition: the stop takes every transport out"
+    );
+    assert!(
+        node.runtime.transports.adopted().contains(&id),
+        "defect: the stop dropped the record of the adoption"
+    );
+    assert!(
+        node.runtime.transports.drops_mut().contains_key(&id),
+        "defect: the stop dropped the transport's drop sample"
+    );
+}
+
+/// An adoption that fails takes back the transport and its record, and leaves
+/// a drop sample taken of it.
+#[tokio::test]
+async fn a_failed_adoption_leaves_the_drop_sample_of_its_transport() {
+    let mut node = lan_node().await;
+    // No session index can be allocated, so the dial that ends the adoption
+    // fails.
+    node.index_allocator = IndexAllocator::with_max_attempts(0);
+    let handoff = EstablishedTraversal::new(
+        "sess-sample",
+        make_peer_identity().npub(),
+        "127.0.0.1:9".parse().unwrap(),
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    // The adoption gives its transport the id after this one. It is taken back
+    // before the call returns, so its sample is planted ahead of it.
+    let id = TransportId::new(node.runtime.transports.next_id().as_u32() + 1);
+    node.runtime
+        .transports
+        .drops_mut()
+        .insert(id, dropping_sample());
+
+    let result = node.adopt_established_traversal(handoff).await;
+
+    assert!(result.is_err(), "precondition: the adoption fails");
+    assert_eq!(
+        node.runtime.transports.next_id().as_u32(),
+        id.as_u32() + 1,
+        "precondition: the adoption gave its transport the id of the sample"
+    );
+    assert!(
+        !node.runtime.transports.contains_key(&id)
+            && !node.runtime.transports.adopted().contains(&id),
+        "precondition: the failed adoption takes back its transport and record"
+    );
+    assert!(
+        node.runtime.transports.drops_mut().contains_key(&id),
+        "defect: the failed adoption dropped the transport's drop sample"
+    );
+    stop_transports(&mut node).await;
 }
 
 #[tokio::test]
 async fn test_adopted_traversal_skips_already_connected_peer() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
+    node.supervisor.force(NodeState::Running);
 
     let transport_id = TransportId::new(1);
     let link_id = LinkId::new(1);
@@ -206,22 +339,29 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
     let (packet_tx_b, packet_rx_b) = packet_channel(64);
     let (packet_tx_c, packet_rx_c) = packet_channel(64);
 
-    node_a.supervisor.packet_tx = Some(packet_tx_a.clone());
-    node_a.packet_rx = Some(packet_rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_a.clone(), packet_rx_a);
+    node_a.supervisor.force(NodeState::Running);
 
-    node_b.supervisor.packet_tx = Some(packet_tx_b.clone());
-    node_b.packet_rx = Some(packet_rx_b);
-    node_b.supervisor.state = NodeState::Running;
+    node_b
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_b.clone(), packet_rx_b);
+    node_b.supervisor.force(NodeState::Running);
 
-    node_c.supervisor.packet_tx = Some(packet_tx_c.clone());
-    node_c.packet_rx = Some(packet_rx_c);
-    node_c.supervisor.state = NodeState::Running;
+    node_c
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_c.clone(), packet_rx_c);
+    node_c.supervisor.force(NodeState::Running);
 
     let mut transport_a = UdpTransport::new(transport_id_a, None, udp_config.clone(), packet_tx_a);
     transport_a.start_async().await.unwrap();
     let addr_a = transport_a.local_addr().unwrap();
     node_a
+        .runtime
         .transports
         .insert(transport_id_a, TransportHandle::Udp(transport_a));
 
@@ -232,8 +372,16 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
     let handoff_result = node_b.adopt_established_traversal(handoff).await.unwrap();
 
     // Drive Alice/Bob handshake manually (msg1 -> msg2).
-    let mut rx_a = node_a.packet_rx.take().expect("node_a packet_rx");
-    let mut rx_b = node_b.packet_rx.take().expect("node_b packet_rx");
+    let mut rx_a = node_a
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_a packet_rx");
+    let mut rx_b = node_b
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_b packet_rx");
 
     let pkt_at_a = timeout(Duration::from_secs(1), rx_a.recv())
         .await
@@ -269,6 +417,7 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
     transport_c.start_async().await.unwrap();
     let addr_c = transport_c.local_addr().unwrap();
     node_c
+        .runtime
         .transports
         .insert(transport_id_c, TransportHandle::Udp(transport_c));
 
@@ -280,7 +429,11 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
         .unwrap();
 
     // Drive Bob/Colin handshake manually (msg1 -> msg2).
-    let mut rx_c = node_c.packet_rx.take().expect("node_c packet_rx");
+    let mut rx_c = node_c
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_c packet_rx");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     let pkt_at_b = loop {
@@ -330,13 +483,13 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
         "node_b should promote node_c when node_c handshakes via adopted socket"
     );
 
-    for (_, transport) in node_a.transports.iter_mut() {
+    for (_, transport) in node_a.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_b.transports.iter_mut() {
+    for (_, transport) in node_b.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_c.transports.iter_mut() {
+    for (_, transport) in node_c.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -351,9 +504,8 @@ async fn test_adopted_udp_inherits_mtu_from_single_primary_config() {
     let mut node = make_node_with(config);
 
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
     let adopted_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -374,7 +526,7 @@ async fn test_adopted_udp_inherits_mtu_from_single_primary_config() {
         "adopted UDP transport should inherit MTU from the primary [transports.udp] config",
     );
 
-    for (_, transport) in node.transports.iter_mut() {
+    for (_, transport) in node.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -401,9 +553,8 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
     let mut node = make_node_with(config);
 
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
     let adopted_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -425,7 +576,7 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
         "adopted UDP transport should inherit MTU from the named [transports.udp.<name>] config matching transport_name",
     );
 
-    for (_, transport) in node.transports.iter_mut() {
+    for (_, transport) in node.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -436,9 +587,8 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
 async fn adopted_interface(config: Config, name: &str, own: Option<UdpConfig>) -> Option<String> {
     let mut node = make_node_with(config);
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -457,7 +607,7 @@ async fn adopted_interface(config: Config, name: &str, own: Option<UdpConfig>) -
         panic!("the adopted transport is a UDP one");
     };
     let interface = udp.interface().map(str::to_string);
-    for (_, transport) in node.transports.iter_mut() {
+    for (_, transport) in node.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
     interface
@@ -505,7 +655,7 @@ async fn an_adopted_traversal_keeps_the_interface_of_the_embedders_own_config() 
 async fn carry_handshake(dialer: &mut Node, answerer: &mut Node) {
     /// The next packet `node` received, which is of `phase`.
     async fn next(node: &mut Node, phase: u8) -> ReceivedPacket {
-        let rx = node.packet_rx.as_mut().expect("the node's packet_rx");
+        let rx = node.packet_rx().expect("the node's packet_rx");
         let packet = timeout(PEERING_BOUND, rx.recv())
             .await
             .unwrap_or_else(|_| panic!("timeout waiting for a packet of phase {phase}"))
@@ -536,9 +686,8 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
     let mut node_b = make_node();
     let (tx_a, rx_a) = packet_channel(64);
     let (tx_b, rx_b) = packet_channel(64);
-    node_a.supervisor.packet_tx = Some(tx_a);
-    node_a.packet_rx = Some(rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a.runtime.inlets.stage_packets(tx_a, rx_a);
+    node_a.supervisor.force(NodeState::Running);
 
     let id_b = TransportId::new(1);
     let listen = UdpConfig {
@@ -548,10 +697,10 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
     let mut transport_b = UdpTransport::new(id_b, None, listen, tx_b.clone());
     transport_b.start_async().await.unwrap();
     let addr_b = transport_b.local_addr().unwrap();
-    node_b.supervisor.packet_tx = Some(tx_b);
-    node_b.packet_rx = Some(rx_b);
-    node_b.supervisor.state = NodeState::Running;
+    node_b.runtime.inlets.stage_packets(tx_b, rx_b);
+    node_b.supervisor.force(NodeState::Running);
     node_b
+        .runtime
         .transports
         .insert(id_b, TransportHandle::Udp(transport_b));
 
@@ -575,7 +724,7 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
         crate::transport::udp::io::bound_interface(connected.as_raw_fd()).unwrap()
     };
     for node in [&mut node_a, &mut node_b] {
-        for (_, transport) in node.transports.iter_mut() {
+        for (_, transport) in node.runtime.transports.iter_mut() {
             transport.stop().await.ok();
         }
     }
@@ -620,18 +769,23 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
     let (packet_tx_a, packet_rx_a) = packet_channel(64);
     let (packet_tx_b, packet_rx_b) = packet_channel(64);
 
-    node_a.supervisor.packet_tx = Some(packet_tx_a.clone());
-    node_a.packet_rx = Some(packet_rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_a.clone(), packet_rx_a);
+    node_a.supervisor.force(NodeState::Running);
 
     let mut transport_b = UdpTransport::new(transport_id_b, None, udp_config, packet_tx_b.clone());
     transport_b.start_async().await.unwrap();
 
     let addr_b = transport_b.local_addr().unwrap();
-    node_b.supervisor.packet_tx = Some(packet_tx_b.clone());
-    node_b.packet_rx = Some(packet_rx_b);
-    node_b.supervisor.state = NodeState::Running;
     node_b
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_b.clone(), packet_rx_b);
+    node_b.supervisor.force(NodeState::Running);
+    node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -645,8 +799,16 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
     // XX three-way handshake, driven directly: node_a sent msg1 on adoption,
     // node_b answers with msg2, node_a sends msg3, and node_b promotes node_a
     // only once it has processed msg3.
-    let mut rx_a = node_a.packet_rx.take().expect("node_a packet_rx");
-    let mut rx_b = node_b.packet_rx.take().expect("node_b packet_rx");
+    let mut rx_a = node_a
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_a packet_rx");
+    let mut rx_b = node_b
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_b packet_rx");
 
     let pkt_at_b = timeout(Duration::from_secs(1), rx_b.recv())
         .await
@@ -724,10 +886,10 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
     );
     drop(connected);
 
-    for (_, transport) in node_a.transports.iter_mut() {
+    for (_, transport) in node_a.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_b.transports.iter_mut() {
+    for (_, transport) in node_b.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -760,7 +922,7 @@ async fn the_peering_tick_pushes_configured_and_linked_npubs_to_the_advert_cache
     node.install_handshake(link_id, linked, 2000).unwrap();
 
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     node.poll_nostr_rendezvous().await;
     let protected = engine.advert_protection_for_test().await;
@@ -805,15 +967,17 @@ async fn a_restarted_nostr_engine_receives_the_configured_set_before_any_tick() 
 
     let engine_a = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.install_advert_protection(&engine_a);
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(engine_a.clone());
     node.poll_nostr_rendezvous().await;
 
     let engine_b = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.install_advert_protection(&engine_b);
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(engine_b.clone());
 
     assert!(
@@ -867,7 +1031,7 @@ async fn the_tick_pushes_the_configured_peers_that_use_nostr_as_the_offer_peer_s
     ];
     let mut node = make_node_with(config);
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     node.poll_nostr_rendezvous().await;
     assert_eq!(
@@ -886,7 +1050,7 @@ async fn update_peers_pushes_the_offer_peer_set_without_waiting_for_a_tick() {
     config.peers = vec![via_nostr_peer(removed.npub())];
     let mut node = make_node_with(config);
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
     node.poll_nostr_rendezvous().await;
     assert_eq!(
         engine.offer_peers_for_test().await,
@@ -916,8 +1080,9 @@ async fn a_restarted_nostr_engine_receives_the_offer_peer_set_before_any_tick() 
 
     let engine_a = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.install_offer_peers(&engine_a);
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(engine_a.clone());
     node.poll_nostr_rendezvous().await;
 
@@ -937,12 +1102,13 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
     let mut node = make_node_with(Config::new());
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     let nostr_cfg = node.config().node.rendezvous.nostr.clone();
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .publish_initial_advert(&engine, Vec::new(), &nostr_cfg)
         .await
         .expect("assembled");
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
     assert_eq!(engine.transports_received_for_test().await, 1, "start-up");
 
     node.poll_nostr_rendezvous().await;
@@ -962,8 +1128,9 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
         enabled: true,
         ..nostr_cfg
     };
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .refresh_overlay_advert(&engine, changed.clone(), &nostr_cfg)
         .await
         .unwrap();
@@ -972,8 +1139,9 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
         2,
         "a change is sent"
     );
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .refresh_overlay_advert(&engine, changed, &nostr_cfg)
         .await
         .unwrap();
@@ -984,7 +1152,7 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
 async fn the_capacity_is_sent_only_when_it_changes() {
     let mut node = make_node_with(Config::new());
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     node.poll_nostr_rendezvous().await;
     node.poll_nostr_rendezvous().await;
@@ -994,7 +1162,7 @@ async fn the_capacity_is_sent_only_when_it_changes() {
         "the first tick sends the capacity and the next, unchanged, sends nothing"
     );
 
-    let driver = &mut node.supervisor.nostr_rendezvous;
+    let driver = node.runtime.features.nostr_mut();
     driver.send_capacity(&engine, false);
     assert_eq!(
         engine.capacity_received_for_test().await,
@@ -1018,9 +1186,10 @@ pub(super) async fn lan_node_with(config: Config) -> Node {
     let mut node = make_node_with(config);
     let transport_id = TransportId::new(1);
     let (packet_tx, packet_rx) = packet_channel(1024);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
+    node.supervisor.force(NodeState::Running);
     let mut transport = UdpTransport::new(
         transport_id,
         None,
@@ -1032,7 +1201,8 @@ pub(super) async fn lan_node_with(config: Config) -> Node {
         packet_tx,
     );
     transport.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(transport));
     node
 }
@@ -1067,7 +1237,7 @@ pub(super) fn loopback_prefix() -> fips_core::utils::onlink::OnLinkPrefixes {
 }
 
 pub(super) async fn stop_transports(node: &mut Node) {
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }
@@ -1352,8 +1522,8 @@ fn node_with_traversed_peer(
 ) -> (Node, std::sync::Arc<crate::nostr::NostrRendezvous>) {
     let mut node = make_node();
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
-    node.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
+    node.runtime.transports.adopted_mut().insert(
         TransportId::new(7),
         peer.npub(),
         *peer.node_addr(),
@@ -1401,8 +1571,8 @@ async fn a_mismatch_from_the_traversed_address_after_the_link_is_up_sets_no_cool
     let peer = seed_completed_connection(&mut node, link_id, TransportId::new(7), 1000);
     node.install_handshake(link_id, peer, 2000).unwrap();
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
-    node.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
+    node.runtime.transports.adopted_mut().insert(
         TransportId::new(7),
         peer.npub(),
         *peer.node_addr(),
@@ -1429,6 +1599,48 @@ async fn a_mismatch_from_the_traversed_address_after_the_link_is_up_sets_no_cool
         engine.cooldown_until(&peer.npub(), Node::now_ms()),
         None,
         "the link was seen, so the window has closed"
+    );
+}
+
+/// The poll notes that a traversed peer has a link only while the Nostr
+/// engine runs. Without one the record is as it was, and the peer's address
+/// still counts as evidence once the link is gone.
+#[tokio::test]
+async fn a_traversed_peers_link_is_noted_only_while_the_nostr_engine_runs() {
+    let mut node = make_node();
+    let link_id = LinkId::new(1);
+    let peer = seed_completed_connection(&mut node, link_id, TransportId::new(7), 1000);
+    node.install_handshake(link_id, peer, 2000).unwrap();
+    let from: std::net::SocketAddr = "198.51.100.7:4000".parse().unwrap();
+    node.runtime.transports.adopted_mut().insert(
+        TransportId::new(7),
+        peer.npub(),
+        *peer.node_addr(),
+        from,
+    );
+    // The evidence with the link gone, so only a link noted earlier refuses it.
+    let judged = |node: &Node| {
+        node.runtime
+            .transports
+            .adopted()
+            .evidence(&TransportId::new(7), Some(from), |_| false)
+            .label()
+    };
+
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        judged(&node),
+        "traversed",
+        "defect: the link was noted with no engine running"
+    );
+
+    let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.runtime.features.nostr_mut().set_engine(engine);
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        judged(&node),
+        "after-link",
+        "defect: the link was not noted with the engine running"
     );
 }
 
@@ -1466,11 +1678,10 @@ async fn an_unknown_version_from_the_traversed_address_before_any_link_sets_the_
 async fn an_unknown_version_datagram_on_a_real_adopted_socket_sets_the_cooldown() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
+    node.supervisor.force(NodeState::Running);
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     let peer = make_peer_identity();
     let peer_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1499,17 +1710,39 @@ async fn an_unknown_version_datagram_on_a_real_adopted_socket_sets_the_cooldown(
     stop_transports(&mut node).await;
 }
 
-/// Whether `handle` is a UDP transport with a registered datagram classifier.
-fn has_classifier(handle: &TransportHandle) -> Option<bool> {
-    match handle {
-        TransportHandle::Udp(t) => Some(t.classifier().is_some()),
-        _ => None,
+/// A datagram that is no punch packet.
+const ORDINARY: &[u8] = b"an-ordinary-datagram";
+
+/// Send a punch probe, a punch ack and then an ordinary datagram from `from`
+/// to `to`, and return what reached `rx` up to and including the ordinary
+/// one. One socket sends all three and loopback keeps their order, so a punch
+/// packet that was let through is in the list ahead of the ordinary datagram,
+/// whose arrival shows that the instance was receiving.
+async fn past_the_filter(
+    from: &std::net::UdpSocket,
+    to: std::net::SocketAddr,
+    rx: &mut PacketRx,
+) -> Vec<Vec<u8>> {
+    use crate::nostr::{PUNCH_ACK_MAGIC, PUNCH_MAGIC};
+    for magic in [PUNCH_MAGIC, PUNCH_ACK_MAGIC] {
+        let mut punch = [0u8; 24];
+        punch[..4].copy_from_slice(&magic.to_be_bytes());
+        from.send_to(&punch, to).unwrap();
     }
+    from.send_to(ORDINARY, to).unwrap();
+    let mut got = Vec::new();
+    while got.last().map(Vec::as_slice) != Some(ORDINARY) {
+        let packet = timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("the ordinary datagram should arrive")
+            .expect("the packet channel should stay open");
+        got.push(packet.data);
+    }
+    got
 }
 
 #[tokio::test]
-async fn every_configured_udp_instance_carries_the_nostr_classifier_only_while_rendezvous_is_enabled()
- {
+async fn a_configured_udp_instance_keeps_punch_packets_from_the_node_with_rendezvous_on_or_off() {
     for enabled in [true, false] {
         let mut named = HashMap::new();
         for name in ["primary", "secondary"] {
@@ -1525,41 +1758,47 @@ async fn every_configured_udp_instance_carries_the_nostr_classifier_only_while_r
         config.transports.udp = TransportInstances::Named(named);
         config.node.rendezvous.nostr.enabled = enabled;
         let mut node = make_node_with(config);
-        let (packet_tx, _packet_rx) = packet_channel(8);
-        let handles = node.create_transports(&packet_tx).await;
-        let registered: Vec<_> = handles.iter().filter_map(has_classifier).collect();
-        assert_eq!(
-            registered,
-            vec![enabled; 2],
-            "rendezvous enabled: {enabled}"
-        );
+        let (packet_tx, mut packet_rx) = packet_channel(8);
+        let mut handles = node.create_transports(&packet_tx).await;
+        assert_eq!(handles.len(), 2);
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        for handle in &mut handles {
+            handle.start().await.unwrap();
+            let to = handle.local_addr().unwrap();
+            assert_eq!(
+                past_the_filter(&sender, to, &mut packet_rx).await,
+                vec![ORDINARY.to_vec()],
+                "rendezvous enabled: {enabled}"
+            );
+            handle.stop().await.unwrap();
+        }
     }
 }
 
 #[tokio::test]
-async fn a_punched_udp_instance_carries_the_nostr_classifier() {
+async fn an_adopted_udp_instance_keeps_punch_packets_from_the_node() {
     let mut node = make_node();
-    let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.open_packets(64);
+    let mut packet_rx = node.runtime.inlets.take_packets().unwrap();
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
+    let peer_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let adopted_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let adopted_addr = adopted_socket.local_addr().unwrap();
     let handoff = EstablishedTraversal::new(
-        "sess-classifier",
+        "sess-late-punch",
         peer.npub(),
-        "127.0.0.1:9".parse().unwrap(),
+        peer_socket.local_addr().unwrap(),
         adopted_socket,
     );
-    let result = node.adopt_established_traversal(handoff).await.unwrap();
-    let adopted = node
-        .get_transport(&result.transport_id)
-        .expect("adopted transport present");
-    assert_eq!(has_classifier(adopted), Some(true));
-    for (_, transport) in node.transports.iter_mut() {
-        transport.stop().await.ok();
-    }
+    node.adopt_established_traversal(handoff).await.unwrap();
+
+    assert_eq!(
+        past_the_filter(&peer_socket, adopted_addr, &mut packet_rx).await,
+        vec![ORDINARY.to_vec()]
+    );
+    stop_transports(&mut node).await;
 }
 
 /// How long the tests below wait for packets that cross real sockets.
@@ -1589,21 +1828,23 @@ const DIAL_SECS: u64 = 30;
 impl End {
     async fn new(identity: Identity, config: Config) -> End {
         let mut node = Node::with_identity(identity, config).unwrap();
-        let (tx, rx) = packet_channel(256);
+        let tx = node.runtime.inlets.open_packets(256);
+        let rx = node.runtime.inlets.take_packets().unwrap();
         let own = node.allocate_transport_id();
         let udp = UdpConfig {
             bind_addr: Some("127.0.0.1:0".to_string()),
             mtu: Some(1280),
             ..Default::default()
         };
-        let mut udp = UdpTransport::new(own, None, udp, tx.clone());
+        let mut udp = UdpTransport::new(own, None, udp, tx);
         udp.start_async().await.unwrap();
         let addr = udp.local_addr().unwrap();
-        node.transports.insert(own, TransportHandle::Udp(udp));
-        node.supervisor.packet_tx = Some(tx);
-        node.supervisor.state = NodeState::Running;
+        node.runtime
+            .transports
+            .insert(own, TransportHandle::Udp(udp));
+        node.supervisor.force(NodeState::Running);
         let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-        node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+        node.runtime.features.nostr_mut().set_engine(engine.clone());
         End {
             node,
             rx,
@@ -1647,11 +1888,14 @@ impl End {
             bind_addr: Some("127.0.0.1:0".to_string()),
             ..Default::default()
         };
-        let tx = self.node.supervisor.packet_tx.clone().unwrap();
+        let tx = self.node.runtime.inlets.packet_tx().unwrap();
         let mut tcp = TcpTransport::new(id, None, config, tx);
         tcp.start_async().await.unwrap();
         let addr = TransportAddr::from_socket_addr(tcp.local_addr().unwrap());
-        self.node.transports.insert(id, TransportHandle::Tcp(tcp));
+        self.node
+            .runtime
+            .transports
+            .insert(id, TransportHandle::Tcp(tcp));
         (id, addr)
     }
 
@@ -1684,20 +1928,25 @@ impl End {
     /// The transports adopted from traversals that are still held.
     fn adopted(&self) -> Vec<TransportId> {
         let udp = |handle: &TransportHandle| matches!(handle, TransportHandle::Udp(_));
-        let held = self.node.transports.iter().filter(|(_, h)| udp(h));
+        let held = self.node.runtime.transports.iter().filter(|(_, h)| udp(h));
         let mut ids: Vec<_> = held.map(|(id, _)| *id).collect();
         ids.retain(|id| *id != self.own);
         for id in &ids {
             assert!(
-                self.node
-                    .supervisor
-                    .nostr_rendezvous
-                    .is_bootstrap_transport(id),
+                self.node.runtime.transports.adopted().contains(id),
                 "{id} is held but not recorded as adopted"
             );
         }
         ids
     }
+}
+
+/// Whether `end` still has any record of having adopted `id`: that it was,
+/// or for which peer.
+fn recorded(end: &End, id: TransportId) -> bool {
+    let adopted = end.node.runtime.transports.adopted();
+    adopted.contains(&id)
+        || adopted.evidence(&id, None, |_| false) != MismatchEvidence::NotBootstrap
 }
 
 /// The adopted transports of `end` that nothing is on.
@@ -1968,9 +2217,7 @@ async fn an_unused_traversed_socket_goes_when_its_dial_ends() {
         let peer = l.node.get_peer(s.node.node_addr()).unwrap();
         assert_eq!(peer.transport_id(), Some(l.own));
         assert!(l.adopted().is_empty(), "the transport is gone");
-        let rendezvous = &l.node.supervisor.nostr_rendezvous;
-        assert!(!rendezvous.is_bootstrap_transport(&adopted[0]));
-        assert!(rendezvous.bootstrap_peer(&adopted[0]).is_none());
+        assert!(!recorded(&l, adopted[0]), "its record is gone");
         assert_eq!(candidates_on(&l, &s, adopted[0]), 0, "candidates left");
         std::net::UdpSocket::bind(at_l).expect("the socket is closed");
         stop_ends([l, s]).await;
@@ -2070,12 +2317,7 @@ async fn a_traversed_socket_goes_after_a_crossing_moved_the_link_off_it() {
                 "{when}: whether {left} is held is not whether the link has a path on it"
             );
             assert_eq!(s.node.transport_in_use(left), multipath, "{when}");
-            let rendezvous = &s.node.supervisor.nostr_rendezvous;
-            assert_eq!(
-                rendezvous.bootstrap_peer(&left).is_some(),
-                multipath,
-                "{when}"
-            );
+            assert_eq!(recorded(&s, left), multipath, "{when}");
             assert!(unused(&s).is_empty(), "{when}: {:?} left", unused(&s));
             assert!(unused(&l).is_empty(), "{when}: {:?} left", unused(&l));
             stop_ends([l, s]).await;

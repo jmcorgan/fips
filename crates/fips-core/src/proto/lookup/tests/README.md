@@ -1,17 +1,20 @@
 # crates/fips-core/src/proto/lookup/tests
 
 Unit tests for mesh lookups, declared from `lookup/mod.rs` as
-`#[cfg(test)] mod tests;`, with one exception noted below.
+`#[cfg(test)] mod tests;`, with two exceptions noted below.
 
 - `mod.rs`: declares the test files.
-- `util.rs`: shared fixtures, among them the mock `RoutingView`, whose
-  profile answers default to eligible (every peer Full and meeting the
-  MTU, the node not a Leaf) unless a test names a peer in `not_full` or
-  `mtu_fail` or sets `leaf`.
-- `core.rs`: the planners, including a Leaf node that does not forward
-  and the exclusion of non-Full peers and of peers below `min_mtu` from
-  forwards and initiations, the classification of transit responses and
-  the retry ladder in `poll_pending`.
+- `util.rs`: shared fixtures: the node made up for a test (`MockView`, which
+  also tallies what is counted, and which is no Leaf and has Full peers with
+  links of one size unless a test sets `leaf` or names a peer in `not_full` or
+  `links`), and
+  helpers that hand a request in as the wire carries it and pick the lines and
+  sends out of what comes back.
+- `owner.rs`: what each event asks for in full, in order: the sends, the lines,
+  the counts and the steps.
+- `core.rs`: whom a request goes to, including that a Leaf passes none on and
+  that peers that are not Full or are below `min_mtu` get none, what becomes of
+  a request and of a response, and the retry ladder.
 - `forward_sender.rs`: a transit forward never goes back to the peer
   the request came from.
 - `limits.rs`: the forward rate limiter and its bound.
@@ -21,5 +24,8 @@ Unit tests for mesh lookups, declared from `lookup/mod.rs` as
 - `core_dedup_eviction.rs`: the dedup cache capacity tests. It is not
   declared in `mod.rs`: `core.rs` attaches it with
   `#[cfg(test)] #[path = "tests/core_dedup_eviction.rs"] mod
-  dedup_eviction_tests;`, so it reaches the policy's private items and
-  its tests are named `proto::lookup::core::dedup_eviction_tests::...`.
+  dedup_eviction_tests;`, so its tests are named
+  `proto::lookup::core::dedup_eviction_tests::...`. The policy is
+  `RecentRequests` in `state.rs`.
+- `limits_sign.rs`: the signing budget, attached to `limits.rs` in the same way
+  as `sign_limiter_tests`.

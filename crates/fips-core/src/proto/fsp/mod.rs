@@ -11,22 +11,19 @@
 //! layer's profile in `rekey/`, the one part of this module that names
 //! Noise. The rest of `proto::fsp` carries no crypto. It imports the shared
 //! [`crate::proto::Error`] and the address-only coordinate helpers downward
-//! from `crate::proto::stp`.
+//! from `crate::proto::stp`. The first handshake and every rekey, cutover and
+//! drain belong to the session rekey machine, and what is held for a session
+//! to `crate::node::hold`.
 //!
-//! - `core.rs`: the stateless [`Fsp`] anchor + [`FspAction`], holding the
-//!   coordinate and path-MTU reactions and the pure MTU-clamp /
-//!   bounded-queue / ECN transforms. No clock/crypto/I/O/tracing. The first
-//!   handshake and every rekey, cutover and drain belong to the session
-//!   rekey machine.
 //! - `rekey/`: the session profile of the shared rekey machine (Noise XX),
 //!   the one part of this module that holds keys; hidden. The fips-mesh crate's
 //!   session table holds one machine per session, from its first handshake.
-//! - `quorum.rs`: the distinct-link quorum that gates demoting verified
-//!   coordinates on `PathBroken`. Clock injected.
+//! - `quorum.rs`: what a `PathBroken` does to a destination's cached
+//!   coordinates: the distinct-link quorum that gates demoting verified ones.
+//!   Clock injected.
 //! - `wire.rs`: the FSP session wire codec and message types. Clock-free,
 //!   crypto-free.
 
-mod core;
 #[doc(hidden)]
 pub mod quorum;
 #[doc(hidden)]
@@ -36,8 +33,6 @@ pub mod wire;
 #[cfg(test)]
 mod tests;
 
-#[doc(hidden)]
-pub use core::{Fsp, FspAction, push_bounded_pending, should_apply_path_mtu};
 pub use wire::{
     FspInnerFlags, SessionAck, SessionFlags, SessionMessageType, SessionMsg3, SessionSetup,
 };

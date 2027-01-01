@@ -45,10 +45,12 @@ async fn udp_node(config: Config, sockets: Vec<(&str, std::net::UdpSocket)>) -> 
         };
         let mut udp = UdpTransport::new(id, Some(name.to_string()), config, tx.clone());
         udp.adopt_socket_async(sock).await.expect("start on it");
-        node.transports.insert(id, TransportHandle::Udp(udp));
+        node.runtime
+            .transports
+            .insert(id, TransportHandle::Udp(udp));
     }
     let transport_id = TransportId::new(1);
-    let local = node.transports[&transport_id].local_addr().unwrap();
+    let local = node.runtime.transports[&transport_id].local_addr().unwrap();
     TestNode {
         node,
         transport_id,
@@ -187,7 +189,7 @@ async fn an_ipv6_only_socket_is_not_chosen_for_an_ipv4_address() {
 #[tokio::test]
 async fn an_mdns_advert_of_an_ipv4_address_is_dialled_from_a_dual_stack_socket() {
     let mut n = udp_node(Config::new(), vec![("main", socket("[::]:0", false))]).await;
-    n.node.supervisor.state = NodeState::Running;
+    n.node.supervisor.force(NodeState::Running);
     let (sock, addr, identity) = super::udp_dns::peer();
     let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),
@@ -228,11 +230,14 @@ async fn dialled_from_for_an_advert_on(arrived: u32, multipath: bool) -> (u16, u
     };
     let mut udp = UdpTransport::new(bound, Some("lan".to_string()), config, tx);
     udp.start_async().await.expect("start bound to lo");
-    n.node.transports.insert(bound, TransportHandle::Udp(udp));
-    let port = |id| n.node.transports[&id].local_addr().unwrap().port();
+    n.node
+        .runtime
+        .transports
+        .insert(bound, TransportHandle::Udp(udp));
+    let port = |id| n.node.runtime.transports[&id].local_addr().unwrap().port();
     let (any, lan) = (port(TransportId::new(1)), port(bound));
 
-    n.node.supervisor.state = NodeState::Running;
+    n.node.supervisor.force(NodeState::Running);
     let (sock, addr, identity) = super::udp_dns::peer();
     let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),

@@ -501,7 +501,7 @@ test          no-site    a_session_initiators_rekey_reset_restarts_its_spin_bit_
 test          no-site    a_session_responders_rekey_reset_restarts_its_spin_bit_and_keeps_the_role  crates/fips-core/src/proto/mmp/tests/rekey_reset.rs
 test          no-site    link_spin_bit_keeps_spinning_after_a_rekey_cutover_whose_counters_start_again  crates/fips-core/src/proto/mmp/tests/spin_rekey.rs
 test          no-site    session_spin_bit_keeps_spinning_after_a_rekey_cutover_whose_counters_start_again  crates/fips-core/src/proto/mmp/tests/spin_rekey.rs
-test          no-site    spin_state_is_per_epoch  crates/fips/src/node/session/tests.rs
+test          no-site    spin_state_is_per_epoch  crates/fips/src/node/session/tests/entry.rs
 test          no-site    chartest_after_a_crossing_both_ends_hold_the_spin_responder_role  crates/fips/src/node/tests/settle/cells.rs
 
 # The rekey models of the deployed releases. next removed crates/fips-core/src/proto/rekey/tests/legacy/
@@ -896,9 +896,22 @@ test          replaced   a_startup_epoch_changed_through_replace_context_reaches
 test          replaced   a_binding_takes_the_interface_mtu_less_the_3_byte_header_or_a_smaller_configured_mtu  crates/fips/src/transport/ethernet/tests/mtu.rs  a_binding_takes_the_interface_mtu_less_the_4_byte_header_or_a_smaller_configured_mtu
 test          replaced   a_transport_that_has_never_bound_reports_the_1497_bytes_of_a_1500_byte_interface  crates/fips/src/transport/ethernet/tests/mtu.rs  a_transport_that_has_never_bound_reports_the_1496_bytes_of_a_1500_byte_interface
 
-# The stream reader's handshake sizes. next's reader states its own XX set (an exact msg1,
-# minimum msg2 and msg3) rather than master's two exact IK sizes from the FMP wire module.
-test          next-rule  stream_reader_constants_are_sourced_from_the_fmp_wire_module  crates/fips/src/transport/framing.rs
+# The size of a session's ack and msg3. Master's are exact; next's carry a negotiation payload,
+# so they have a least size alone.
+test          replaced   an_ack_whose_handshake_message_is_a_byte_short_or_long_is_dropped_for_its_size  crates/fips/src/node/tests/session_handshake_size.rs  an_ack_whose_handshake_message_is_a_byte_short_is_dropped_for_its_size
+test          replaced   a_msg3_whose_handshake_message_is_a_byte_short_or_long_is_dropped_for_its_size  crates/fips/src/node/tests/session_handshake_size.rs  a_msg3_whose_handshake_message_is_a_byte_short_is_dropped_for_its_size
+
+# How a closed connection's writer ends, as master's Bluetooth does it. TCP, Tor and Nym leave
+# that to their table of connections, and next's Bluetooth has its own way, so next has no
+# DrainingWriters.
+test          no-site    a_finished_drain_leaves_no_entry  crates/fips/src/transport/stream.rs
+test          no-site    drain_writer_aborts_a_writer_that_outlives_the_bound  crates/fips/src/transport/stream.rs
+test          no-site    drain_writer_ends_as_soon_as_the_writer_does  crates/fips/src/transport/stream.rs
+test          no-site    stopping_the_drains_ends_a_writer_still_draining  crates/fips/src/transport/stream.rs
+
+# The smallest link a node's own lookup asks for. Master asks for none; next asks for one of
+# the IPv6 adapter's MTU, and a transit node passes the request on over no smaller link.
+test          replaced   a_request_goes_out_with_the_configured_hop_limit_and_for_links_of_any_size  crates/fips/src/node/tests/lookup_sends.rs  a_request_goes_out_with_the_configured_hop_limit_and_for_links_of_the_adapters_mtu
 
 # The dual rekey tie-break's line, never suppressed since the rekey integration test counts it.
 # Master's winner logs it for each peer msg1 it drops; next's tie-break runs at the peer's msg3,

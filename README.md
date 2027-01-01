@@ -367,7 +367,7 @@ section for the full list of v1.0.0 wire-format changes in flight.
 - Reproducible builds with toolchain pinning and
   `SOURCE_DATE_EPOCH`.
 - Node lifecycle and health reporting (`Starting`, `Running`,
-  `Degraded`, `Failed`, `Draining`) with a fatal start when no
+  `Degraded`, `Faulted`, `Failed`, `Draining`) with a fatal start when no
   transport comes up and a bounded shutdown drain window.
 - OpenWrt setup helpers for an 802.11s mesh between routers
   (`fips-mesh-setup`) and for the open `!FIPS` client SSID

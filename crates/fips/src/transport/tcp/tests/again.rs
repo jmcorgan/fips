@@ -8,12 +8,15 @@
 //! The overlap is made certain, not raced for: the first receive loop is held
 //! by a packet channel that nothing reads.
 
+use super::test_common::{field, lines_with};
 use super::*;
 use crate::testutil::{capture_logs_scoped, log_field, wait_until};
 use crate::transport::framing::{build_established_frame, build_msg1_frame};
 use crate::transport::{PacketRx, packet_channel};
 use socket2::{Domain, SockRef, Socket, Type};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpSocket;
+use tokio::time::Instant;
 
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -37,11 +40,27 @@ impl Client {
         Self { _held: held, from }
     }
 
+    /// Connect from the client's port.
+    ///
+    /// A process that another test starts at the same moment holds a copy of
+    /// this one's sockets until it runs its own program, so a connection just
+    /// reset can still be open and the port not yet free. That passes.
     async fn dial(&self, to: SocketAddr) -> TcpStream {
-        let socket = TcpSocket::new_v4().unwrap();
-        socket.set_reuseaddr(true).unwrap();
-        socket.bind(self.from).unwrap();
-        socket.connect(to).await.unwrap()
+        let start = Instant::now();
+        loop {
+            let socket = TcpSocket::new_v4().unwrap();
+            socket.set_reuseaddr(true).unwrap();
+            socket.bind(self.from).unwrap();
+            match socket.connect(to).await {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AddrNotAvailable
+                        && start.elapsed() < LIMIT =>
+                {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                connected => return connected.unwrap(),
+            }
+        }
     }
 }
 
@@ -103,9 +122,14 @@ async fn a_client_back_on_the_same_port_takes_over_the_slot_of_its_reset_connect
         "precondition: the first receive loop is held"
     );
     let old_loop = {
-        let pool = transport.pool.lock().await;
-        assert_eq!(pool.len(), 1, "precondition: the first is pooled");
-        pool.values().next().unwrap().recv_task.abort_handle()
+        let shared = transport.pool.lock();
+        let from = TransportAddr::from_socket_addr(client.from);
+        assert_eq!(
+            shared.table().total(),
+            1,
+            "precondition: the first is pooled"
+        );
+        shared.find(&from).unwrap().recv_task.abort_handle()
     };
     reset(first);
 
@@ -115,7 +139,6 @@ async fn a_client_back_on_the_same_port_takes_over_the_slot_of_its_reset_connect
         accepted(&transport, 2).await,
         "precondition: the second connection was accepted"
     );
-    drop(guard);
     let lines = logs.lines();
     let line = lines
         .iter()
@@ -132,7 +155,7 @@ async fn a_client_back_on_the_same_port_takes_over_the_slot_of_its_reset_connect
     assert_eq!(
         (
             transport.stats().pool_inbound_count(),
-            transport.pool.lock().await.len()
+            transport.pool.lock().table().total()
         ),
         (1, 1),
         "(slots counted, connections pooled)"
@@ -140,6 +163,20 @@ async fn a_client_back_on_the_same_port_takes_over_the_slot_of_its_reset_connect
     assert!(
         wait_until(|| old_loop.is_finished(), LIMIT).await,
         "the replaced connection's receive loop was left running"
+    );
+    drop(guard);
+    let ended = lines_with(&logs, "Closed TCP connection");
+    let told = ended.iter().map(|l| {
+        (
+            field(l, "remote_addr"),
+            field(l, "reason"),
+            field(l, "frames"),
+        )
+    });
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [(client.from.to_string(), "local".into(), "2".into())],
+        "defect: the replaced connection should have one close line"
     );
 
     // What the first connection left in the channel, then the second's own.
@@ -154,7 +191,7 @@ async fn a_client_back_on_the_same_port_takes_over_the_slot_of_its_reset_connect
         wait_until(|| transport.stats().pool_inbound_count() == 0, LIMIT).await,
         "the second connection's slot was not given back"
     );
-    assert!(transport.pool.lock().await.is_empty());
+    assert_eq!(transport.pool.lock().table().total(), 0);
     transport.stop_async().await.unwrap();
 }
 
@@ -168,20 +205,17 @@ async fn the_writer_of_a_replaced_connection_is_stopped() {
     let remote = TransportAddr::from_string(&client.from.to_string());
     let send_task = tokio::spawn(std::future::pending::<()>());
     let writer = send_task.abort_handle();
-    transport.pool.lock().await.insert(
-        PoolKey::inbound(remote, to),
-        TcpConnection {
-            send_tx: mpsc::channel(1).0,
-            path_tx: mpsc::channel(1).0,
-            send_task,
-            recv_task: tokio::spawn(std::future::pending::<()>()),
-            mtu: 1400,
-            established_at: Instant::now(),
-            direction: Direction::Inbound,
-            id: next_conn_id(),
-        },
-    );
-    transport.stats().record_pool_inbound_added();
+    transport
+        .pool
+        .lock()
+        .join(PoolKey::inbound(remote, to), Some(client.from.ip()), |_| {
+            TcpConnection {
+                wake: Arc::default(),
+                send_task,
+                recv_task: tokio::spawn(std::future::pending::<()>()),
+                mtu: 1400,
+            }
+        });
 
     let _again = client.dial(to).await;
     assert!(
@@ -189,7 +223,7 @@ async fn the_writer_of_a_replaced_connection_is_stopped() {
         "precondition: the connection was accepted"
     );
     assert_eq!(
-        transport.pool.lock().await.len(),
+        transport.pool.lock().table().total(),
         1,
         "precondition: it took the entry made by hand"
     );
@@ -228,7 +262,7 @@ async fn as_many_reconnects_from_one_port_as_there_are_slots_use_up_only_one() {
             accepted(&transport, (CAP + n) as u64).await,
             "fresh peer {n} was refused, with {} slots counted and {} connections pooled",
             transport.stats().pool_inbound_count(),
-            transport.pool.lock().await.len()
+            transport.pool.lock().table().total()
         );
     }
 

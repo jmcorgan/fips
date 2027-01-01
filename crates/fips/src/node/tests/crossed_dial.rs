@@ -178,7 +178,10 @@ pub(super) async fn hand(node: &mut Node, packet: ReceivedPacket) {
 /// `addr` goes wherever the registry delivers it.
 fn add_transport(tn: &mut TestNode, id: TransportId, addr: TransportAddr, mtu: u16) {
     let lo = LoopbackTransport::with_mtu(id, addr, mtu, LOOPBACK_REGISTRY.clone());
-    tn.node.transports.insert(id, TransportHandle::Loopback(lo));
+    tn.node
+        .runtime
+        .transports
+        .insert(id, TransportHandle::Loopback(lo));
 }
 
 /// The transport `tn` holds its peer `peer` on and the peer's current

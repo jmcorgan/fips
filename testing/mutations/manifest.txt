@@ -184,7 +184,6 @@ FirstFrameDeadlineIgnored	red	fips-mesh	transport::conformance::tor::an_accepted
 FirstFrameAtHalf	red	fips-mesh	transport::conformance::tcp::an_accepted_connection_that_sends_nothing_is_closed_within_the_deadline	defect: an accepted connection was closed before its deadline
 FirstFrameAtHalf	red	fips-mesh	transport::conformance::tor::an_accepted_connection_that_sends_nothing_is_closed_within_the_deadline	defect: an accepted connection was closed before its deadline
 TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_an_accepted_connection	defect: (delivered, receive errors, connection kept)
-TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_connect_on_send_connection	defect: (delivered, receive errors, connection kept)
 TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_background_connection	defect: (delivered, receive errors, connection kept)
 TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes	defect: a 65535-byte frame must be delivered
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::tor::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_the_onion_listener	defect: (delivered, receive errors, connection kept)
@@ -193,6 +192,12 @@ ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::tor::a_frame_above
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::tor::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes	defect: a 65535-byte frame must be delivered
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::nym::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_from_a_tcp_listener	defect: (delivered, receive errors, connection kept)
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::nym::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes	defect: a 65535-byte frame must be delivered
+SecondDialStarts	red	fips-mesh	transport::stream::connect_tests::tcp::a_second_connect_while_the_first_runs_opens_no_second_connection
+SecondDialStarts	red	fips-mesh	transport::stream::connect_tests::tor::a_second_connect_while_the_first_runs_opens_no_second_connection
+SecondDialStarts	red	fips-mesh	transport::stream::connect_tests::nym::a_second_connect_while_the_first_runs_opens_no_second_connection
+StopLeavesDials	red	fips-mesh	transport::stream::connect_tests::tcp::a_stop_ends_a_connect_that_is_running
+StopLeavesDials	red	fips-mesh	transport::stream::connect_tests::tor::a_stop_ends_a_connect_that_is_running
+StopLeavesDials	red	fips-mesh	transport::stream::connect_tests::nym::a_stop_ends_a_connect_that_is_running
 BleWriterRemovesByAddress	red	fips-mesh	transport::ble::close_tests::a_writer_whose_write_fails_leaves_the_other_channel_at_its_address_pooled
 BleRetryTickSkipsPrune	red	fips-mesh	transport::ble::retry_tests::the_retry_tick_ages_out_learned_psms_that_are_not_live_and_keeps_pooled_ones	defect: the retry tick kept the PSM of an address that is not live
 BleRetryTickPrunesLive	red	fips-mesh	transport::ble::retry_tests::the_retry_tick_ages_out_learned_psms_that_are_not_live_and_keeps_pooled_ones	defect: the retry tick aged out the PSM of a pooled link
@@ -480,7 +485,7 @@ MemoryNeverDropped	red	fips-core	proto::settle::gates::tests::gate_memory_holds_
 UnsentStaysDue	red	fips-core	proto::settle::table::tests::an_unsent_dial_resend_is_tried_again_at_the_next_tick_and_not_before
 UnsentStaysDue	red	fips-core	proto::settle::table::tests::a_failed_dial_resend_is_due_at_the_next_poll_whatever_its_instant	not one tick on
 UnsentDueAtWake	red	fips-core	proto::settle::table::tests::a_failed_dial_resend_is_due_at_the_next_poll_whatever_its_instant	does not try it again
-UnsentDueAtWake	red	fips-mesh	node::tests::udp_dns::manual_connect_to_a_hostname_whose_lookup_outlasts_the_cold_wait_sends_msg1_when_the_lookup_completes	crates/fips/src/node/tests/udp_dns.rs:179
+UnsentDueAtWake	red	fips-mesh	node::tests::udp_dns::manual_connect_to_a_hostname_whose_lookup_outlasts_the_cold_wait_sends_msg1_when_the_lookup_completes	crates/fips/src/node/tests/udp_dns.rs:180
 UnsentPastCap	red	fips-core	proto::settle::table::tests::a_send_failure_after_a_dials_last_resend_asks_for_no_more
 BackoffDoubles	red	fips-core	proto::settle::legs::tests::a_configured_multiplier_spaces_the_resends_as_the_node_truncates_them
 BackoffDoubles	red	fips-mesh	node::tests::discovery_msg1_cap::a_configured_peer_dialled_at_an_mdns_address_keeps_the_configured_resend_count	so the discovery cap reached a configured dial
@@ -606,3 +611,27 @@ StopSkipsSeam	red	fips-mesh	node::tests::order::a_stop_runs_its_steps_in_the_wri
 StopSkipsSeam	red	fips-mesh	node::tests::order::a_peer_receives_the_disconnect_of_a_stopping_node
 StopDropsLate	red	fips-mesh	node::tests::order::a_stop_runs_its_steps_in_the_written_order
 StopDropsLate	red	fips-mesh	node::tests::order::a_drain_broadcasts_once_and_its_teardown_does_not
+RetriesPlannedFirst	red	fips-mesh	node::tests::lookup_sends::a_retry_goes_out_after_what_the_failed_send_of_the_retry_before_it_caused
+RetriesPlannedFirst	red	fips-core	proto::lookup::tests::owner::a_tick_leaves_every_part_for_later_and_a_retry_asks_the_peers_there_are_by_then
+RetriesPlannedFirst	pass	fips-mesh	node::tests::lookup_sends::a_retry_whose_second_copy_cannot_be_sent_still_asks_the_third_peer
+UnaskedLookupKept	red	fips-mesh	node::tests::lookup_sends::a_lookup_that_asked_nobody_does_not_hold_back_the_next_one
+UnaskedLookupKept	red	fips-mesh	node::tests::lookup_sends::a_lookup_that_asked_nobody_starts_the_targets_back_off
+UnaskedLookupKept	red	fips-core	proto::lookup::tests::owner::a_lookup_with_nobody_to_ask_ends_as_a_failure_at_once
+ProbesObservedFirst	red	fips-mesh	node::tests::probe::a_probe_sees_the_session_another_probe_opened_earlier_in_the_same_tick
+ProbesObservedFirst	red	fips-mesh	node::probes::tests::a_tick_observes_each_probe_in_flight_by_itself_and_forgets_the_ones_long_over
+ProbesObservedFirst	pass	fips-mesh	node::tests::probe::a_probe_of_an_unknown_target_looks_it_up_and_opens_a_session_over_the_answer
+NativeFlushGoesOn	red	fips-mesh	node::tests::held_native::a_native_flush_whose_send_fails_in_the_middle_sends_what_is_before_it_and_drops_the_rest
+NativeFlushGoesOn	red	fips-mesh	node::tests::held_native::a_native_flush_whose_failed_send_moves_the_link_still_drops_the_rest
+NativeFlushGoesOn	pass	fips-mesh	node::tests::native_mtu::a_held_native_datagram_over_the_path_known_at_the_flush_is_dropped_and_counted_and_the_rest_is_sent
+IdlePurgeAnswersHeld	red	fips-mesh	node::tests::held_tun::an_idle_purge_drops_held_packets_unanswered_and_their_age_goes_at_the_next_tick	an idle purge answers nothing
+FailedWarmupUnspent	red	fips-mesh	node::tests::session::a_warmup_that_cannot_be_sent_still_uses_one_of_the_budget_and_the_data_goes_after_it	the failed warmup uses one of the budget
+FailedSetupKeepsSession	red	fips-mesh	node::tests::session::a_key_stays_known_after_a_first_setup_that_could_not_be_sent_and_no_session_is_left
+FailedSetupKeepsSession	red	fips-mesh	node::tests::held_tun::each_packet_to_a_destination_whose_first_setup_cannot_be_sent_tries_one_again
+FailedSetupKeepsSession	red	fips-mesh	node::session::table::tests::handshake::a_session_is_opened_only_if_its_first_setup_leaves_and_the_reason_it_did_not_is_told_once
+FailedSetupKeepsSession	pass	fips-mesh	node::session::table::tests::handshake::a_refused_setup_beside_the_peers_and_one_sent_again_leave_the_session
+HeldPiecesGoOn	red	fips-mesh	node::tests::held_tun::a_held_packet_whose_second_piece_cannot_be_sent_is_held_whole_and_first_and_nothing_follows
+HeldPiecesGoOn	red	fips-core	node::hold::tun::tests::a_refused_piece_leaves_its_whole_datagram_first_and_nothing_behind_it_is_sent
+HeldPiecesGoOn	pass	fips-mesh	node::tests::held_tun::a_held_packet_the_path_cannot_carry_is_answered_and_the_one_behind_it_is_sent
+AnsweredFlushSeeks	red	fips-mesh	node::tests::held_tun::a_packet_whose_send_fails_after_its_lookup_was_answered_is_answered_and_its_age_ends
+AnsweredFlushSeeks	red	fips-core	node::hold::tun::tests::a_refused_piece_leaves_its_whole_datagram_first_and_nothing_behind_it_is_sent
+AnsweredFlushSeeks	pass	fips-mesh	node::tests::held_tun::packets_held_behind_a_session_whose_flush_fails_stay_held_in_order_and_are_answered_when_the_lookup_times_out

@@ -2,35 +2,27 @@
 //! from, while the tree-versus-fallback choice is still made on the full tree
 //! set.
 
-use super::util::{MockRoutingView, action_peers, make_request};
+use super::util::{MockView, empty_lookups, make_request, outcome, sent_to, take};
 use crate::identity::NodeAddr;
 use crate::proto::lookup::*;
 use crate::testutil::make_node_addr;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// Build the routing view from `(addr, is_tree, may_reach)` entries.
-fn view(peers: Vec<(NodeAddr, bool, bool)>) -> MockRoutingView {
-    MockRoutingView {
-        peers,
-        ..Default::default()
-    }
+/// Build the view from `(addr, is_tree, may_reach)` entries.
+fn view(peers: Vec<(NodeAddr, bool, bool)>) -> MockView {
+    MockView::new(peers)
 }
 
-/// Run `plan_forward` from `from` and return `(peers, used_fallback)`, or
-/// `None` for `NoPeers`. Panics on `TtlExhausted` and `LeafNoForward`, which
-/// no test here expects.
-fn forward(from: &NodeAddr, rv: &MockRoutingView) -> Option<(Vec<NodeAddr>, bool)> {
-    let mut request = make_request(3);
-    match plan_forward(&mut request, from, rv) {
-        ForwardOutcome::Forward {
-            actions,
-            used_fallback,
-        } => Some((action_peers(&actions), used_fallback)),
-        ForwardOutcome::NoPeers => None,
-        ForwardOutcome::TtlExhausted => panic!("TTL 3 must not be exhausted"),
-        ForwardOutcome::LeafNoForward => panic!("the mock view is not a leaf"),
-        ForwardOutcome::RateLimited => panic!("plan_forward does not consult the limiter"),
+/// Pass a request from `from` on and return `(peers, used_fallback)`, or
+/// `None` if it goes to nobody. Panics if it ends otherwise, which no test
+/// here expects.
+fn forward(from: &NodeAddr, rv: &MockView) -> Option<(Vec<NodeAddr>, bool)> {
+    let effects = take(&mut empty_lookups(), &make_request(3), from, rv, 0);
+    match outcome(&effects) {
+        LookupNote::PassedOn { fallback, .. } => Some((sent_to(&effects), fallback)),
+        LookupNote::NobodyToPassTo(_) => None,
+        other => panic!("a first request with a hop left is to be passed on: {other:?}"),
     }
 }
 
@@ -88,7 +80,7 @@ fn fallback_returns_no_peers_when_the_non_tree_sender_is_the_only_match() {
     assert_eq!(
         forward(&a, &rv),
         None,
-        "a fallback holding only the sender must yield NoPeers"
+        "a fallback holding only the sender must yield no peers"
     );
 }
 

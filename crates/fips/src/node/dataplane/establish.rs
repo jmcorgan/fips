@@ -76,7 +76,7 @@ impl Node {
             }
             None => return,
         }
-        let Some(transport) = self.transports.get(&transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&transport_id) else {
             return;
         };
         match transport.connect(&remote_addr).await {
@@ -396,7 +396,7 @@ impl Node {
                 let workers = self.link_workers();
                 let profile = self.node_profile();
                 let facts = crate::node::handlers::path::NodeFacts {
-                    transports: &self.transports,
+                    transports: &self.runtime.transports,
                     denied: false,
                 };
                 let ours = SessionIndex::new(lease.index());
@@ -539,13 +539,13 @@ impl Node {
         new: Option<(TransportId, TransportAddr)>,
     ) {
         if let Some((tid, addr)) = &new
-            && let Some(transport) = self.transports.get(tid)
+            && let Some(transport) = self.runtime.transports.get(tid)
         {
             transport.mark_verified(addr, node).await;
         }
         if let Some((tid, addr)) = &old
             && old != new
-            && let Some(transport) = self.transports.get(tid)
+            && let Some(transport) = self.runtime.transports.get(tid)
         {
             transport.clear_verified(addr, node, new.is_none()).await;
         }
@@ -553,7 +553,8 @@ impl Node {
 
     /// Whether `transport` needs to hear of every authenticated frame's link.
     pub(in crate::node) fn tracks_peers(&self, transport: TransportId) -> bool {
-        self.transports
+        self.runtime
+            .transports
             .get(&transport)
             .is_some_and(|t| t.tracks_peers())
     }

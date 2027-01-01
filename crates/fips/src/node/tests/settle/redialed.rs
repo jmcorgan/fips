@@ -175,6 +175,7 @@ async fn lone(nodes: &mut [TestNode], d: usize, k: usize) {
     for addr in [at, listening] {
         nodes[d]
             .node
+            .runtime
             .transports
             .get(&tid)
             .expect("precondition: the dropper's transport is held")
@@ -413,6 +414,7 @@ async fn redial_after_drop(nodes: &mut [TestNode], s: usize, l: usize) {
     };
     nodes[s]
         .node
+        .runtime
         .transports
         .get(&tid)
         .expect("precondition: the peer's transport is held")

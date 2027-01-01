@@ -7,13 +7,12 @@ on the traversal socket and hands it what arrives.
 
 ## Files
 
-- `mod.rs`: the two reserved prefixes (`PUNCH_MAGIC`, `PUNCH_ACK_MAGIC`), the
-  check a UDP receive path makes on a datagram (`is_punch_packet`, which the
-  UDP transport's default filter and the Nostr classifier both call through
-  `crate::nostr`), and the 24-byte codec: `session_hash`,
-  `build_punch_packet`, `parse_punch_packet` and `classify_punch_packet`,
-  which tells the punch loop whether a datagram is to be ignored, acked or
-  taken as the peer's answer.
+- `mod.rs`: the 24-byte codec: `session_hash`, `build_punch_packet`,
+  `parse_punch_packet` and `classify_punch_packet`, which tells the punch
+  loop whether a datagram is to be ignored, acked or taken as the peer's
+  answer. The two reserved prefixes it writes and reads (`PUNCH_MAGIC`,
+  `PUNCH_ACK_MAGIC`) are in `fips_core::utils::punch`, beside
+  `is_punch_packet`, the check the UDP transport's default filter makes.
 - `attempt.rs`: `Attempt`, one punch attempt as a machine
   (FRC-1601). It converts the punch hint's start, in Unix time, once to a
   monotonic deadline, then probes every planned target once a round, every
@@ -30,8 +29,9 @@ on the traversal socket and hands it what arrives.
   interface prefixes), bounds the candidate list and the target list, pairs
   our addresses with the peer's in order (reflexive to reflexive, same-LAN,
   then mixed), ranks the source of a received punch packet against the plan,
-  and keeps the per-class tally of what it refused. The IP classes here are
-  also the advert endpoint filter's.
+  and keeps the per-class tally of what it refused. The IP classes it
+  refuses by are in `fips_core::utils::routable`, which the advert endpoint
+  filter reads too.
 - `refusal.rs`: `RefusalWarnGate`, which lets one refused-offer warning
   through a minute and counts the rest. The rendezvous machine holds two, one
   for suspicious punch candidates and one for offers from senders the policy
@@ -42,7 +42,7 @@ on the traversal socket and hands it what arrives.
 ## Rules for changing it
 
 - The prefixes are reserved on every UDP instance, with or without a Nostr
-  rendezvous, so changing either value changes what the UDP transport keeps
-  from FMP.
+  rendezvous, so changing either value in `fips_core::utils::punch` changes
+  what the UDP transport keeps from FMP.
 - `parse_punch_packet` returns the machine's `Error`, which the shell maps to
   `BootstrapError::Protocol` with the same reason string.

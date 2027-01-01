@@ -7,11 +7,11 @@ stops. The states as an operator sees them, with every cause of
 start-up log is in [cli-fips.md](../reference/cli-fips.md#start-up-log).
 
 ```text
-created ──> starting ──> running <──> degraded
-                │             │          │
-                v             └────┬─────┘
-             failed                v
-                               draining ──> stopping ──> stopped
+created ──> starting ──> running <──> degraded ──> faulted
+                │             │           │           │
+                v             └───────────┼───────────┘
+             failed                       v
+                                      draining ──> stopping ──> stopped
 ```
 
 ## The supervisor
@@ -84,6 +84,24 @@ when the interface does. One that also lost its DNS responder stays
 
 An alarm can therefore watch the state itself. A `degraded` that
 clears was a missing interface; one that stays needs a person.
+
+### When no transport listens
+
+Each transport that takes new links does so in a task of its own.
+Such a task only ends by itself when something is wrong in the daemon.
+Once a second the node looks at those of its configured transports,
+and one whose task has ended counts as failed. With another transport
+left the node is `degraded`.
+With none it is `faulted`, straight from `running` if that was its only
+one: no new session can come in, and it stays so until the daemon
+restarts.
+
+A `faulted` node is not a failed one. It still sends, and some of its
+sessions go on, those over a TCP connection among them. So it does
+everything it did before and can be stopped with a drain; only the
+state it reports changes. A transport that waits for its interface is
+listening as far as this goes, and a node whose only transport waits is
+`degraded`.
 
 ### Nothing is restarted
 
@@ -160,6 +178,6 @@ before building another.
 
 ## See also
 
-- [Find out why a node is degraded](../how-to/diagnose-reachability.md#find-out-why-a-node-is-degraded)
+- [Find out why a node is degraded or faulted](../how-to/diagnose-reachability.md#find-out-why-a-node-is-degraded-or-faulted)
 - [cli-fips.md](../reference/cli-fips.md#exit-codes): exit codes, and a
   stop that arrives during start-up

@@ -482,7 +482,7 @@ fn maps_agree(nodes: &[TestNode], i: usize, breaches: &mut Vec<Breach>) {
 async fn connections_in_use(nodes: &[TestNode], i: usize, breaches: &mut Vec<Breach>) {
     let node = &nodes[i].node;
     let held: HashSet<LinkId> = node.peers.values().map(|p| p.link_id()).collect();
-    for (tid, handle) in node.transports.iter() {
+    for (tid, handle) in node.runtime.transports.iter() {
         let TransportHandle::Tcp(tcp) = handle else {
             continue;
         };
@@ -530,7 +530,7 @@ async fn unconnected(nodes: &[TestNode], i: usize, breaches: &mut Vec<Breach>) {
         let (Some(tid), Some(at)) = (peer.transport_id(), peer.current_addr()) else {
             continue;
         };
-        let Some(handle @ TransportHandle::Tcp(_)) = node.transports.get(&tid) else {
+        let Some(handle @ TransportHandle::Tcp(_)) = node.runtime.transports.get(&tid) else {
             continue;
         };
         if !handle.has_connection(at).await {
@@ -792,7 +792,7 @@ async fn open_flagged(on: bool) {
     let mut nodes = tcp_pair(on, true).await;
     let at = nodes[1].addr.clone();
     let tid = nodes[0].transport_id;
-    let Some(TransportHandle::Tcp(tcp)) = nodes[0].node.transports.get(&tid) else {
+    let Some(TransportHandle::Tcp(tcp)) = nodes[0].node.runtime.transports.get(&tid) else {
         panic!("precondition: node 0 has its TCP transport");
     };
     tcp.connect_async(&at)
@@ -847,7 +847,7 @@ async fn path_unconnected(on: bool) {
         .get_peer(&b)
         .and_then(|p| p.current_addr().cloned())
         .expect("precondition: node 0 holds node 1 at an address");
-    let Some(TransportHandle::Tcp(tcp)) = nodes[0].node.transports.get(&tid) else {
+    let Some(TransportHandle::Tcp(tcp)) = nodes[0].node.runtime.transports.get(&tid) else {
         panic!("precondition: node 0 has its TCP transport");
     };
     assert!(

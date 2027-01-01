@@ -70,7 +70,7 @@ async fn running(config: Config) -> (Node, Arc<NostrRendezvous>) {
     engine
         .set_advert_relays_for_test(vec![silent_relay()])
         .await;
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
     (node, engine)
 }
 

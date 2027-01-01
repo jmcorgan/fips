@@ -1,6 +1,7 @@
 //! Crate-wide generic test helpers.
 
 use fips_core::identity::NodeAddr;
+pub(crate) use fips_core::scan::with_lf;
 
 /// Build a `NodeAddr` from a single discriminating byte in position 0.
 pub(crate) fn make_node_addr(val: u8) -> NodeAddr {
@@ -9,12 +10,37 @@ pub(crate) fn make_node_addr(val: u8) -> NodeAddr {
     NodeAddr::from_bytes(bytes)
 }
 
-/// `text` with each CRLF line ending made LF. `include_str!` gives a file as it
-/// is checked out, and a checkout on Windows can end its lines with CRLF; a
-/// test that finds or plants text across a line end reads its source through
-/// this, so it sees LF either way.
-pub(crate) fn with_lf(text: &str) -> String {
-    text.replace("\r\n", "\n")
+std::thread_local! {
+    /// Allocations this thread has made.
+    static ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The test binary's allocator: the system's, counting each thread's
+/// allocations.
+struct Counting;
+
+// SAFETY: every call is passed to the system allocator unchanged.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        // A thread whose counter is already gone, as it exits, counts nothing.
+        let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+        // SAFETY: the caller's contract is the system allocator's.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: as above.
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// Allocations this thread has made so far, for a test that something on a
+/// packet's path makes none. `alloc_zeroed` and `realloc` reach `alloc`.
+pub(crate) fn allocations() -> u64 {
+    ALLOCATIONS.with(std::cell::Cell::get)
 }
 
 /// Collects emitted tracing events so a test can assert on a log line.
@@ -155,26 +181,29 @@ pub(crate) fn log_field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     line[start..].split(' ').next()
 }
 
+/// An event's fields: each as ` name=value`, and the message alone.
+#[derive(Default)]
+struct Fields {
+    line: String,
+    message: String,
+}
+
+impl tracing::field::Visit for Fields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.line
+            .push_str(&format!(" {}={:?}", field.name(), value));
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        }
+    }
+}
+
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCapture {
     fn on_event(
         &self,
         event: &tracing::Event<'_>,
         _ctx: tracing_subscriber::layer::Context<'_, S>,
     ) {
-        struct Fields {
-            line: String,
-            message: String,
-        }
-        impl tracing::field::Visit for Fields {
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                self.line
-                    .push_str(&format!(" {}={:?}", field.name(), value));
-                if field.name() == "message" {
-                    self.message = format!("{value:?}");
-                }
-            }
-        }
-
         let level = *event.metadata().level();
         let mut fields = Fields {
             line: level.to_string(),
@@ -269,6 +298,42 @@ pub(crate) fn capture_logs_scoped() -> (LogCapture, tracing::subscriber::Default
     (capture, guard)
 }
 
+/// [`capture_logs_scoped`], which also calls `act` whenever a line whose whole
+/// message is `message` is logged, before the code that logged it goes on.
+///
+/// A test uses it to change something outside the node in the middle of a call
+/// into it, such as whether the next of several sends can go out.
+pub(crate) fn capture_logs_acting(
+    message: &'static str,
+    act: impl Fn() + Send + Sync + 'static,
+) -> (LogCapture, tracing::subscriber::DefaultGuard) {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    install_quiet_default();
+    let capture = LogCapture::default();
+    let subscriber = tracing_subscriber::registry()
+        .with(capture.clone())
+        .with(ActAt { message, act });
+    let guard = tracing::subscriber::set_default(subscriber);
+    (capture, guard)
+}
+
+/// The layer of [`capture_logs_acting`].
+struct ActAt<F> {
+    message: &'static str,
+    act: F,
+}
+
+impl<S: tracing::Subscriber, F: Fn() + 'static> tracing_subscriber::Layer<S> for ActAt<F> {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        if fields.message == self.message {
+            (self.act)();
+        }
+    }
+}
+
 /// [`capture_logs_scoped`], capturing only what the `RUST_LOG` value
 /// `directives` lets through.
 pub(crate) fn capture_logs_filtered(
@@ -301,6 +366,23 @@ pub(crate) async fn wait_until<F: FnMut() -> bool>(mut f: F, limit: std::time::D
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+}
+
+/// A task that runs until it is stopped, and calls `then` as it ends.
+pub(crate) fn until_stopped<T: Send + 'static>(
+    then: impl FnOnce() + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    struct Ends<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for Ends<F> {
+        fn drop(&mut self) {
+            self.0.take().expect("it ends once")();
+        }
+    }
+    let ends = Ends(Some(then));
+    tokio::spawn(async move {
+        let _ends = ends;
+        std::future::pending().await
+    })
 }
 
 /// A local TCP address whose SYNs go unanswered once filled.
@@ -496,26 +578,64 @@ pub(crate) fn in_netns<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Se
     .unwrap()
 }
 
-/// A loopback TCP address nothing listens on, so a connect to it is refused.
+/// A TCP address where every connect fails at once, on every system, whatever else
+/// runs: no listener can have port 0, since binding it gives another port.
+///
+/// The TCP transport reports the failure as a refusal, as it does any error of a
+/// connect. Linux does refuse the connection; macOS and Windows reject the address
+/// without trying. For a refusal by a port that could be listening, see
+/// [`refusing_tcp_port`].
+pub(crate) const REFUSED: std::net::SocketAddr = std::net::SocketAddr::V4(
+    std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+);
+
+/// A loopback TCP address that is free at this moment, for a test that has it bound
+/// by what it tests.
+///
+/// The port may be given to a listener of another test at any time, so a connect to
+/// it need not be refused: dial [`REFUSED`] for that.
 ///
 /// The port comes from a socket that is bound and closed without ever
 /// listening. Libtest runs tests as threads of one process, and a sibling
 /// test that runs a program forks a child holding a copy of every open
-/// descriptor until it execs. A held copy of a listener would accept the
-/// connect and reset it at the exec, so the test would see a reset where it
-/// expects a refusal; a held copy of a socket that never listened accepts
+/// descriptor until it execs. A held copy of a listener would go on accepting
+/// connections until then; a held copy of a socket that never listened accepts
 /// nothing.
 pub(crate) fn closed_tcp_port() -> std::net::SocketAddr {
+    bound_tcp_socket().1
+}
+
+/// A TCP socket bound to a loopback port of its own, and its address.
+fn bound_tcp_socket() -> (socket2::Socket, std::net::SocketAddr) {
     use socket2::{Domain, Socket, Type};
     let socket = Socket::new(Domain::IPV4, Type::STREAM, None).expect("open a TCP socket");
     socket
         .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
         .expect("bind a loopback port");
-    socket
-        .local_addr()
-        .expect("bound address")
-        .as_socket()
-        .expect("an IP address")
+    let addr = socket.local_addr().expect("bound address");
+    (socket, addr.as_socket().expect("an IP address"))
+}
+
+/// A loopback TCP address whose port the system refuses connections to for as long
+/// as the two sockets beside it are kept. Windows takes about two seconds to say so,
+/// because it tries again first.
+///
+/// The two are the ends of one open connection, and the first of them has the port,
+/// so no listener of another test can be given it. A socket that is only bound would
+/// keep the port as well, but macOS answers nothing at all there, and a connect waits
+/// until its time is over.
+pub(crate) fn refusing_tcp_port() -> ([socket2::Socket; 2], std::net::SocketAddr) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen on loopback");
+    let (socket, addr) = bound_tcp_socket();
+    let to = listener.local_addr().expect("the listener's address");
+    socket.connect(&to.into()).expect("open a connection");
+    loop {
+        // Another test may dial this port, meaning one that was free before.
+        let (far, from) = listener.accept().expect("accept the connection");
+        if from == addr {
+            return ([socket, far.into()], addr);
+        }
+    }
 }
 
 /// A process out of file descriptors, for the tests of the accept loops.

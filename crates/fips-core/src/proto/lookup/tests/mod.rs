@@ -4,5 +4,6 @@
 mod core;
 mod forward_sender;
 mod limits;
-mod util;
+mod owner;
+pub(super) mod util;
 mod wire;

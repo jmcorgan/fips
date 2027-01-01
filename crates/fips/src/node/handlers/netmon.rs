@@ -185,7 +185,7 @@ impl Node {
             .filter(|addr| {
                 self.peers.get(*addr).is_some_and(|peer| {
                     peer.transport_id()
-                        .and_then(|id| self.transports.get(&id))
+                        .and_then(|id| self.runtime.transports.get(&id))
                         .is_some_and(|t| !t.transport_type().connection_oriented)
                 })
             })

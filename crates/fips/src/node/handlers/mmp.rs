@@ -163,7 +163,7 @@ impl Node {
     /// announce whose own frame it was must be marked lost there, or the
     /// report would confirm it.
     pub(in crate::node) fn drain_unsent(&mut self) {
-        for unsent in self.unsent.take() {
+        for unsent in self.runtime.unsent.take() {
             match unsent {
                 Unsent::Link {
                     peer: addr,
@@ -186,13 +186,7 @@ impl Node {
                     }
                 }
                 Unsent::Session { dest, tag, counter } => {
-                    if let Some(mmp) = self
-                        .sessions
-                        .get_mut(&dest)
-                        .and_then(|entry| entry.epoch_mmp(tag))
-                    {
-                        mmp.metrics.record_unsent(counter);
-                    }
+                    self.sessions.unsent(&dest, tag, counter);
                 }
             }
         }
@@ -497,7 +491,7 @@ impl Node {
                     // Resolve the display name exactly as the pre-refactor loop
                     // did (alias, else short_npub) — not `peer_display_name`,
                     // which also consults the host map.
-                    let peer_name = self.peer_aliases.get(&peer).cloned().unwrap_or_else(|| {
+                    let peer_name = self.names.alias(&peer).cloned().unwrap_or_else(|| {
                         self.peers
                             .get(&peer)
                             .map(|p| p.identity().short_npub())
@@ -508,10 +502,7 @@ impl Node {
                         mmp.mark_logged(now_ms);
                     }
                 }
-                MmpAction::ReapPeer { .. }
-                | MmpAction::Heartbeat { .. }
-                | MmpAction::SendSessionReport { .. }
-                | MmpAction::LogSession { .. } => {}
+                MmpAction::ReapPeer { .. } | MmpAction::Heartbeat { .. } => {}
             }
         }
     }
@@ -711,10 +702,7 @@ impl Node {
                         }
                     }
                 }
-                MmpAction::SendLinkReport { .. }
-                | MmpAction::LogLink { .. }
-                | MmpAction::SendSessionReport { .. }
-                | MmpAction::LogSession { .. } => {}
+                MmpAction::SendLinkReport { .. } | MmpAction::LogLink { .. } => {}
             }
         }
     }

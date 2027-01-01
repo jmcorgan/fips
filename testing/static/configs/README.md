@@ -25,7 +25,8 @@ topology file format and how identities are derived.
   `node.lookup.backoff_base_secs` (default 0) with a deprecation warning at
   load. A topology whose `default_transport` is `tcp`
   has the UDP transport replaced with TCP on `0.0.0.0:443` after the
-  template is filled.
+  template is filled, and so has any topology generated with
+  `DEFAULT_TRANSPORT=tcp`.
 - `gateway-node-resolv.conf`: the gateway topology's gateway node's
   `/etc/resolv.conf`, pointing at Docker's embedded resolver (`127.0.0.11`).
   The other static nodes mount `testing/docker/resolv.conf`, which points at

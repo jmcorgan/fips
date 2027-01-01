@@ -56,7 +56,7 @@ async fn pair(
         }
         for tn in &mut nodes {
             second_transport(tn, t2(), 1280);
-            tn.node.supervisor.state = NodeState::Running;
+            tn.node.supervisor.force(NodeState::Running);
             loopback(tn, t2()).set_autoconnect(true);
         }
         return (nodes, smaller);
@@ -941,7 +941,7 @@ async fn late_with(cfg_s: fn() -> Config, cfg_l: fn() -> Config) -> (Vec<TestNod
     let (s, l) = (0, 1);
     for tn in &mut nodes {
         second_transport(tn, t2(), 1280);
-        tn.node.supervisor.state = NodeState::Running;
+        tn.node.supervisor.force(NodeState::Running);
         loopback(tn, t2()).set_autoconnect(true);
     }
     initiate_handshake(&mut nodes, s, l).await;

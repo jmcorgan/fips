@@ -143,8 +143,7 @@ Tests of one file, each named `nostr::<file>::tests::...`:
   out an address already configured or already taken and an endpoint of a
   kind this node does not know; an open-discovery candidate's addresses
   start at 120 in advert order under the same rules. Each carries the time
-  it was given. Also when an adopted transport that nothing is on is given
-  up.
+  it was given.
 - `log.rs`, of `log.rs`: the golden list of the lines the rendezvous machine
   asks the shell to log, and the pump's three notify-loop lines, each with
   the level, text, fields and target it was logged with before the code

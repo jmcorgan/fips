@@ -76,18 +76,6 @@ impl Binder {
             "UDP interface absent; waiting for it to appear"
         );
     }
-
-    /// Why the socket held now must be dropped, or `None` while it is good:
-    /// its interface is gone, replaced by another of the same name, or its
-    /// receive loop has ended.
-    fn detach_reason(&self, bound_index: Option<u32>) -> Option<&'static str> {
-        match super::io::interface_index(&self.interface) {
-            None => Some("interface gone"),
-            Some(now) if bound_index != Some(now) => Some("interface replaced"),
-            Some(_) if !self.opener.binding.alive() => Some("socket died"),
-            Some(_) => None,
-        }
-    }
 }
 
 /// Watch the interface for the instance's life. `unpublished` is the start
@@ -114,12 +102,13 @@ pub(super) async fn run(binder: Arc<Binder>, mut unpublished: Option<bool>) {
         if let Some(pending) = unpublished {
             unpublished = binder.publish(pending);
         }
-        if let Some(bound) = binder.opener.binding.get() {
-            let Some(reason) = binder.detach_reason(bound.if_index) else {
+        let binding = &binder.opener.binding;
+        if let Some(bound) = binding.get() {
+            let Some(reason) = binding.detach_reason(&binder.interface, bound.if_index) else {
                 continue;
             };
             drop(bound);
-            if let Some(task) = binder.opener.binding.clear() {
+            if let Some(task) = binding.clear() {
                 let _ = task.await;
             }
             warn!(

@@ -283,7 +283,7 @@ fn no_deployed_rekey_rule_of_either_layer_survives_in_the_core_and_the_scan_find
     // The scan reaches both layers' modules and rekey profiles, the machine
     // they drive, its link accessors and the parameters a policy lived in.
     for want in [
-        "proto/fsp/core.rs",
+        "proto/fsp/quorum.rs",
         "proto/fsp/rekey/xx.rs",
         "proto/fmp/core.rs",
         "proto/fmp/rekey/xx.rs",

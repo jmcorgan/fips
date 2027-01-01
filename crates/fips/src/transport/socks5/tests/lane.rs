@@ -13,18 +13,20 @@
 use crate::config::{NymConfig, TorConfig};
 use crate::transport::nym::NymTransport;
 use crate::transport::socks5::mock::MockSocks5Server;
-use crate::transport::socks5::{PATH_QUEUE_DEPTH, SEND_QUEUE_DEPTH};
 use crate::transport::stream::{PARK_ROUNDS, PARK_SETTLE};
+use crate::transport::test_dial::connected;
 use crate::transport::tor::TorTransport;
-use crate::transport::{Lane, TransportHandle, packet_channel};
+use crate::transport::{Lane, PacketTx, TransportHandle, packet_channel};
+use fips_core::transport::stream::{PATH_QUEUE_DEPTH, SEND_QUEUE_DEPTH};
 use fips_core::transport::{TransportAddr, TransportId};
+use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
 /// Bytes in every frame the tests send.
-const FRAME: usize = 1400;
+pub(super) const FRAME: usize = 1400;
 
 /// The first byte of a data frame.
 const DATA: u8 = 1;
@@ -38,7 +40,7 @@ const OFFER_LIMIT: usize = 40_000;
 
 /// Which proxied transport a test drives.
 #[derive(Clone, Copy, Debug)]
-enum Kind {
+pub(super) enum Kind {
     Tor,
     Nym,
 }
@@ -60,13 +62,24 @@ fn deaf_listener() -> TcpListener {
 
 /// A started transport of `kind` dialling through a mock SOCKS5 proxy that
 /// forwards to a listener that does not read, and the address it dials.
-async fn rig(kind: Kind) -> (TransportHandle, TcpListener, TransportAddr) {
+pub(super) async fn rig(kind: Kind) -> (TransportHandle, TcpListener, TransportAddr) {
     let listener = deaf_listener();
     let target = listener.local_addr().unwrap();
+    let (tx, _rx) = packet_channel(64);
+    let handle = dialling(kind, target, tx).await;
+    (
+        handle,
+        listener,
+        TransportAddr::from_string(&target.to_string()),
+    )
+}
+
+/// A started transport of `kind` whose proxy forwards every dial to `target`,
+/// and which hands the frames it reads to `tx`.
+pub(super) async fn dialling(kind: Kind, target: SocketAddr, tx: PacketTx) -> TransportHandle {
     let proxy = MockSocks5Server::new(target).await.unwrap();
     let proxy_addr = Some(proxy.addr().to_string());
     let _proxy = proxy.spawn();
-    let (tx, _rx) = packet_channel(64);
     let id = TransportId::new(1);
     let mut handle = match kind {
         Kind::Tor => {
@@ -87,15 +100,11 @@ async fn rig(kind: Kind) -> (TransportHandle, TcpListener, TransportAddr) {
         }
     };
     handle.start().await.unwrap();
-    (
-        handle,
-        listener,
-        TransportAddr::from_string(&target.to_string()),
-    )
+    handle
 }
 
 /// The send errors the transport behind `handle` has counted.
-fn send_errors(handle: &TransportHandle) -> u64 {
+pub(super) fn send_errors(handle: &TransportHandle) -> u64 {
     match handle {
         TransportHandle::Tor(t) => t.stats().snapshot().send_errors,
         TransportHandle::Nym(t) => t.stats().snapshot().send_errors,
@@ -115,30 +124,26 @@ async fn offer(handle: &TransportHandle, to: &TransportAddr) -> bool {
     .is_ok()
 }
 
-/// Dial `to` with one data frame, then fill the connection's data queue
-/// until the writer is parked in `write_all`. Returns the far end, which the
-/// test has not read, and how many data frames were queued in all, the
-/// dialling one included.
+/// Connect to `to`, then fill the connection's data queue until the writer is
+/// parked in `write_all`. Returns the far end, which the test has not read,
+/// and how many data frames were queued in all.
 ///
 /// The writer is parked when a data frame is still refused after a settle
 /// interval with nothing sending: the writer took no frame from the full
 /// queue in that time, which it can do only while its write waits. A frame
 /// accepted after the interval means the writer was still moving, and the
 /// fill goes on.
-async fn stall(
+pub(super) async fn stall(
     handle: &TransportHandle,
     listener: &TcpListener,
     to: &TransportAddr,
 ) -> (TcpStream, usize) {
-    handle
-        .send(to, &frame(DATA))
-        .await
-        .expect("precondition: the dial carries the first frame");
+    connected(handle, to).await;
     let (far, _) = timeout(Duration::from_secs(5), listener.accept())
         .await
         .expect("precondition: the proxy reaches the listener")
         .unwrap();
-    let mut queued = 1usize;
+    let mut queued = 0usize;
     for _ in 0..PARK_ROUNDS {
         while queued < OFFER_LIMIT && offer(handle, to).await {
             queued += 1;

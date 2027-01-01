@@ -71,6 +71,7 @@ pub(crate) enum Step {
     SampleTransportCongestion,
     ActivateConnectedUdpSessions,
     PollWorkerLiveness,
+    PollTransportExits,
     DebugAssertPeerMapsCoherent,
     /// The whole tick-arm body, from before `check_timeouts` to after the last
     /// step. Composes safely with the per-step spans because the macro
@@ -108,6 +109,7 @@ pub(crate) const STEPS: [Step; N_STEPS] = [
     Step::SampleTransportCongestion,
     Step::ActivateConnectedUdpSessions,
     Step::PollWorkerLiveness,
+    Step::PollTransportExits,
     Step::DebugAssertPeerMapsCoherent,
     Step::WholeTick,
 ];
@@ -140,6 +142,7 @@ impl Step {
             Step::SampleTransportCongestion => "sample_transport_congestion",
             Step::ActivateConnectedUdpSessions => "activate_connected_udp_sessions",
             Step::PollWorkerLiveness => "poll_worker_liveness",
+            Step::PollTransportExits => "poll_transport_exits",
             Step::DebugAssertPeerMapsCoherent => "debug_assert_peer_maps_coherent",
             Step::WholeTick => "whole_tick",
         }
@@ -376,9 +379,9 @@ mod tests {
     #[test]
     fn emitted_row_count_matches_build() {
         let emitted = STEPS.iter().filter(|s| s.emitted()).count();
-        // 23 unconditional subsystem steps + the whole-tick span, plus the
+        // 24 unconditional subsystem steps + the whole-tick span, plus the
         // three conditionally-compiled steps where this build has them.
-        let mut expected = 24;
+        let mut expected = 25;
         if cfg!(any(target_os = "linux", target_os = "macos")) {
             expected += 1;
         }

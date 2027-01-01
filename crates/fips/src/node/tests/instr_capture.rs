@@ -69,6 +69,7 @@ fn unconditional_steps() -> Vec<Step> {
         Step::PollProbes,
         Step::PollTransportDiscovery,
         Step::SampleTransportCongestion,
+        Step::PollTransportExits,
     ];
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     steps.push(Step::ActivateConnectedUdpSessions);
@@ -126,7 +127,7 @@ fn capture_ticks(dir: &Path) -> String {
         config.dns.enabled = false;
         config.node.control.enabled = false;
         let mut node = make_node_with(config);
-        node.test_tick = Some(PERIOD);
+        node.runtime.seams.set_tick(PERIOD);
         node.start().await.unwrap();
 
         let started = crate::instr::capture::start_in(dir, "npub1test", 1).expect("arm a capture");

@@ -524,7 +524,10 @@ pub(super) fn second_transport(tn: &mut TestNode, id: TransportId, mtu: u16) -> 
         mtu,
         super::spanning_tree::LOOPBACK_REGISTRY.clone(),
     );
-    tn.node.transports.insert(id, TransportHandle::Loopback(lo));
+    tn.node
+        .runtime
+        .transports
+        .insert(id, TransportHandle::Loopback(lo));
     addr
 }
 
@@ -639,7 +642,7 @@ pub(super) fn loopback(
     tn: &TestNode,
     id: TransportId,
 ) -> &crate::transport::loopback::LoopbackTransport {
-    match tn.node.transports.get(&id) {
+    match tn.node.runtime.transports.get(&id) {
         Some(TransportHandle::Loopback(t)) => t,
         _ => panic!("transport {id} is a loopback transport"),
     }
@@ -650,7 +653,7 @@ pub(super) fn loopback_mut(
     tn: &mut TestNode,
     id: TransportId,
 ) -> &mut crate::transport::loopback::LoopbackTransport {
-    match tn.node.transports.get_mut(&id) {
+    match tn.node.runtime.transports.get_mut(&id) {
         Some(TransportHandle::Loopback(t)) => t,
         _ => panic!("transport {id} is a loopback transport"),
     }
@@ -790,7 +793,10 @@ pub(super) fn transport_at(tn: &mut TestNode, id: TransportId, addr: &str) -> Tr
     registry.lock().unwrap().insert(addr.clone(), (id, tx));
     let lo =
         crate::transport::loopback::LoopbackTransport::new(id, addr.clone(), (*registry).clone());
-    tn.node.transports.insert(id, TransportHandle::Loopback(lo));
+    tn.node
+        .runtime
+        .transports
+        .insert(id, TransportHandle::Loopback(lo));
     addr
 }
 
@@ -1738,8 +1744,9 @@ async fn carrier_loss_moves_the_link_and_its_mtu_to_the_standby() {
     let limit = crate::node::path_mtu::payload_limit(1200);
     let replica = nodes[0]
         .node
-        .supervisor
-        .ipv6tun
+        .runtime
+        .adapter
+        .ipv6tun_mut()
         .applied()
         .2
         .read()
@@ -2116,7 +2123,7 @@ async fn a_carrier_reading_goes_with_its_link_or_its_transport() {
     let both = read(&mut nodes).await;
     nodes[0].node.path_removed(t2()).await;
     let lapsed = read(&mut nodes).await;
-    nodes[0].node.transports.remove(&t2());
+    nodes[0].node.runtime.transports.remove(&t2());
     let one = read(&mut nodes).await;
     nodes[0].node.remove_active_peer(&b);
     let none = read(&mut nodes).await;
@@ -2325,13 +2332,15 @@ async fn a_bootstrap_transport_that_carries_a_standby_path_is_kept() {
         TransportAddr::from_string("loopback:boot"),
         crate::transport::loopback::new_registry(),
     );
-    node.transports.insert(boot, TransportHandle::Loopback(lo));
+    node.runtime
+        .transports
+        .insert(boot, TransportHandle::Loopback(lo));
     // Peer X on t1, and Y, the peer the rendezvous adopted the transport for.
     let x = seed_completed_connection(&mut node, LinkId::new(1), t1, 1_000);
     node.install_handshake(LinkId::new(1), x, 2_000).unwrap();
     let y = seed_completed_connection(&mut node, LinkId::new(2), boot, 1_000);
     node.install_handshake(LinkId::new(2), y, 2_000).unwrap();
-    node.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+    node.runtime.transports.adopted_mut().insert(
         boot,
         y.npub(),
         *y.node_addr(),
@@ -2350,14 +2359,10 @@ async fn a_bootstrap_transport_that_carries_a_standby_path_is_kept() {
         "precondition: Y is gone"
     );
     assert!(
-        node.transports.contains_key(&boot),
+        node.runtime.transports.contains_key(&boot),
         "a transport a standby path uses is kept"
     );
-    assert!(
-        node.supervisor
-            .nostr_rendezvous
-            .is_bootstrap_transport(&boot)
-    );
+    assert!(node.runtime.transports.adopted().contains(&boot));
 }
 
 /// Have A (node 0) send B a heartbeat on its active path, and return what
@@ -2623,7 +2628,7 @@ async fn the_dial_fact_is_false_on_every_transport_for_a_peer_the_acl_denies() {
     use crate::node::handlers::path::NodeFacts;
     use fips_core::proto::path::Facts;
     let (mut nodes, _, _, _) = two_transports(1280).await;
-    let transports = &nodes[0].node.transports;
+    let transports = &nodes[0].node.runtime.transports;
     for held in [TransportId::new(1), t2()] {
         assert!(transports.contains_key(&held), "precondition: {held} held");
         let allowed = NodeFacts {
@@ -2780,7 +2785,7 @@ async fn dialling_pair(capable: bool) -> (Vec<TestNode>, NodeAddr, TransportAddr
         capable,
         "precondition: B's capability at A"
     );
-    nodes[0].node.supervisor.state = NodeState::Running;
+    nodes[0].node.supervisor.force(NodeState::Running);
     loopback(&nodes[0], t2()).set_autoconnect(true);
     (nodes, b, b2)
 }
@@ -2938,7 +2943,7 @@ async fn plain_pair() -> (Vec<TestNode>, NodeAddr, TransportAddr) {
 #[tokio::test]
 async fn a_beacon_on_a_transport_that_does_not_auto_connect_is_a_candidate_for_a_linked_peer() {
     let (mut nodes, b, b2) = plain_pair().await;
-    assert!(!nodes[0].node.transports[&t2()].auto_connect());
+    assert!(!nodes[0].node.runtime.transports[&t2()].auto_connect());
     beacon(&nodes[0], t2(), &b2, &nodes[1]);
     nodes[0].node.poll_transport_discovery().await;
     super::rekey_parity::pump(&mut nodes).await;
@@ -2954,7 +2959,7 @@ async fn a_beacon_on_a_transport_that_does_not_auto_connect_is_a_candidate_for_a
 /// beacon heard on its second transport, which auto-connects when `auto`.
 async fn dials_anonymous_beacon(auto: bool) -> bool {
     let (mut nodes, _, b2) = plain_pair().await;
-    nodes[0].node.supervisor.state = NodeState::Running;
+    nodes[0].node.supervisor.force(NodeState::Running);
     loopback(&nodes[0], t2()).set_autoconnect(auto);
     loopback(&nodes[0], t2()).inject_anonymous(b2.clone());
     nodes[0].node.poll_transport_discovery().await;
@@ -2998,7 +3003,7 @@ async fn an_anonymous_beacon_on_a_transport_that_auto_connects_is_dialled() {
 async fn a_beacon_from_a_live_peer_on_a_new_transport_probes_instead_of_dialling() {
     let (mut nodes, b, b2) = plain_pair().await;
     loopback(&nodes[0], t2()).set_autoconnect(true);
-    nodes[0].node.supervisor.state = NodeState::Running;
+    nodes[0].node.supervisor.force(NodeState::Running);
     beacon(&nodes[0], t2(), &b2, &nodes[1]);
     nodes[0].node.poll_transport_discovery().await;
     assert!(!nodes[0].node.is_connecting_to_peer_on_path(&b, t2(), &b2));

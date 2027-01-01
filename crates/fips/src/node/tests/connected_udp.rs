@@ -480,7 +480,8 @@ async fn datagrams_on_a_peers_connected_socket_are_counted_in_the_udp_transport_
     udp.start_async().await.unwrap();
     let local = udp.local_addr().unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -517,7 +518,7 @@ async fn datagrams_on_a_peers_connected_socket_are_counted_in_the_udp_transport_
         assert_eq!(packet.transport_id, transport_id);
     }
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -558,7 +559,8 @@ async fn a_peers_connected_socket_applies_its_udp_transports_classifier() {
     udp.start_async().await.unwrap();
     let local = udp.local_addr().unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -597,7 +599,7 @@ async fn a_peers_connected_socket_applies_its_udp_transports_classifier() {
     );
 
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -627,10 +629,14 @@ pub(super) async fn peer_behind_the_encrypt_workers() -> (
     let mut udp = UdpTransport::new(transport_id, None, udp_cfg, tx);
     udp.start_async().await.unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
-    node.supervisor.encrypt_workers =
-        Some(crate::node::encrypt_worker::EncryptWorkerPool::spawn(1));
+    node.runtime
+        .pools
+        .set_encrypt(Some(crate::node::encrypt_worker::EncryptWorkerPool::spawn(
+            1,
+        )));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     remote
@@ -721,7 +727,7 @@ async fn a_link_message_the_encrypt_worker_sends_counts_once_in_the_udp_transpor
     );
 
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -761,9 +767,134 @@ async fn session_data_the_encrypt_worker_sends_counts_once_in_the_udp_transport_
     assert_eq!(counted.bytes_sent, len as u64);
     assert_eq!(counted.send_errors, 0);
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
+}
+
+/// What sending `len` bytes of session data left behind at a node whose
+/// encrypt pool takes no job.
+#[cfg(unix)]
+struct Refused {
+    /// What the caller was told.
+    sent: Result<(), NodeError>,
+    /// The datagram the peer got, if any.
+    arrived: Option<usize>,
+    /// Session counters spent.
+    spent: u64,
+    /// Data messages and their bytes booked on the session.
+    booked: (u64, u64),
+    /// Messages booked in the session's MMP sender state.
+    measured: u64,
+    /// Counters recorded as spent on nothing sent.
+    unsent: Vec<crate::node::unsent::Unsent>,
+}
+
+/// Send session data of the length `len` gives to the peer of a node whose one
+/// encrypt worker failed to start, so the job comes back to be sent in line.
+#[cfg(unix)]
+async fn send_a_job_no_worker_takes(len: impl Fn(&Node) -> usize) -> Refused {
+    use crate::node::encrypt_worker::EncryptWorkerPool;
+    use crate::node::session::SessionEntry;
+    use crate::node::worker_set::TestWorker;
+
+    let (mut node, peer, _, remote) = peer_behind_the_encrypt_workers().await;
+    node.runtime
+        .pools
+        .set_encrypt(Some(EncryptWorkerPool::for_test(vec![
+            TestWorker::FailSpawn,
+        ])));
+    let session = super::session::make_noise_session(node.identity(), &Identity::generate());
+    let at = crate::node::session::session_at(1_000);
+    let mut entry = SessionEntry::keyed(peer, session, at, true);
+    entry.init_mmp(&node.config().node.session_mmp);
+    node.sessions.insert(peer, entry);
+    let counter = |node: &Node| node.get_session(&peer).expect("the session").send_counter();
+    let before = counter(&node);
+    let payload = vec![1; len(&node)];
+
+    let sent = node.send_session_data(&peer, 0, 0, &payload).await;
+
+    remote
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut buf = [0; 4096];
+    let arrived = remote.recv_from(&mut buf).ok().map(|(len, _)| len);
+    let entry = node.get_session(&peer).expect("the session");
+    let traffic = entry.traffic_counters();
+    let measured = entry
+        .mmp()
+        .expect("measured")
+        .sender
+        .cumulative_packets_sent();
+    let refused = Refused {
+        sent,
+        arrived,
+        spent: counter(&node) - before,
+        booked: (traffic.0, traffic.2),
+        measured,
+        unsent: node.runtime.unsent.take(),
+    };
+    for (_, transport) in node.runtime.transports.iter_mut() {
+        transport.stop().await.ok();
+    }
+    refused
+}
+
+/// A job no worker takes is sent in line on the counters it was sealed for: it
+/// is not sealed again, and what was booked for the worker stays booked once.
+#[cfg(unix)]
+#[tokio::test]
+async fn session_data_no_worker_takes_is_sent_in_line_on_its_own_counters_and_booked_once() {
+    let refused = send_a_job_no_worker_takes(|_| 10).await;
+    assert!(refused.sent.is_ok());
+    assert!(refused.arrived.is_some(), "defect: the peer gets it");
+    assert_eq!(refused.spent, 1, "defect: one session counter");
+    assert_eq!(
+        (refused.booked, refused.measured),
+        ((1, 10), 1),
+        "defect: booked once"
+    );
+    assert_eq!(
+        refused.unsent.len(),
+        0,
+        "defect: no counter is recorded unsent, got {:?}",
+        refused.unsent
+    );
+}
+
+/// When the transport then refuses it, both counters it was sealed for are
+/// recorded as sent on nothing, and the caller is told nothing: it was told the
+/// data had gone when the job was handed over.
+#[cfg(unix)]
+#[tokio::test]
+async fn session_data_no_worker_takes_and_the_transport_refuses_records_both_counters_and_reports_no_error()
+ {
+    use crate::node::unsent::Unsent;
+
+    let refused = send_a_job_no_worker_takes(|node| usize::from(node.transport_mtu())).await;
+    assert_eq!(
+        refused.arrived, None,
+        "precondition: the transport refuses the size"
+    );
+    assert!(
+        refused.sent.is_ok(),
+        "defect: the caller sees no error, got {:?}",
+        refused.sent
+    );
+    assert!(
+        matches!(
+            refused.unsent[..],
+            [Unsent::Link { .. }, Unsent::Session { .. }]
+        ),
+        "defect: the link's counter and the session's are recorded unsent, got {:?}",
+        refused.unsent
+    );
+    assert_eq!(
+        (refused.spent, refused.booked.0, refused.measured),
+        (1, 1, 1),
+        "defect: it stays booked"
+    );
 }
 
 /// A UDP transport bound to an interface (`udp.interface`) must bind the
@@ -789,7 +920,8 @@ async fn a_node_connected_socket_on_an_interface_bound_udp_transport_reads_back_
     };
     let mut udp = UdpTransport::new(transport_id, None, udp_cfg, tx);
     udp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -815,7 +947,8 @@ async fn a_node_connected_socket_on_an_interface_bound_udp_transport_reads_back_
 /// boundary if the default changes.
 #[cfg(unix)]
 fn udp_mtu(node: &Node) -> u16 {
-    node.transports
+    node.runtime
+        .transports
         .get(&TransportId::new(1))
         .expect("the fixture's UDP transport")
         .mtu()
@@ -865,7 +998,7 @@ async fn a_link_message_over_the_udp_mtu_is_refused_on_the_encrypt_worker_path()
     assert_eq!(len, mtu as usize);
     assert_eq!(stats.snapshot().mtu_exceeded, 1);
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -919,7 +1052,7 @@ async fn a_transit_forward_onto_the_encrypt_worker_path_over_the_udp_mtu_signals
         "nothing else may reach the peer"
     );
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -1093,7 +1226,8 @@ async fn udp_peer_with_mtu(
     udp.start_async().await.unwrap();
     let local = udp.local_addr().unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1114,7 +1248,7 @@ async fn udp_peer_with_mtu(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn stop_udp_peer(mut node: Node, node_addr: NodeAddr) {
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -1226,7 +1360,7 @@ async fn a_stopping_node_closes_the_connected_socket_of_every_path() {
     install_connected_udp(&mut node, &node_addr, transport_id);
     let (socket, drain) = connected_pair(transport_id);
     let standby = socket.watch();
-    node.supervisor.watch_socket(standby.clone());
+    node.runtime.transports.watch_socket(standby.clone());
     let peer = node.get_peer_mut(&node_addr).expect("the peer is held");
     peer.admit_path(transport_id, TransportAddr::from_string(ROAMED_ADDR));
     peer.seat_socket(1, socket, drain);

@@ -1,6 +1,8 @@
 //! Node-level statistics for the session, handshake, mmp, and transport
-//! families. The forwarding, discovery, tree, bloom, congestion, and error
-//! families have migrated to the atomic
+//! families. The node's sessions hold the session family
+//! (`crate::node::session`), and [`NodeStats`] the other three. The
+//! forwarding, discovery, tree, bloom, congestion, and error families have
+//! migrated to the atomic
 //! [`MetricsRegistry`](crate::node::metrics::MetricsRegistry).
 //!
 //! Unlike `EthernetStats` (which uses `AtomicU64` + `Arc` for cross-task
@@ -17,7 +19,7 @@ use crate::node::reject::{
 /// FSP session statistics — receive-path silent-rejection counters.
 ///
 /// Covers the unknown-session and state-machine-mismatch rejection
-/// sites in `handlers/session.rs`. Each counter increments once per
+/// sites in `handlers/session/`. Each counter increments once per
 /// dropped inbound message; the WARN/DEBUG log line at the site is
 /// preserved alongside the counter bump for operator visibility.
 #[derive(Default)]
@@ -115,15 +117,12 @@ pub struct SessionStats {
     /// being set up, but unauthenticated half-open setups already hold their
     /// share of the table.
     pub half_open_full: u64,
-    /// A TUN packet to a new destination was dropped because
-    /// `node.session.pending_max_destinations` destinations already have
-    /// packets held. A sustained rate means something is holding the table
-    /// full, and first packets to new destinations are being lost.
-    pub pending_destinations_full: u64,
 }
 
 impl SessionStats {
-    pub fn snapshot(&self) -> SessionStatsSnapshot {
+    /// These counters with `pending_destinations_full`, which the packets held
+    /// for a session count themselves.
+    pub fn snapshot(&self, pending_destinations_full: u64) -> SessionStatsSnapshot {
         SessionStatsSnapshot {
             unknown_session: self.unknown_session,
             bad_state: self.bad_state,
@@ -143,7 +142,7 @@ impl SessionStats {
             setup_rate_limited: self.setup_rate_limited,
             table_full: self.table_full,
             half_open_full: self.half_open_full,
-            pending_destinations_full: self.pending_destinations_full,
+            pending_destinations_full,
         }
     }
 
@@ -162,7 +161,6 @@ impl SessionStats {
             SessionReject::SetupRateLimited => self.setup_rate_limited += 1,
             SessionReject::TableFull => self.table_full += 1,
             SessionReject::HalfOpenFull => self.half_open_full += 1,
-            SessionReject::PendingDestinationsFull => self.pending_destinations_full += 1,
         }
     }
 }
@@ -322,13 +320,13 @@ impl TransportStats {
 /// Aggregate node statistics.
 ///
 /// Holds only the families that have not migrated to the atomic
-/// [`MetricsRegistry`](crate::node::metrics::MetricsRegistry): session,
-/// handshake, mmp, and transport. The forwarding, discovery, tree,
-/// bloom, congestion, and error families are served exclusively from
-/// the registry.
+/// [`MetricsRegistry`](crate::node::metrics::MetricsRegistry) and that no
+/// part of the node counts for itself: handshake, mmp, and transport. The
+/// forwarding, discovery, tree, bloom, congestion, and error families are
+/// served exclusively from the registry, and the session family from the
+/// node's sessions.
 #[derive(Default)]
 pub struct NodeStats {
-    pub session: SessionStats,
     pub handshake: HandshakeStats,
     pub mmp: MmpStats,
     pub transport: TransportStats,
@@ -343,12 +341,11 @@ impl NodeStats {
     ///
     /// Dispatches to the appropriate sub-stats `record_reject` based on
     /// the [`RejectReason`] top-level variant. Only the families still
-    /// stored on `NodeStats` (session, handshake, mmp, transport) are
+    /// stored on `NodeStats` (handshake, mmp, transport) are
     /// routed here; the migrated families are recorded directly on the
     /// [`MetricsRegistry`](crate::node::metrics::MetricsRegistry).
     pub fn record_reject(&mut self, reason: RejectReason) {
         match reason {
-            RejectReason::Session(r) => self.session.record_reject(r),
             RejectReason::Handshake(r) => self.handshake.record_reject(r),
             RejectReason::Transport(r) => self.transport.record_reject(r),
             RejectReason::Mmp(r) => self.mmp.record_reject(r),
@@ -509,6 +506,10 @@ pub struct SessionStatsSnapshot {
     pub setup_rate_limited: u64,
     pub table_full: u64,
     pub half_open_full: u64,
+    /// A TUN packet to a new destination was dropped because
+    /// `node.session.pending_max_destinations` destinations already have
+    /// packets held. A sustained rate means something is holding the table
+    /// full, and first packets to new destinations are being lost.
     pub pending_destinations_full: u64,
 }
 
@@ -675,7 +676,7 @@ mod tests {
         stats.rekey_armed = 7;
         stats.rekey_expired = 3;
         stats.pending_replaced = 2;
-        let snap = stats.snapshot();
+        let snap = stats.snapshot(0);
         assert_eq!(snap.rekey_tiebreak, 1);
         assert_eq!(snap.rekey_held, 1);
         assert_eq!(snap.rekey_armed, 7);
@@ -689,18 +690,9 @@ mod tests {
         stats.record_reject(SessionReject::AddrMismatch);
         stats.record_reject(SessionReject::RekeyKeyMismatch);
         stats.record_reject(SessionReject::RekeyKeyMismatch);
-        let snap = stats.snapshot();
+        let snap = stats.snapshot(0);
         assert_eq!(snap.addr_mismatch, 1);
         assert_eq!(snap.rekey_key_mismatch, 2);
-    }
-
-    #[test]
-    fn node_stats_record_reject_dispatches_to_session() {
-        let mut stats = NodeStats::new();
-        stats.record_reject(RejectReason::Session(SessionReject::UnknownSession));
-        stats.record_reject(RejectReason::Session(SessionReject::BadState));
-        assert_eq!(stats.session.unknown_session, 1);
-        assert_eq!(stats.session.bad_state, 1);
     }
 
     #[test]
@@ -751,7 +743,7 @@ mod tests {
         stats.record_reject(RejectReason::Handshake(HandshakeReject::BadState));
         assert_eq!(stats.handshake.bad_state, 2);
         assert_eq!(stats.handshake.unknown_connection, 1);
-        assert_eq!(stats.session.unknown_session, 0);
+        assert_eq!(stats.mmp.decode_error, 0);
     }
 
     #[test]

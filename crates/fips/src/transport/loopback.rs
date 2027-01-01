@@ -15,7 +15,7 @@
 //! making delivery provably lossless and deadlock-free.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -79,6 +79,11 @@ pub struct LoopbackTransport {
     /// While set, every send fails with [`TransportError::Unreachable`], as
     /// one over an interface that is down does.
     unreachable: AtomicBool,
+    /// While not 0, one send in this many is taken and the others are
+    /// refused, as by a send queue that its writer empties too slowly.
+    one_in: AtomicUsize,
+    /// How many sends have been counted for `one_in`.
+    asked: AtomicUsize,
     /// Beacons a test queued, handed out by the next `discover()`.
     discovered: Mutex<Vec<DiscoveredPeer>>,
     /// Whether the node dials the peers `discover()` hands out, as a test
@@ -126,6 +131,8 @@ impl LoopbackTransport {
             bound: AtomicBool::new(true),
             unconnected: AtomicBool::new(false),
             unreachable: AtomicBool::new(false),
+            one_in: AtomicUsize::new(0),
+            asked: AtomicUsize::new(0),
             discovered: Mutex::new(Vec::new()),
             autoconnect: AtomicBool::new(false),
             role: crate::config::TransportRole::Normal,
@@ -207,6 +214,13 @@ impl LoopbackTransport {
         self.unreachable.store(unreachable, Ordering::Relaxed);
     }
 
+    /// Take every `n`th send from now on and refuse the others, as a stream
+    /// transport does while its send queue is full; with 0, take them all.
+    pub fn set_taking(&self, n: usize) {
+        self.asked.store(0, Ordering::Relaxed);
+        self.one_in.store(n, Ordering::Relaxed);
+    }
+
     /// Accept inbound handshakes (`true`, the default) or refuse them.
     pub fn set_accepts(&self, accepts: bool) {
         self.accepts.store(accepts, Ordering::Relaxed);
@@ -281,6 +295,15 @@ impl LoopbackTransport {
             return Err(TransportError::Unreachable(
                 "Network is unreachable (os error 101)".into(),
             ));
+        }
+        let one_in = self.one_in.load(Ordering::Relaxed);
+        if one_in != 0 {
+            let asked = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+            if !asked.is_multiple_of(one_in) {
+                return Err(TransportError::SendFailed(
+                    "outbound queue full: peer not draining".to_string(),
+                ));
+            }
         }
         if data.len() > self.mtu as usize {
             return Err(TransportError::MtuExceeded {

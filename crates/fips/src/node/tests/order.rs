@@ -146,6 +146,7 @@ const TICK_STEPS: &[&str] = &[
     "ActivateConnectedUdpSessions",
     #[cfg(unix)]
     "PollWorkerLiveness",
+    "PollTransportExits",
     #[cfg(debug_assertions)]
     "DebugAssertPeerMapsCoherent",
 ];
@@ -428,11 +429,11 @@ async fn full_started(tun: &str) -> Node {
     let mut node = full();
     node.start().await.expect("precondition: the node starts");
     assert_eq!(
-        (node.state(), node.supervisor.fsm.degraded_children()),
+        (node.state(), node.supervisor.degraded()),
         (NodeState::Degraded, [Child::Tun].into()),
         "precondition: every child but the TUN came up"
     );
-    node.supervisor.ipv6tun.name_tun(tun);
+    node.runtime.adapter.ipv6tun_mut().name_tun(tun);
     node
 }
 
@@ -445,7 +446,7 @@ async fn a_start_runs_its_steps_in_the_written_order() {
     node.start().await.expect("precondition: the node starts");
     let got = steps();
     assert_eq!(
-        (node.state(), node.supervisor.fsm.degraded_children()),
+        (node.state(), node.supervisor.degraded()),
         (NodeState::Degraded, [Child::Tun].into()),
         "precondition: every child but the TUN came up"
     );
@@ -725,7 +726,7 @@ async fn pair(config: Config) -> Vec<TestNode> {
 async fn a_peer_receives_the_disconnect_of_a_stopping_node() {
     let mut nodes = pair(Config::new()).await;
     // The pair was joined without a start, which is what a stop asks for.
-    nodes[0].node.supervisor.state = NodeState::Running;
+    nodes[0].node.supervisor.force(NodeState::Running);
     ended("a stop", nodes[0].node.stop()).await.unwrap();
     drain_all_packets(&mut nodes, false).await;
     assert_eq!(
@@ -782,9 +783,9 @@ async fn served(node: &mut Node, shutdown: impl Future<Output = ()>) -> Vec<Arm>
 #[cfg(unix)]
 async fn arms(node: &mut Node) -> Vec<Arm> {
     // The first tick is the only one this test wants.
-    node.test_tick = Some(Duration::from_secs(3600));
+    node.runtime.seams.set_tick(Duration::from_secs(3600));
     let (packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     packets
         .try_send(ReceivedPacket::new(
             TransportId::new(99),
@@ -804,6 +805,39 @@ async fn arms(node: &mut Node) -> Vec<Arm> {
         }
     }
     first
+}
+
+/// A node that was never started has no end of most of the channels its
+/// receive loop reads, and the loop reads idle ones it holds the senders of.
+/// Three arms before the tick take whatever their channel returns, so if one
+/// of those closed, its arm would be ready in every round and the loop would
+/// never come to its tick. The shutdown fires at the first one, so a loop that
+/// ends has had it.
+#[tokio::test]
+async fn the_receive_loop_of_a_node_that_was_never_started_reaches_its_tick() {
+    use crate::node::order::{Arm, before};
+
+    let mut config = Config::new();
+    config.node.control.enabled = false;
+    let mut node = make_node_with(config);
+    let (_packets, rx) = packet_channel(1);
+    node.runtime.inlets.stage_packets(None, rx);
+    let (ticked, tick) = tokio::sync::oneshot::channel();
+    before(Mark::Arm(Arm::Tick), move || {
+        ticked.send(()).expect("precondition: the loop runs");
+    });
+
+    let ran = tokio::time::timeout(
+        Duration::from_secs(10),
+        node.run_rx_loop_with_shutdown(async {
+            tick.await.expect("precondition: the step is still awaited");
+        }),
+    )
+    .await;
+    assert!(
+        matches!(ran, Ok(Ok(()))),
+        "defect: the receive loop never came to its tick: {ran:?}"
+    );
 }
 
 /// A pair whose first node drains for `secs` seconds, so that its receive
@@ -862,11 +896,13 @@ async fn the_receive_loop_polls_its_arms_in_the_written_order() {
         remote_addr: TransportAddr::from_string("nobody"),
         fmp_flags: 0,
     });
-    assert!(node.decrypt_fallback_tx.send(failure).is_ok());
+    assert!(node.runtime.pools.events_tx().send(failure).is_ok());
     let (_children, rx) = primed(Child::Mdns);
-    node.child_exit_rx = Some(rx);
-    node.supervisor.exit_rx = Some(node.supervisor.ipv6tun.exits());
-    let exits = node.supervisor.ipv6tun.exit_sender().unwrap();
+    node.runtime.inlets.stage_exits(rx);
+    node.runtime
+        .inlets
+        .set_adapter_exits(node.runtime.adapter.ipv6tun_mut().exits());
+    let exits = node.runtime.adapter.ipv6tun().exit_sender().unwrap();
     exits.try_send(Exit::Dns).unwrap();
     // A transport no peer uses: an edge that takes the held peer's away
     // could withdraw the peer and end the loop early.
@@ -875,21 +911,21 @@ async fn the_receive_loop_polls_its_arms_in_the_written_order() {
         present: true,
         health_relevant: true,
     });
-    node.transport_presence_rx = Some(rx);
+    node.runtime.inlets.stage_presence(None, rx);
     let (_datagrams, rx) = primed(Datagram {
         peer: PeerKey::from_xonly(&stranger()),
         payload: vec![0; 40],
     });
-    node.supervisor.datagram_rx = Some(rx);
+    node.runtime.adapter.stage_datagrams(rx);
     let (_app, rx) = primed(vec![0; 40]);
-    node.supervisor.ipv6tun.install_outbound(rx);
+    node.runtime.adapter.ipv6tun_mut().install_outbound(rx);
     let (_netmon, rx) = primed(NetChange::for_test(1));
-    node.supervisor.netmon_rx = Some(rx);
+    node.runtime.inlets.set_netmon(rx);
     let (_reports, rx) = primed(SendReport {
         transport: TransportId::new(1),
         dest: "127.0.0.1:9".parse().unwrap(),
     });
-    node.paths.reports = Some(rx);
+    node.runtime.pools.stage_reports(rx);
     crate::node::order::plug();
     let (response, _answer) = tokio::sync::oneshot::channel();
     crate::node::order::on_lend(move |lent: Lent| {
@@ -956,9 +992,9 @@ async fn learned_keys_are_read_before_a_network_change() {
         peer: PeerKey::from_xonly(&stranger()),
         seq: 1,
     });
-    node.supervisor.learned_rx = Some(rx);
+    node.runtime.adapter.stage_learned(rx);
     let (_netmon, rx) = primed(crate::node::netmon::NetChange::for_test(1));
-    node.supervisor.netmon_rx = Some(rx);
+    node.runtime.inlets.set_netmon(rx);
 
     holds(
         "the receive loop with a learned key",
@@ -986,11 +1022,11 @@ async fn a_passed_drain_deadline_waits_for_an_arm_that_is_ready() {
 
     let mut nodes = drained_after(0).await;
     let node = &mut nodes[0].node;
-    node.test_tick = Some(Duration::from_secs(3600));
+    node.runtime.seams.set_tick(Duration::from_secs(3600));
     let (_packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     let (presence, rx) = tokio::sync::mpsc::channel(4);
-    node.transport_presence_rx = Some(rx);
+    node.runtime.inlets.stage_presence(None, rx);
 
     let edge = presence.clone();
     let arms = served(node, async move {
@@ -1020,9 +1056,9 @@ async fn a_passed_drain_deadline_waits_for_an_arm_that_is_ready() {
 async fn a_tick_due_at_the_drain_deadline_runs_before_it() {
     let mut nodes = drained_after(1).await;
     let node = &mut nodes[0].node;
-    node.test_tick = Some(Duration::from_secs(1));
+    node.runtime.seams.set_tick(Duration::from_secs(1));
     let (_packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
 
     let mut arms = served(node, std::future::ready(())).await;
     // The loop goes idle here until its timers fall due, and it watches the
@@ -1087,9 +1123,8 @@ async fn an_attach_and_a_detach_keep_their_inner_order() {
 async fn a_failed_adoption_undoes_itself_in_the_written_order() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
+    node.supervisor.force(NodeState::Running);
     // No session index can be allocated, so the dial that ends the adoption
     // fails.
     node.index_allocator = IndexAllocator::with_max_attempts(0);
@@ -1104,7 +1139,7 @@ async fn a_failed_adoption_undoes_itself_in_the_written_order() {
     let result = node.adopt_established_traversal(handoff).await;
     let got = take();
     assert!(
-        result.is_err() && node.transports.is_empty(),
+        result.is_err() && node.runtime.transports.is_empty(),
         "precondition: the adoption fails and leaves no transport: {result:?}"
     );
     holds(

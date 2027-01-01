@@ -279,6 +279,12 @@ faults! {
     /// The Tor and Nym receive loop bounds frames by the connection's own
     /// `mtu` instead of the receive ceiling.
     ProxiedRecvBoundedByMtu,
+    /// A connect on TCP, Tor or Nym to an address that is already being
+    /// connected to dials it again, beside the first.
+    SecondDialStarts,
+    /// Stopping the TCP, Tor or Nym transport leaves its running connects to
+    /// finish.
+    StopLeavesDials,
     /// A BLE writer whose write fails removes every channel pooled at its
     /// address, not only its own.
     BleWriterRemovesByAddress,
@@ -894,6 +900,32 @@ faults! {
     /// A teardown drops the packet channels and detaches the IPv6 adapter
     /// after the TUN child, where the node does both before it.
     StopDropsLate,
+    /// A tick plans every lookup retry that is due before it sends any, so
+    /// a retry is planned without what the failed send of the one before it
+    /// caused.
+    RetriesPlannedFirst,
+    /// A lookup that no peer was asked for stays pending as one that was
+    /// sent, and is not counted as a failure, so the next lookup for its
+    /// target is taken for a repeat of it.
+    UnaskedLookupKept,
+    /// A tick observes every probe before it acts on any, so a probe does
+    /// not see what the one stepped before it did.
+    ProbesObservedFirst,
+    /// A flush of held native datagrams goes on past the send that failed.
+    NativeFlushGoesOn,
+    /// The purge of an idle session answers the host's packets held for its
+    /// destination, as the end of a lookup does.
+    IdlePurgeAnswersHeld,
+    /// A coordinate warmup that could not be sent is not taken off the
+    /// session's budget.
+    FailedWarmupUnspent,
+    /// A session whose first setup could not be sent stays in the table.
+    FailedSetupKeepsSession,
+    /// A flush of held IPv6 datagrams goes on past the piece that was refused.
+    HeldPiecesGoOn,
+    /// A flush behind an answered lookup whose send fails looks for the route
+    /// again, as one behind an established session does.
+    AnsweredFlushSeeks,
 }
 
 impl Fault {

@@ -12,9 +12,13 @@ liveness timers, and drives it through `TransportHandle::Tor` in
 cached daemon status to the control API. `TorConfig` is in
 `crates/fips/src/config/transport.rs`.
 
-The dialer, the pool, the writer and receive loops and the base counters
-are shared with the Nym transport and live in `../socks5/`; the accept
-loop and inbound deadlines follow the TCP transport's (`../tcp/`).
+Which connections there are, who may join, which one an address stands for, how
+long one may stay silent, how long one that nobody asks for is kept, what a send
+is refused for and which frame goes out next is decided by the table in
+`fips_core::transport::stream::table`, as for TCP. The table, the tasks of its
+connections and the lock around both are in `../pool.rs`. The dialer, the writer
+and receive loops and the base counters are shared with the Nym transport and
+live in `../socks5/`. The code here asks and acts.
 
 ## Modes
 
@@ -40,15 +44,19 @@ string fails the start.
   - Each outbound dial authenticates to the proxy with a username and a
     password that is the destination address, so `IsolateSOCKSAuth` gives
     each destination its own circuit. Tor does not check the credentials.
-  - Sending, background connects and their polling work as on the Nym
-    transport, through `../socks5/`.
-  - `tor_accept_loop` accepts onion-service connections under
-    `max_inbound_connections` (default 64), through
-    `crate::utils::accept::next`, and hands each receive loop the
-    first-frame and idle deadlines; `tor_receive_loop` wraps the shared
-    receive loop, applies those deadlines to inbound connections only, and
-    keeps the inbound and outbound pool counts through the pool entry's
-    `Direction`.
+  - Sending, connecting, asking how a connect stands and closing work as on the
+    TCP transport: `send_lane` queues a frame for the connection's writer or
+    fails at once, `connect_async` starts the task of a dial, whose connection
+    joins the pool as it opens, and `connection_state_sync` tells how it stands.
+    `pool()` is the way to the pool for all of these. It first closes what the
+    dials opened that nobody has asked about in time.
+  - `dial` is the task of a dial, and `open` counts and logs its failure.
+  - `tor_accept_loop` accepts onion-service connections through
+    `crate::utils::accept::next`, if the table lets them join.
+    `recv_task_finished` tells the node when that loop, which only `directory`
+    mode has, has ended by itself.
+  - `proxied()` is what the shared loops of `../socks5/conn.rs` are given of this
+    transport.
   - `spawn_monitoring_task` queries the control port every 10 s and caches
     a `TorMonitoringInfo` (bootstrap phase, circuit, traffic, network
     liveness, version, dormancy) that `cached_monitoring()` returns. When a
@@ -56,12 +64,10 @@ string fails the start.
     next round opens and authenticates a new connection.
   - `stuck_writer` (test only) serves the conformance suite's stop rule.
   - `has_connection` (test only) reports whether the pool holds a
-    connection to an address, without promoting a finished background
-    connect; the conformance rules and the settlement audit read the pool
-    through it.
-  - It declares `connection_tests`, `monitoring_tests` and `accept_tests`
-    (Unix only) from `tests/` and still carries an inline `mod tests`
-    block.
+    connection to an address; the conformance rules and the settlement audit
+    read the pool through it.
+  - It declares every test module in `tests/` but `control_tests`.
+    `accept_tests` is Unix only.
 - `control.rs`: `TorControlClient`, a minimal async client for the Tor
   control protocol over TCP or, on Unix, a Unix socket: `AUTHENTICATE`
   (with `AUTHCHALLENGE` for cookies) and the `GETINFO` queries behind
@@ -70,14 +76,14 @@ string fails the start.
   carries an inline `mod tests` block.
 - `stats.rs`: `TorStats`, the shared `ProxiedStatsBase` plus Tor's own
   counters (refused, accepted and rejected connections, control-port
-  errors) and `PoolCounters` for pool occupancy, with the snapshot
-  `show_transports` reports.
+  errors) and `PoolCounters` for the inbound and outbound pool counts, which
+  `../pool.rs` alone sets, with the snapshot `show_transports` reports.
 - `mock_control.rs` (test only): a control port that speaks enough of the
   protocol, `AUTHCHALLENGE` included, for the tests to authenticate and
   query against.
-- `tests/`: the control-client tests, the `has_connection` test, the
-  monitoring-task test and the accept loop's descriptor-shortage test.
-  Its README describes what each checks.
+- `tests/`: the transport's unit tests, one file for each subject, and those of
+  the control client and the monitoring task. Its README describes what each
+  checks.
 
 ## Rules for this level
 
@@ -94,8 +100,22 @@ string fails the start.
 - A password containing a line break is refused by
   `ControlAuth::from_config` and never reaches the port as a second
   command. A password sent to a non-loopback peer logs a warning.
+- **One limit for the onion service, none for a source.** Every onion connection
+  comes from the Tor daemon's address, whoever is behind it, so a limit for each
+  source, as TCP has, would be one for the whole service. There is only
+  `max_inbound_connections` (64 by default).
+- The peer's address alone tells accepted connections apart, since the listener has
+  one address. When the daemon uses a port again before the last connection from it
+  is cleaned up, the new one takes its place, and the accept loop stops the old
+  one's tasks.
 - Inbound connections get the first-frame and idle deadlines, because each
   holds a capped slot from accept; outbound connections get none.
-- A send never awaits the wire, and pool teardown is by connection id; see
-  `../socks5/`.
-- New unit tests go in `tests/`, not in the inline blocks.
+- A connection this end dialled that nobody asks about or sends on is closed after
+  the connect timeout (120 s by default, never less than 30 s), by the next call to
+  the transport. `has_connection` does not count as asking.
+- The accept loop is the only one to enter inbound connections, which is why
+  the counts can only fall between its question and the join.
+- A send never awaits the wire, and a loop takes only its own connection out; see
+  `../socks5/` and the README one level up.
+- New unit tests go in the file of their subject in `tests/`, not in the inline
+  block of `control.rs`.

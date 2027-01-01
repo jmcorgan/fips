@@ -26,10 +26,9 @@ and receive the reports and hold the configuration.
   `delivery`'s `Acks` tracker; `delivery`'s timers and budgets are
   public with the hidden module.
 - `core.rs`: the plain-data snapshots the shell builds
-  (`PeerLivenessSnapshot`, `LinkReportSnapshot`,
-  `SessionReportSnapshot`), `SendResult` (the outcome of a session-report
-  send, which the shell feeds back to `Mmp::plan_backoff`), `MmpAction`
-  and `BackoffUpdate`, and the `plan_*` decisions on `Mmp` over them.
+  (`PeerLivenessSnapshot`, `LinkReportSnapshot`), `MmpAction`, and the
+  `plan_*` decisions on `Mmp` over them, all about links. When a session
+  reports is decided by the node's sessions, in fips-mesh.
 - `state.rs`: `Mmp`, the reporting anchor, and the per-peer and
   per-session aggregates. Under `test` or the `test-hooks` feature, a
   link state's `fresh_diff` and `dirtied`, which a test uses to say what a

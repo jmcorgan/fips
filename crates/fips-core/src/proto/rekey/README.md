@@ -91,7 +91,7 @@ handshakes) between two machines on each.
   thresholds would; the link shell's test seams, which move a machine's
   stamps back in time (panicking, rather than leaving a stamp where it
   was, when the host's clock cannot reach that far back), force the key-epoch bit and the peer's startup
-  epoch, start an own rekey without its trigger or through it (`trigger`,
+  epoch, leave the current epoch no counter to seal on (`spend_counters`), start an own rekey without its trigger or through it (`trigger`,
   a poll with the time trigger brought to its instant, so every other
   condition of a start still decides; only the unit tests call it, so
   it is compiled for them alone), offer the current epoch

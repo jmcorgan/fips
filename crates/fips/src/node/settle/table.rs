@@ -510,7 +510,7 @@ listed! {
     Facet {
         /// `sessions`.
         Session,
-        /// `path_mtu_lookup` and `path_mtu_seeded_by`.
+        /// `path_mtus`: the entries and the links that seeded them.
         PathMtu,
         /// `bloom_state`.
         Bloom,

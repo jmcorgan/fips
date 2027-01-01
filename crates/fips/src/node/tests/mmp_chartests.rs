@@ -29,6 +29,7 @@
 
 use super::*;
 use crate::config::SessionMmpConfig;
+use crate::node::probes::{ProbeAsk, ProbeEffect};
 use crate::node::session::SessionEntry;
 use crate::noise::HandshakeState;
 use crate::peer::ActivePeer;
@@ -366,6 +367,140 @@ async fn session_backoff_all_reports_fail_records_single_failure() {
     );
 }
 
+/// The count goes up once a tick, after its sends, so each of a tick's two
+/// failed reports has the same line, the one about further lines included.
+#[tokio::test]
+async fn failed_reports_log_twice_a_tick_for_three_ticks_then_that_they_stop_and_then_nothing() {
+    let mut node = make_node();
+    let addr = insert_session(&mut node, MmpMode::Full);
+    let failed = "Failed to send session MMP report";
+    let stops = "Suppressing further session MMP send failure logs";
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        crate::time::advance(Duration::from_secs(1_000));
+        arm_session_mmp(&mut node, &addr);
+        let (log, _guard) = crate::testutil::capture_logs_scoped();
+        node.check_session_mmp_reports().await;
+        seen.push([failed, stops].map(|line| log.lines_with(line).len()));
+    }
+    assert_eq!(seen, [[2, 0], [2, 0], [2, 0], [0, 2], [0, 0], [0, 0]]);
+}
+
+/// Whether a tick's one good report says so, by how many ticks failed before.
+#[tokio::test]
+async fn reports_that_go_out_again_log_so_only_after_more_than_three_failed_ticks() {
+    let mut nodes = super::session::make_warmup_pair(0).await;
+    let dest = *nodes[1].node.node_addr();
+    for (failures, lines) in [(3, 0), (4, 1)] {
+        crate::time::advance(Duration::from_secs(1_000));
+        let node = &mut nodes[0].node;
+        arm_session_mmp(node, &dest);
+        let mmp = node.sessions.get_mut(&dest).unwrap().mmp_mut().unwrap();
+        (0..failures).for_each(|_| {
+            mmp.sender.record_send_failure();
+        });
+        let (log, _guard) = crate::testutil::capture_logs_scoped();
+        node.check_session_mmp_reports().await;
+        let resumed = log.lines_with("Resumed session MMP reporting");
+        assert_eq!(
+            resumed.len(),
+            lines,
+            "defect: after {failures} failed ticks"
+        );
+        for line in resumed {
+            let count = crate::testutil::log_field(&line, "consecutive_failures");
+            assert_eq!(count, Some("4"), "defect: {line}");
+        }
+    }
+    super::spanning_tree::cleanup_nodes(&mut nodes).await;
+}
+
+/// The far end is off the wire for the first report and back for the rest.
+#[tokio::test]
+async fn one_report_that_goes_out_makes_the_tick_a_good_one_for_its_destination() {
+    use super::spanning_tree::{cleanup_nodes, plug, unplug};
+    let mut nodes = super::session::make_warmup_pair(0).await;
+    let dest = *nodes[1].node.node_addr();
+    let far = nodes[1].addr.clone();
+    crate::time::advance(Duration::from_secs(1_000));
+    arm_session_mmp(&mut nodes[0].node, &dest);
+    let mmp = |nodes: &mut [super::spanning_tree::TestNode], fail: bool| {
+        let entry = nodes[0].node.sessions.get_mut(&dest).expect("the session");
+        let sender = &mut entry.mmp_mut().expect("it keeps measurements").sender;
+        if fail {
+            sender.record_send_failure();
+        }
+        (
+            sender.cumulative_packets_sent(),
+            sender.consecutive_send_failures(),
+        )
+    };
+    let (sent, _) = mmp(&mut nodes, true);
+
+    let failed = "Failed to send session MMP report";
+    let inbox = std::sync::Mutex::new(Some(unplug(&far)));
+    let (log, guard) = crate::testutil::capture_logs_acting(failed, move || {
+        if let Some(inbox) = inbox.lock().unwrap().take() {
+            plug(&far, inbox);
+        }
+    });
+    nodes[0].node.check_session_mmp_reports().await;
+    drop(guard);
+
+    let (after, failures) = mmp(&mut nodes, false);
+    assert_eq!(log.lines_with(failed).len(), 1, "precondition: one failed");
+    assert!(after > sent, "precondition: another went out");
+    assert_eq!(failures, 0, "defect: the tick counts as a failed one");
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A report that is sent is itself counted as a packet, so a metrics line
+/// logged after one would show it.
+#[tokio::test]
+async fn every_metrics_line_of_a_tick_comes_before_its_first_report_and_counts_none_of_them() {
+    let mut nodes = super::session::make_warmup_pair(0).await;
+    let dest = *nodes[1].node.node_addr();
+    let node = &mut nodes[0].node;
+    let other = insert_session(node, MmpMode::Full);
+    crate::time::advance(Duration::from_secs(1_000));
+    let mut before = Vec::new();
+    for addr in [dest, other] {
+        arm_session_mmp(node, &addr);
+        let mmp = node.get_session(&addr).unwrap().mmp().unwrap();
+        before.push(mmp.sender.cumulative_packets_sent().to_string());
+    }
+    let (log, _guard) = crate::testutil::capture_logs_scoped();
+    node.check_session_mmp_reports().await;
+
+    let after = node.get_session(&dest).unwrap().mmp().unwrap();
+    assert_ne!(
+        after.sender.cumulative_packets_sent().to_string(),
+        before[0],
+        "precondition: a report went out"
+    );
+    let metrics = log.lines_with("MMP session metrics");
+    let mut shown: Vec<String> = metrics
+        .iter()
+        .map(|line| {
+            crate::testutil::log_field(line, "tx_pkts")
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    shown.sort();
+    before.sort();
+    assert_eq!(shown, before, "defect: what a metrics line counts");
+    let messages: Vec<String> = log.records().into_iter().map(|(_, _, m)| m).collect();
+    let last = messages.iter().rposition(|m| m == "MMP session metrics");
+    let failed = "Failed to send session MMP report";
+    let first = messages.iter().position(|m| m == failed);
+    assert!(
+        first.is_some() && last < first,
+        "defect: a report before the last metrics line: {messages:?}"
+    );
+    super::spanning_tree::cleanup_nodes(&mut nodes).await;
+}
+
 // ===========================================================================
 // handle_receiver_report — first-RTT tree re-evaluation branch
 // ===========================================================================
@@ -588,4 +723,170 @@ async fn first_rtt_self_promotes_when_no_visible_root_is_smaller() {
         switches_before + 1,
         "the self-promotion is recorded as one parent switch"
     );
+}
+
+// ===========================================================================
+// The name in the metrics lines
+// ===========================================================================
+
+/// Call the node with `npub` `host` in the host map.
+fn host_named(node: &mut Node, npub: &str) {
+    let mut hosts = crate::hosts::HostMap::new();
+    hosts.insert("host", npub).unwrap();
+    node.names =
+        crate::node::names::Names::new(hosts, std::path::PathBuf::from("/nonexistent/hosts"));
+}
+
+/// Give `addr` the display name `given`, and call the same node `host` in the
+/// host map: the two names a line can carry.
+fn name_twice(node: &mut Node, addr: NodeAddr, npub: &str) {
+    host_named(node, npub);
+    node.names.set_alias(addr, "given".to_string());
+    assert_eq!(
+        node.peer_display_name(&addr),
+        "host",
+        "precondition: the host map wins elsewhere"
+    );
+}
+
+/// The one captured line whose message is `message`.
+fn only_line(log: &crate::testutil::LogCapture, message: &str) -> String {
+    let mut lines = log.lines_with(message);
+    assert_eq!(lines.len(), 1, "precondition: one {message:?} line");
+    lines.remove(0)
+}
+
+#[tokio::test]
+async fn a_links_metrics_and_teardown_lines_carry_its_display_name_and_not_its_hostname() {
+    let mut node = make_node();
+    let addr = insert_link_peer(&mut node, MmpMode::Full);
+    let npub = node.get_peer(&addr).unwrap().npub();
+    name_twice(&mut node, addr, &npub);
+
+    let (log, _guard) = crate::testutil::capture_logs_scoped();
+    node.check_mmp_reports().await;
+    let line = only_line(&log, "MMP link metrics");
+    assert!(line.contains(" peer=given "), "defect: {line}");
+
+    node.remove_active_peer(&addr).expect("the peer is held");
+    let line = only_line(&log, "MMP link teardown");
+    assert!(line.contains(" peer=given "), "defect: {line}");
+}
+
+#[tokio::test]
+async fn a_sessions_metrics_line_carries_its_display_name_and_not_its_hostname() {
+    let mut node = make_node();
+    let addr = insert_session(&mut node, MmpMode::Full);
+    let key = node.get_session(&addr).unwrap().peer_key().unwrap();
+    name_twice(&mut node, addr, &PeerIdentity::from_pubkey(key).npub());
+
+    let (log, _guard) = crate::testutil::capture_logs_scoped();
+    node.check_session_mmp_reports().await;
+    let line = only_line(&log, "MMP session metrics");
+    assert!(line.contains(" session=given "), "defect: {line}");
+}
+
+/// The host map is asked for a session's name in the other lines about it, but
+/// not in this one, which an operator matches by npub.
+#[tokio::test]
+async fn a_sessions_metrics_line_without_a_display_name_carries_the_npub_and_not_the_hostname() {
+    let mut node = make_node();
+    let addr = insert_session(&mut node, MmpMode::Full);
+    let key = node.get_session(&addr).unwrap().peer_key().unwrap();
+    let peer = PeerIdentity::from_pubkey(key);
+    host_named(&mut node, &peer.npub());
+    assert_eq!(node.peer_display_name(&addr), "host", "precondition");
+
+    let (log, _guard) = crate::testutil::capture_logs_scoped();
+    node.check_session_mmp_reports().await;
+    let line = only_line(&log, "MMP session metrics");
+    let name = crate::testutil::log_field(&line, "session");
+    assert_eq!(name, Some(peer.short_npub().as_str()), "defect: {line}");
+}
+
+/// Which name a session's teardown line has depends on whether the session is
+/// still in the table when the name is read, since the key it proved is what
+/// gives the npub. A log is searched for either form, so neither moves.
+#[tokio::test]
+async fn a_teardown_line_names_a_closed_session_by_its_address_and_an_idle_one_by_its_npub() {
+    let mut node = make_node();
+    let line = |node: &mut Node, close: &dyn Fn(&mut Node, &NodeAddr)| {
+        let addr = insert_session(node, MmpMode::Full);
+        let names = (node.peer_display_name(&addr), addr.short_hex());
+        assert_ne!(names.0, names.1, "precondition: the npub is the name");
+        let (log, _guard) = crate::testutil::capture_logs_scoped();
+        close(node, &addr);
+        assert!(node.get_session(&addr).is_none(), "precondition: it closed");
+        (names, only_line(&log, "MMP session teardown"))
+    };
+
+    let ((_, address), closed) = line(&mut node, &|node, addr| {
+        assert!(node.close_session(addr));
+    });
+    assert_eq!(
+        crate::testutil::log_field(&closed, "session"),
+        Some(address.as_str()),
+        "defect: the name of a session its machine closed"
+    );
+
+    let ((npub, _), idle) = line(&mut node, &|node, _| {
+        let later = crate::node::session::session_after(Node::session_now(), 1_000_000);
+        node.purge_idle_sessions(later);
+    });
+    assert_eq!(
+        crate::testutil::log_field(&idle, "session"),
+        Some(npub.as_str()),
+        "defect: the name of an idle session"
+    );
+}
+
+/// The probe and the removal read the name while they still have it, unlike a
+/// session's machine. All three give up the session before the path MTU that
+/// describes it, so the two lines keep their order.
+#[tokio::test]
+async fn a_session_a_probe_or_its_peers_removal_ends_is_named_by_its_npub_before_its_path_mtu_goes()
+{
+    let mut node = make_node();
+    for by in ["its machine", "a probe", "its peer's removal"] {
+        let addr = insert_session(&mut node, MmpMode::Full);
+        let npub = node.peer_display_name(&addr);
+        assert_ne!(npub, addr.short_hex(), "precondition: it is the npub");
+        let key = node.get_session(&addr).unwrap().peer_key().unwrap();
+        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&addr);
+        node.path_mtu_lookup_insert(fips_addr, 1200);
+
+        let (log, _guard) = crate::testutil::capture_logs_scoped();
+        let name = match by {
+            "its machine" => {
+                assert!(node.close_session(&addr));
+                addr.short_hex()
+            }
+            "a probe" => {
+                let (id, target, ask) = (1, addr, ProbeAsk::CloseSession);
+                node.carry_probe(ProbeEffect { id, target, ask }).await;
+                npub
+            }
+            _ => {
+                let peer = ActivePeer::new(PeerIdentity::from_pubkey(key), LinkId::new(1), 0);
+                node.peers.raw().insert(addr, peer);
+                node.remove_active_peer(&addr).expect("the peer is held");
+                npub
+            }
+        };
+        assert!(node.get_session(&addr).is_none(), "precondition: {by}");
+        let line = only_line(&log, "MMP session teardown");
+        assert_eq!(
+            crate::testutil::log_field(&line, "session"),
+            Some(name.as_str()),
+            "defect: the name of a session ended by {by}"
+        );
+        let messages: Vec<String> = log.records().into_iter().map(|(_, _, m)| m).collect();
+        let at = |line: &str| messages.iter().position(|message| message == line);
+        let released = at("Released path_mtu_lookup entry for an invalidated path");
+        assert!(released.is_some(), "precondition: {by}");
+        assert!(
+            at("MMP session teardown") < released,
+            "defect: the order of the lines of a session ended by {by}"
+        );
+    }
 }

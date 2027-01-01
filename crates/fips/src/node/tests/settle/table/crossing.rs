@@ -244,7 +244,7 @@ async fn after(
 #[cfg(ble_available)]
 async fn mark(node: &Node, peer: &NodeAddr, addr: &TransportAddr) -> Option<bool> {
     let mut read = None;
-    for t in node.transports.values() {
+    for t in node.runtime.transports.values() {
         if let TransportHandle::Ble(ble) = t {
             ble.mark_verified(addr, peer).await;
             read = read.or(ble.is_verified(addr).await);
@@ -1021,7 +1021,7 @@ async fn own_dial_on_an_aged_link(on: bool) {
 /// How many times `node` asked its loopback transport to close the
 /// connection at `to`.
 fn closes_at(node: &Node, to: &PathRef) -> usize {
-    match node.transports.get(&to.transport) {
+    match node.runtime.transports.get(&to.transport) {
         Some(TransportHandle::Loopback(t)) => t.closed().iter().filter(|a| **a == to.addr).count(),
         _ => panic!("precondition: {} is on a loopback transport", named(to)),
     }

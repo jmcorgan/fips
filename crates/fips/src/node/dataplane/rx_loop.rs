@@ -2,10 +2,11 @@
 
 use crate::control::{ControlSocket, commands};
 use crate::node::diag;
+use crate::node::lifecycle::supervisor::{Child, Event};
 #[cfg(test)]
 use crate::node::order::{Arm, Lent, Mark};
+use crate::node::runtime::MismatchEvidence;
 use crate::node::{Node, NodeError};
-use crate::nostr::MismatchEvidence;
 use crate::proto::fmp::wire::{
     COMMON_PREFIX_SIZE, CommonPrefix, FMP_VERSION, PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2,
     PHASE_MSG3,
@@ -98,72 +99,22 @@ impl Node {
         tokio::pin!(shutdown);
         // `None` = serving; `Some(deadline)` = draining (bounded window).
         let mut drain_deadline: Option<tokio::time::Instant> = None;
-        let mut packet_rx = self.packet_rx.take().ok_or(NodeError::NotStarted)?;
 
-        // Take the receiver of an app-owned TUN's packets, or create a dummy
-        // channel that never produces messages (when the embedder owns no
-        // TUN). Holding the sender prevents the channel from closing.
-        let (mut tun_outbound_rx, _tun_guard) = match self.supervisor.ipv6tun.app_packets() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
-
-        // Take the receiver of the IPv6 adapter's datagrams, or create a
-        // dummy channel (when no start attached the adapter). Same pattern
-        // as TUN outbound.
-        let (mut datagram_rx, _datagram_guard) = match self.supervisor.datagram_rx.take() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
-
-        // Take the receiver of the keys the IPv6 adapter's DNS responder
-        // learned, or create a dummy channel (when no start attached the
-        // adapter). Same pattern as TUN outbound.
-        let (mut learned_rx, _learned_guard) = match self.supervisor.learned_rx.take() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
-
-        // Take the runtime child-liveness receiver, or a dummy channel (when the
-        // node was seeded straight into Running without a start()). Holding the
-        // dummy sender in the guard keeps the channel open. Same pattern as TUN
-        // outbound / DNS identity.
-        let (mut child_exit_rx, _child_exit_guard) = match self.child_exit_rx.take() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
-
-        // The IPv6 adapter's exit receiver, or a dummy channel: the same
-        // pattern, for the same reason, as the child-liveness receiver above.
-        let (mut exit_rx, _exit_guard) = match self.supervisor.exit_rx.take() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
-
-        // Interface-presence receiver, or a dummy channel — same pattern and
-        // same reason as the child-liveness receiver above.
-        let (mut presence_rx, _presence_guard) = match self.transport_presence_rx.take() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
+        // The node's receivers, taken for good. One it does not hold (no start
+        // opened or attached its channel, or the embedder owns no TUN) comes
+        // as an idle channel with its sender. Each sender is bound here to a
+        // name of its own, so that it lives as long as the loop does: a
+        // closed channel would make the arms that read whatever `recv` returns
+        // ready in every round, and starve those after them.
+        let inlets = self.runtime.inlets.take().ok_or(NodeError::NotStarted)?;
+        let adapter = self.runtime.adapter.take();
+        let mut packet_rx = inlets.packets;
+        let (mut tun_outbound_rx, _tun_guard) = adapter.app;
+        let (mut datagram_rx, _datagram_guard) = adapter.datagrams;
+        let (mut learned_rx, _learned_guard) = adapter.learned;
+        let (mut child_exit_rx, _child_exit_guard) = inlets.exits;
+        let (mut exit_rx, _exit_guard) = inlets.adapter_exits;
+        let (mut presence_rx, _presence_guard) = inlets.presence;
 
         let mut tick = tokio::time::interval(self.tick_period());
         // The links' path machines run on their own, faster tick, armed only
@@ -175,16 +126,12 @@ impl Node {
         // node with multipath enabled watches them for this; it is built here,
         // inside the runtime, because the watcher needs one.
         let watch = crate::node::handlers::path::carrier_watch(self.config().node.path.enabled);
-        // The encrypt workers' reports of unreachable sends, or a dummy
-        // channel when no pool was started: the same pattern, for the same
-        // reason, as the child-liveness receiver above.
-        let (mut report_rx, _report_guard) = match self.paths.reports.take() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
+        // What the crypto workers send back. The reports are an idle channel,
+        // as above, where no encrypt pool was spawned. The decrypt events are
+        // the node's own channel on Unix, whether or not a pool was started,
+        // and an idle one elsewhere or once an earlier loop has taken it.
+        let pools = self.runtime.pools.take();
+        let (mut report_rx, _report_guard) = pools.reports;
 
         // Set up control socket channel
         let (control_tx, mut control_rx) =
@@ -198,7 +145,7 @@ impl Node {
             let config = self.config().node.control.clone();
             // The IPv6 adapter answers for itself on its own socket beside
             // this one, bound under the same switch.
-            listeners.hold(self.supervisor.ipv6tun.serve_status());
+            listeners.hold(self.runtime.adapter.ipv6tun().serve_status());
             let tx = control_tx.clone();
             let read_handle = self.control_read_handle();
             listeners.hold(tokio::spawn(async move {
@@ -276,44 +223,13 @@ impl Node {
             native: _native_guard.clone(),
         });
 
-        // Transport-medium change receiver, or a dummy channel when detection
-        // is disabled (or the node was seeded straight into Running without a
-        // start()). Same guard pattern as TUN outbound and DNS identity: the
-        // held sender keeps the channel open so the arm never sees it closed.
-        let (mut netmon_rx, _netmon_guard) = match self.supervisor.netmon_rx.take() {
-            Some(rx) => (rx, None),
-            None => {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                (rx, Some(tx))
-            }
-        };
+        // The changes of network; idle when detection is disabled.
+        let (mut netmon_rx, _netmon_guard) = inlets.netmon;
 
-        // Decrypt-worker fallback receiver. The worker pushes each
-        // authenticated FMP plaintext here so rx_loop can finish the
+        // The frames the decrypt workers opened or could not. A worker pushes
+        // each authenticated FMP plaintext here so rx_loop can finish the
         // per-peer side-effects (stats, MMP, ECN, link dispatch).
-        // Always declared so the `tokio::select!` arm doesn't need
-        // a `cfg` (which the macro doesn't support); on Windows the
-        // channel just never sees events.
-        let (mut decrypt_fallback_rx, _decrypt_fallback_guard) = {
-            #[cfg(unix)]
-            {
-                match self.decrypt_fallback_rx.take() {
-                    Some(rx) => (rx, None),
-                    None => {
-                        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                        (rx, Some(tx))
-                    }
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                // On non-unix nothing ever sends, but the macro arm
-                // still needs an existing rx. Keep the sender alive to
-                // avoid the channel closing into an Err loop.
-                let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-                (rx, Some(tx))
-            }
-        };
+        let (mut decrypt_fallback_rx, _decrypt_fallback_guard) = pools.events;
 
         info!("RX event loop started");
         // Optional per-stage perf profiler (FIPS_PERF=1). No-op otherwise.
@@ -364,7 +280,10 @@ impl Node {
                     mark!(Mark::Arm(Arm::Packets));
                     match packet {
                         Some(p) => self.process_packet(p).await,
-                        None => break, // channel closed
+                        // Every sender is gone. A started node keeps one of
+                        // its own, so this ends only the loop of a node whose
+                        // channel was made without one, as some tests do.
+                        None => break,
                     }
                     // Drain remaining ready inbound packets in a tight loop
                     // before going back to select!: at line rate the kernel
@@ -432,19 +351,17 @@ impl Node {
                     }
                 }
                 // Runtime child-liveness. Placed AFTER `packet_rx` so the hot
-                // inbound path keeps its `biased` priority. A directly-observable
-                // child (the mDNS/Nostr monitor) exited on its own; feed the
-                // FSM, which republishes health (Degraded here — a Running node
-                // always has ≥1 transport up). `on_child_exited` only ever emits
-                // `PublishState`; other variants are ignored defensively.
+                // inbound path keeps its `biased` priority. The mDNS or the Nostr
+                // rendezvous ended on its own, as their monitor found; feed the
+                // FSM, which republishes health. The exits of transports and
+                // of crypto workers are found by the tick and do not come here.
                 maybe_child = child_exit_rx.recv() => {
                     mark!(Mark::Arm(Arm::ChildExit));
                     if let Some(child) = maybe_child {
                         self.step_child_exited(child);
-                        // A transport child exiting leaves the bound set, so
-                        // it can be the one that was holding the node's egress
-                        // MTU down. `is_bound()` is `is_operational()` plus the
-                        // presence refinement, and this moves the first half.
+                        // Neither child is a transport, so the set of bound
+                        // transports is as it was and this finds the limit
+                        // already published.
                         self.refresh_tun_mss_ceiling();
                     }
                 }
@@ -457,12 +374,12 @@ impl Node {
                         // DNS responder's bound address) before health is
                         // republished, so nothing outside the node can observe
                         // an address the listener no longer answers on.
-                        self.supervisor.ipv6tun.exited(exit);
+                        self.runtime.adapter.ipv6tun_mut().exited(exit);
                         // With a TUN thread gone the node has no TUN to warn
                         // for, so the IPv6-minimum warning is not judged again
                         // until a later start's TUN comes up.
                         if exit == crate::ipv6tun::lifecycle::Exit::Tun {
-                            ordered!(Mark::Idle, self.node_mtu.idle_short());
+                            ordered!(Mark::Idle, self.runtime.adapter.mtu().idle_short());
                         }
                         self.step_child_exited(exit.into());
                         self.refresh_tun_mss_ceiling();
@@ -482,23 +399,14 @@ impl Node {
                         // must not move the node off `Full`, but it changes
                         // the bound set all the same.
                         if edge.health_relevant {
-                            let child = crate::node::lifecycle::supervisor::Child::Transport(
-                                edge.transport_id,
-                            );
+                            let child = Child::Transport(edge.transport_id);
                             let event = if edge.present {
-                                crate::node::lifecycle::supervisor::Event::ChildPresent { child }
+                                Event::ChildPresent { child }
                             } else {
-                                crate::node::lifecycle::supervisor::Event::ChildAbsent { child }
+                                Event::ChildAbsent { child }
                             };
-                            let actions =
-                                ordered!(Mark::Fsm("presence"), self.supervisor.fsm.step(event));
-                            for action in actions {
-                                if let crate::node::lifecycle::supervisor::Action::PublishState(
-                                    ns,
-                                ) = action
-                                {
-                                    ordered!(Mark::State(ns), self.supervisor.state = ns);
-                                }
+                            if let Some(ns) = self.supervisor.note(event) {
+                                self.supervisor.publish(ns);
                             }
                         }
                         // The bound set just changed, so the node's egress MTU
@@ -755,10 +663,10 @@ impl Node {
                 // The host map hot-reloads on the same tick as the ACL. It
                 // is polled separately from `reload_peer_acl` because the
                 // ACL's embedded alias reloader and this snapshot are
-                // distinct resources; the `path_mtu_lookup` cache and the
-                // `nostr_rendezvous` subsystem are deliberately excluded
+                // distinct resources; the `path_mtus` cache and the
+                // Nostr rendezvous subsystem are deliberately excluded
                 // from `Reloadable` since neither reloads from a backing
-                // file (see `node::reloadable`). The `path_mtu_lookup`
+                // file (see `node::reloadable`). The `path_mtus`
                 // cache is nevertheless swept on this tick, by
                 // `purge_expired_path_mtu` below: that is expiry, not
                 // reload.
@@ -920,6 +828,14 @@ impl Node {
                     crate::instr::Step::PollWorkerLiveness,
                     self.poll_worker_liveness()
                 );
+                // Transports whose listening task has ended since the last
+                // tick.
+                instr_step!(
+                    instr_on,
+                    crate::instr::Domain::Tick,
+                    crate::instr::Step::PollTransportExits,
+                    self.poll_transport_exits()
+                );
                 // Debug-build sweep of the peer-lifecycle map invariant
                 // (leaked machines / machine-less legs); two map scans,
                 // compiled out of release builds.
@@ -960,11 +876,13 @@ impl Node {
                 .as_str()
                 .and_then(|text| text.parse::<SocketAddr>().ok());
             let peers = &self.peers;
-            let evidence = self.supervisor.nostr_rendezvous.mismatch_evidence(
-                &packet.transport_id,
-                source,
-                |addr| peers.contains_key(addr),
-            );
+            let evidence =
+                self.runtime
+                    .transports
+                    .adopted()
+                    .evidence(&packet.transport_id, source, |addr| {
+                        peers.contains_key(addr)
+                    });
             // The sender is not authenticated, so the line is limited by one
             // node-wide budget rather than per source.
             if tracing::enabled!(tracing::Level::DEBUG)
@@ -1033,7 +951,7 @@ impl Node {
     /// Run the IPv6 adapter's host half for one packet an embedder that
     /// owns the TUN sent, and handle the datagram it produces.
     async fn handle_app(&mut self, packet: &[u8]) {
-        if let Some(datagram) = self.supervisor.ipv6tun.outbound(packet) {
+        if let Some(datagram) = self.runtime.adapter.ipv6tun_mut().outbound(packet) {
             self.handle_datagram(datagram).await;
         }
     }
@@ -1049,23 +967,20 @@ impl Node {
         }
     }
 
-    /// Register a key the adapter's DNS responder handed to the host, with
-    /// the even-parity lift its npub names, and note the report handled.
-    ///
-    /// The responder reports only keys parsed from a resolved npub, so the
-    /// key always converts today. One that did not would name no node: it is
-    /// not registered, and the report is still noted handled so the count
-    /// the adapter's forgets carry keeps moving.
+    /// Register a key the adapter's DNS responder handed to the host, and
+    /// note the report handled.
     pub(in crate::node) fn register_learned(&mut self, report: crate::ipv6tun::link::Learned) {
-        if let Ok(key) = report.peer.to_xonly() {
-            let node_addr = fips_core::identity::NodeAddr::from_pubkey(&key);
+        let max = self.identity_cache_max();
+        let (registered, news) =
+            self.identity_cache
+                .learned(&report.peer, report.seq, Self::now_ms(), max);
+        if let Some(node_addr) = registered {
             debug!(
                 node_addr = %node_addr,
                 "Registering identity from DNS resolution"
             );
-            self.register_identity(node_addr, key.public_key(secp256k1::Parity::Even));
         }
-        self.identity_cache.handled(report.seq);
+        self.runtime.adapter.tell(news);
     }
 }
 

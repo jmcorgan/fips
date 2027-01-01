@@ -44,6 +44,7 @@ fn add_wifi(node: &mut TestNode) -> TransportAddr {
     let addr = add_loopback_alias(&node.addr, wifi());
     let transport = LoopbackTransport::new(wifi(), addr.clone(), LOOPBACK_REGISTRY.clone());
     node.node
+        .runtime
         .transports
         .insert(wifi(), TransportHandle::Loopback(transport));
     addr

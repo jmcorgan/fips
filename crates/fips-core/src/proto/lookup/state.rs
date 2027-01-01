@@ -1,17 +1,13 @@
-//! Mesh lookup subsystem state owned by `Node`.
-//!
-//! Groups the four lookup-related state fields (recent-request dedup
-//! cache, in-flight lookups, originator-side backoff, transit-side forward
-//! rate limiter) behind a single struct so the lookup handlers can
-//! evolve toward a sans-IO core without threading four fields through
-//! `Node`.
+//! The entries `core.rs` keeps for the lookups in flight and for the requests
+//! of others, and the table of the latter with its bound.
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use super::limits::{LookupBackoff, LookupForwardRateLimiter};
+use super::effect::{Eviction, Seen};
+use super::limits::MAX_RECENT_LOOKUP_REQUESTS;
 use crate::identity::NodeAddr;
-use crate::time::Instant;
+use crate::time::{Instant, millis};
 use core::time::Duration;
 
 /// How many distinct responses one recent request remembers having relayed.
@@ -152,7 +148,7 @@ impl<I: Instant> PendingLookup<I> {
 /// cache; lowering it clips a genuine transit burst.
 pub const MIN_RECENT_PER_PEER: usize = 64;
 
-/// How many evicted request ids [`Lookup::was_evicted`] remembers.
+/// How many evicted request ids [`RecentRequests::was_evicted`] remembers.
 ///
 /// A fixed ring, 8 KiB, so its memory does not grow with the eviction rate,
 /// which a flooding peer chooses. A response arriving after more evictions
@@ -160,66 +156,86 @@ pub const MIN_RECENT_PER_PEER: usize = 64;
 /// diagnostic undercounts under heavy eviction.
 pub(crate) const EVICTED_KEPT: usize = 1024;
 
-/// Mesh lookup subsystem state, measured on instants of type `I`.
-pub struct Lookup<I> {
-    /// Recent lookup requests (dedup + reverse-path forwarding).
-    /// Maps request_id → RecentRequest.
-    pub recent_requests: BTreeMap<u64, RecentRequest<I>>,
-    /// Arrival-order index over `recent_requests`, partitioned by the link
-    /// peer each request arrived from. The cache is full-then-evict rather
-    /// than full-then-refuse, and this is what lets an eviction be charged
-    /// to the peer that filled the cache instead of to whoever happens to be
-    /// oldest. `now` is nondecreasing across inserts, so each deque is in
-    /// arrival order and its front is that peer's oldest entry.
+/// The requests lately taken from others, on instants of type `I`: the dedup
+/// cache, which is also the reverse path of their answers.
+pub struct RecentRequests<I> {
+    /// The requests, by `request_id`.
+    pub requests: BTreeMap<u64, RecentRequest<I>>,
+    /// Arrival-order index over `requests`, partitioned by the link peer each
+    /// request arrived from. The cache is full-then-evict rather than
+    /// full-then-refuse, and this is what lets an eviction be charged to the
+    /// peer that filled the cache instead of to whoever happens to be oldest.
+    /// `now` is nondecreasing across inserts, so each deque is in arrival
+    /// order and its front is that peer's oldest entry.
     ///
-    /// The index and the cache are two containers where there was one, so
-    /// they must be maintained together: every mutation of `recent_requests`
-    /// goes through `Lookup::record_recent`, `Lookup::evict_oldest_from`
-    /// or [`Lookup::purge_recent`], which keep the two level. A drifted index
-    /// evicts the wrong entry, or none at all.
-    pub recent_by_peer: BTreeMap<NodeAddr, VecDeque<u64>>,
-    /// Tracks in-flight lookups. Maps target NodeAddr to its retry state.
-    /// Prevents duplicate flood queries.
-    pub pending_lookups: BTreeMap<NodeAddr, PendingLookup<I>>,
-    /// Backoff for failed lookups (originator-side).
-    pub backoff: LookupBackoff<I>,
-    /// Rate limiter for forwarded lookup requests (transit-side).
-    pub forward_limiter: LookupForwardRateLimiter<I>,
+    /// The index and the cache are two containers where there was one, so they
+    /// must be maintained together: every entry comes and goes through
+    /// `record`, `evict_oldest_from` or [`Self::purge`], which keep the two
+    /// level. A drifted index evicts the wrong entry, or none at all.
+    pub by_peer: BTreeMap<NodeAddr, VecDeque<u64>>,
     /// The most recently evicted request ids, oldest first, at most
     /// [`EVICTED_KEPT`]. Read only by diagnostics.
     evicted: VecDeque<u64>,
 }
 
-impl<I: Instant> Lookup<I> {
-    /// Create mesh lookup state with the given backoff and forward limiter.
-    ///
-    /// The two limiters are constructed by the caller so each `Node`
-    /// constructor can supply its own configured/default variant, matching
-    /// the pre-refactor initialization exactly.
-    pub fn new(backoff: LookupBackoff<I>, forward_limiter: LookupForwardRateLimiter<I>) -> Self {
+impl<I: Instant> RecentRequests<I> {
+    pub(super) fn new() -> Self {
         Self {
-            recent_requests: BTreeMap::new(),
-            recent_by_peer: BTreeMap::new(),
-            pending_lookups: BTreeMap::new(),
-            backoff,
-            forward_limiter,
+            requests: BTreeMap::new(),
+            by_peer: BTreeMap::new(),
             evicted: VecDeque::new(),
         }
+    }
+
+    /// Evict an entry if admitting one more request would put the peer `from`
+    /// over its share, or the cache over its capacity, and tell which.
+    ///
+    /// Who pays is the whole point. Over its own share a peer pays for itself,
+    /// and at global capacity the peer holding the most entries pays, so a
+    /// light peer's reverse path is never taken to admit a heavy one and extra
+    /// identities buy a flooder proportionally less. Nothing is evicted while
+    /// the peer is under its share and the cache is under capacity.
+    pub(super) fn make_room(
+        &mut self,
+        from: &NodeAddr,
+        peer_count: usize,
+        now: I,
+    ) -> Option<Eviction> {
+        let share = Self::peer_share(peer_count);
+        let victim = if self.peer_entries(from) >= share {
+            *from
+        } else if self.requests.len() >= MAX_RECENT_LOOKUP_REQUESTS {
+            // Never charge the arriving peer when it is under its share: charge
+            // whoever is holding the most.
+            self.heaviest_peer()?
+        } else {
+            return None;
+        };
+        let (request_id, entry) = self.evict_oldest_from(&victim)?;
+        Some(Eviction {
+            request_id,
+            peer: victim,
+            share,
+            age_ms: entry
+                .as_ref()
+                .map(|e| millis(now.saturating_duration_since(e.timestamp))),
+            answered: entry.map(|e| !e.relayed.is_empty()),
+        })
     }
 
     /// One link peer's share of the dedup cache at the current peer count.
     ///
     /// The share tracks the peer count rather than being pinned to a number
     /// a many-peer node outgrows, with `MIN_RECENT_PER_PEER` as its floor.
-    /// `peer_count` is supplied by the caller: the core is sans-IO and has no
-    /// view of the live peer table.
-    pub(crate) fn peer_share(max_recent: usize, peer_count: usize) -> usize {
-        (max_recent / peer_count.max(1)).max(MIN_RECENT_PER_PEER)
+    /// `peer_count` is supplied by the caller: the cache knows only the peers
+    /// it has requests from.
+    pub(crate) fn peer_share(peer_count: usize) -> usize {
+        (MAX_RECENT_LOOKUP_REQUESTS / peer_count.max(1)).max(MIN_RECENT_PER_PEER)
     }
 
     /// How many cached entries `peer` currently holds.
     pub fn peer_entries(&self, peer: &NodeAddr) -> usize {
-        self.recent_by_peer.get(peer).map_or(0, VecDeque::len)
+        self.by_peer.get(peer).map_or(0, VecDeque::len)
     }
 
     /// The link peer holding the most cached entries, if any.
@@ -228,8 +244,8 @@ impl<I: Instant> Lookup<I> {
     /// last maximum and the index is ordered. Arbitrary but deterministic:
     /// nothing about the policy depends on which of two equally heavy peers
     /// pays, only that the choice does not vary run to run.
-    pub(crate) fn heaviest_peer(&self) -> Option<NodeAddr> {
-        self.recent_by_peer
+    fn heaviest_peer(&self) -> Option<NodeAddr> {
+        self.by_peer
             .iter()
             .max_by_key(|(_, ids)| ids.len())
             .map(|(peer, _)| *peer)
@@ -240,19 +256,15 @@ impl<I: Instant> Lookup<I> {
     ///
     /// The caller has already established that `request_id` is not cached; a
     /// duplicate must not reach here, or the index would hold it twice.
-    pub(crate) fn record_recent(
-        &mut self,
-        request_id: u64,
-        from: NodeAddr,
-        target: NodeAddr,
-        now: I,
-    ) {
-        self.recent_requests
+    pub(crate) fn record(&mut self, seen: Seen, now: I) {
+        let Seen {
+            request_id,
+            from,
+            target,
+        } = seen;
+        self.requests
             .insert(request_id, RecentRequest::new(from, target, now));
-        self.recent_by_peer
-            .entry(from)
-            .or_default()
-            .push_back(request_id);
+        self.by_peer.entry(from).or_default().push_back(request_id);
     }
 
     /// Drop `peer`'s oldest cached entry, returning the evicted `request_id`
@@ -261,16 +273,13 @@ impl<I: Instant> Lookup<I> {
     ///
     /// Returns `None` when the peer holds nothing, which the eviction policy
     /// treats as "no room could be made" rather than as an error.
-    pub(crate) fn evict_oldest_from(
-        &mut self,
-        peer: &NodeAddr,
-    ) -> Option<(u64, Option<RecentRequest<I>>)> {
-        let ids = self.recent_by_peer.get_mut(peer)?;
+    fn evict_oldest_from(&mut self, peer: &NodeAddr) -> Option<(u64, Option<RecentRequest<I>>)> {
+        let ids = self.by_peer.get_mut(peer)?;
         let evicted = ids.pop_front()?;
         if ids.is_empty() {
-            self.recent_by_peer.remove(peer);
+            self.by_peer.remove(peer);
         }
-        let entry = self.recent_requests.remove(&evicted);
+        let entry = self.requests.remove(&evicted);
         if self.evicted.len() == EVICTED_KEPT {
             self.evicted.pop_front();
         }
@@ -290,25 +299,13 @@ impl<I: Instant> Lookup<I> {
     /// clock, so the two cannot drift apart: an id is indexed if and only if
     /// the cache still holds it, and a peer disappears from the index when
     /// its last entry does.
-    pub fn purge_recent(&mut self, now: I, expiry_ms: u64) {
-        self.recent_requests
+    pub fn purge(&mut self, now: I, expiry_ms: u64) {
+        self.requests
             .retain(|_, entry| !entry.is_expired(now, expiry_ms));
-        let recent = &self.recent_requests;
-        self.recent_by_peer.retain(|_, ids| {
+        let recent = &self.requests;
+        self.by_peer.retain(|_, ids| {
             ids.retain(|id| recent.contains_key(id));
             !ids.is_empty()
         });
-    }
-
-    /// Reset lookup backoff on topology changes. Returns the number of
-    /// entries cleared (0 if already empty) so the shell can log the reset —
-    /// observability stays out of the pure core.
-    pub fn reset_backoff(&mut self) -> usize {
-        if self.backoff.is_empty() {
-            return 0;
-        }
-        let cleared = self.backoff.entry_count();
-        self.backoff.reset_all();
-        cleared
     }
 }

@@ -300,7 +300,7 @@ impl Node {
         // A machine built at promotion, for a peer whose handshake the ACL
         // has passed; no probe is stepped here.
         let facts = NodeFacts {
-            transports: &self.transports,
+            transports: &self.runtime.transports,
             denied: false,
         };
         let mut caps = LinkCaps {
@@ -405,7 +405,7 @@ pub(super) async fn settle_link(node: &mut Node, r: &mut Run) {
         return;
     };
     let keep_outbound = cross_connection_winner(node.node_addr(), &r.peer, true);
-    if let Some(transport) = node.transports.get(&at.0) {
+    if let Some(transport) = node.runtime.transports.get(&at.0) {
         transport.settle_link(&at.1, keep_outbound).await;
     }
 }

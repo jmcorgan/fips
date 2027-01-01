@@ -21,8 +21,7 @@ The module is declared `pub` in `../lib.rs`, which re-exports its alias
     this crate by an alias: here, in
     `../utils/index.rs` (`IndexAllocator`), `../cache.rs` (`CoordCache`),
     `../noise.rs` (`HandshakeState`), `../peer/mod.rs` (`LinkProfile`)
-    and `../node/session/mod.rs` (`SessionRekey`, `SessionOutputs`,
-    `SessionOutput`);
+    and `../node/session/mod.rs` (`SessionRekey`, `SessionOutputs`);
   - defines the alias `Identity` (`Identity<OsEntropy>`), so fips-mesh
     code names it without a type parameter.
 

@@ -104,8 +104,8 @@ fn report_thread(exit: Exit, body: impl FnOnce(), tx: Option<&Sender<Exit>>) {
     }
 }
 
-/// State and runtime handles of the TUN and DNS children, held by the
-/// node's supervisor.
+/// State and runtime handles of the TUN and DNS children, held in the
+/// node's runtime.
 ///
 /// Our address, the settings, the TUN state and the ICMPv6 limiter are set
 /// when the node is built. Every other field is empty until its child
@@ -193,6 +193,9 @@ pub(crate) struct Handles {
     /// run of datagrams from one peer names its source without a lookup
     /// each.
     last: Option<(PeerKey, [u8; 16])>,
+    /// Every message from the node taken off a held link, in order.
+    #[cfg(test)]
+    pub(crate) heard: Vec<FromMesh>,
 }
 
 impl Handles {
@@ -243,6 +246,8 @@ impl Handles {
             exit_tx: None,
             settings,
             last: None,
+            #[cfg(test)]
+            heard: Vec::new(),
         }
     }
 
@@ -496,7 +501,10 @@ impl Handles {
 
     /// The next message already queued on the held link, if any.
     fn next_queued(&mut self) -> Option<FromMesh> {
-        self.link.as_mut()?.from_mesh.try_recv().ok()
+        let message = self.link.as_mut()?.from_mesh.try_recv().ok()?;
+        #[cfg(test)]
+        self.heard.push(message.clone());
+        Some(message)
     }
 
     /// Start the task that applies the node's messages from now on, unless
@@ -630,6 +638,12 @@ impl Handles {
     /// with some other seed and never attached.
     pub(crate) fn tun_address(&self) -> Result<Ipv6Address, IdentityError> {
         Ipv6Address::from_bytes(self.our_addr.octets())
+    }
+
+    /// The address of every packet the host sends to the mesh, as the node's
+    /// attach set it.
+    pub(crate) fn our_addr(&self) -> Ipv6Addr {
+        self.our_addr
     }
 
     /// Whether the TUN child is up.

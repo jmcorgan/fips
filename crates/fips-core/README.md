@@ -25,14 +25,37 @@ a user of the `fips` library names as `fips_core::...` or
   supplies the time, with `Duration` from `core::time` and two helpers
   over them, `time::deadline` and `time::backoff`;
 - the transport value types: `TransportId`, `LinkId`, `LinkDirection`,
-  `TransportAddr` and `LinkStats`. The transports themselves stay in
-  fips-mesh;
+  `TransportAddr`, `LinkStats` and `Lane`. The transports themselves stay
+  in fips-mesh;
+- `transport::framing` and `transport::stream`, what the stream transports
+  share that needs no socket: where a frame ends and which bytes start none;
+  what names a connection, how many frames may wait on one, the caps and
+  deadlines of an accepted one, and the table of a transport's connections and
+  dials, which applies them. Both are hidden from the docs, and only the
+  transports use them, never the protocol;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an
   alias over `OsEntropy`;
 - `utils::onlink::OnLinkPrefixes`, the set of this node's interface
   prefixes, and `read_suspect`. Reading the set from the system stays in
   fips-mesh, as `fips::utils::onlink::read_system`;
+- `utils::punch`, the two prefixes reserved for punch packets and the
+  test for them, which the UDP transport and the Nostr rendezvous share;
+- `utils::routable`, the address ranges a direct dial or a punch packet
+  must not be sent to, which the Nostr rendezvous and the node's
+  dial-time check share;
+- `utils::bound_log`, the latch that holds the log of a full table to two
+  lines, which the lookups and the node's held packets share;
+- `utils::counts`, the trait by which a part that only decides adds to
+  counters the host keeps, which fips-mesh implements on its registry;
+- `utils::verdict`, what such a part is told of a send it asked for;
+- the identity cache (`node::identities`), the keys the node can name its
+  destinations by and what the IPv6 adapter is told of them;
+- the path MTU of each destination (`node::path_mtus`), generic over the
+  instant type: which of the values the node learns stays, and when it goes;
+- what the node holds for a destination until its session opens
+  (`node::hold`), generic over the instant type: how much, for how long, and
+  whether the host is answered;
 - the rate limiters (`node::rate_limit`) and the stats history
   (`node::stats_history`), generic over `time::Clock`, with crate-private
   aliases over fips-mesh's `HostClock` in its `node::rate_limit` and
@@ -388,12 +411,14 @@ in any release:
   parts of `proto::lookup`, `proto::mmp` and `proto::path` other than
   the `PATH_` constants the docs show, the FMP and FSP lifecycle cores,
   the spanning tree's state and `proto::bloom::BloomState`), the
-  node's rate limiters and statistics history (`node`), the per-address
-  limiter (`proto::rate_limit`), `utils::hash` and `utils::onlink`, and
-  single items elsewhere, such as the Noise session's worker hand-outs.
-  `#[doc(hidden)]` is a convention: the compiler still lets any crate
-  use such an item, and a crate that does takes on the risk of it
-  changing.
+  node's identity cache, path MTUs, rate limiters and statistics history
+  (`node`), the per-address limiter (`proto::rate_limit`),
+  `transport::framing`, `transport::stream`, `utils::bound_log`,
+  `utils::counts`, `utils::hash`, `utils::onlink`, `utils::punch` and
+  `utils::routable`, and single items elsewhere, such as the Noise
+  session's worker hand-outs. `#[doc(hidden)]` is a convention: the
+  compiler still lets any crate use such an item, and a crate that does
+  takes on the risk of it changing.
 - Items compiled only with the `test-hooks` feature, which exists for
   fips-mesh's tests and its chaos break image. No package build enables
   it.

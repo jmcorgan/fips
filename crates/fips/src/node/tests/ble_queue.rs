@@ -138,6 +138,7 @@ async fn add_ble(tn: &mut TestNode, n: u8) -> TransportAddr {
         }
     });
     tn.node
+        .runtime
         .transports
         .insert(ble_id(), TransportHandle::Ble(transport));
     addr.to_transport_addr()
@@ -145,7 +146,7 @@ async fn add_ble(tn: &mut TestNode, n: u8) -> TransportAddr {
 
 /// `tn`'s BLE transport.
 fn ble(tn: &TestNode) -> &crate::transport::ble::DefaultBleTransport {
-    match tn.node.transports.get(&ble_id()) {
+    match tn.node.runtime.transports.get(&ble_id()) {
         Some(TransportHandle::Ble(t)) => t,
         _ => panic!("transport 2 is BLE"),
     }

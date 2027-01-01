@@ -9,6 +9,23 @@
 
 use portable_atomic::{AtomicU64, Ordering};
 
+/// What the shared loops and the dial of a proxied transport count.
+///
+/// The per-transport stats structs implement this by delegating to their shared
+/// counter base, so the code that counts does not know the concrete transport.
+pub(crate) trait ProxiedStats: Send + Sync + 'static {
+    /// Record a successful receive of `bytes` bytes.
+    fn record_recv(&self, bytes: usize);
+    /// Record a receive error.
+    fn record_recv_error(&self);
+    /// Record `bytes` actually written to the wire.
+    fn record_send(&self, bytes: usize);
+    /// Record a send error.
+    fn record_send_error(&self);
+    /// Record a successful outbound connection.
+    fn record_connection_established(&self);
+}
+
 /// Atomic counters common to every SOCKS5-proxied transport.
 pub(crate) struct ProxiedStatsBase {
     pub packets_sent: AtomicU64,

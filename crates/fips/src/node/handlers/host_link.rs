@@ -4,8 +4,8 @@
 //! node answers in line: who it is, the payload limit it last published, the
 //! replay of every per-peer limit and every routable key the adapter asked
 //! for, and the end of the replay. From then on the node pushes the
-//! node-wide limit whenever it moves, each per-peer change as the path MTU
-//! map makes it, and each key as the identity cache learns or forgets it.
+//! node-wide limit whenever it moves, and what the path MTUs and the identity
+//! cache say of each change to them, as it is made.
 //! The link ends at the teardown step that drops the packet channels.
 //!
 //! Up the link come the adapter's datagrams, each the host's packet with its
@@ -32,6 +32,7 @@ use crate::ipv6tun::tun::IPV6_MIN_MTU;
 #[cfg(test)]
 use crate::node::order::Mark;
 use crate::node::path_mtu::payload_limit;
+use crate::node::session::Toward;
 use crate::node::{Node, NodeError};
 use fips_core::identity::NodeAddr;
 
@@ -93,6 +94,18 @@ impl NodeMtuFeed {
         }
     }
 
+    /// The payload limit last published.
+    pub(crate) fn published(&self) -> u16 {
+        self.published.load(Ordering::Relaxed)
+    }
+
+    /// Record `limit` as the payload limit published, and say whether it
+    /// differs from the last one, which is when it has to be pushed.
+    pub(crate) fn publish(&self, limit: u16) -> bool {
+        // Read first: this runs per datagram, and the limit rarely moves.
+        self.published() != limit && self.published.swap(limit, Ordering::Relaxed) != limit
+    }
+
     /// Stop judging the IPv6 minimum until a TUN comes up again.
     pub(crate) fn idle_short(&self) {
         self.short.store(ShortWatch::Idle as u8, Ordering::Relaxed);
@@ -150,7 +163,7 @@ impl Node {
     /// the adapter has the whole reply before its device opens.
     pub(in crate::node) fn attach_host(&mut self) {
         mark!(Mark::Attach);
-        let request = self.supervisor.ipv6tun.attach_request();
+        let request = self.runtime.adapter.ipv6tun().attach_request();
         self.attach_with(request);
     }
 
@@ -162,7 +175,7 @@ impl Node {
     /// adapter is never attached.
     pub(in crate::node) fn check_attach(&self) -> Result<(), NodeError> {
         mark!(Mark::CheckAttach);
-        let request = self.supervisor.ipv6tun.attach_request();
+        let request = self.runtime.adapter.ipv6tun().attach_request();
         granted(&request, &self.config().node.native_api.effective_grants())
     }
 
@@ -183,65 +196,64 @@ impl Node {
             Mark::Part("attached message"),
             host_link.send(FromMesh::Attached {
                 node: PeerKey::from_xonly(&self.identity().pubkey()),
-                payload_limit: self.node_mtu.published.load(Ordering::Relaxed),
+                payload_limit: self.runtime.adapter.mtu().published(),
             })
         );
         if feeds.path_mtu {
             ordered!(
                 Mark::Part("path MTU feed"),
-                self.path_mtu_lookup.attach(host_link.clone())
+                for news in self.path_mtus.attach() {
+                    host_link.send(news.into());
+                }
             );
         }
         if feeds.identity {
             // A session that holds its peer's key answers for the cache, so
             // the adapter is told of those keys too.
-            let held: Vec<_> = self
-                .sessions
-                .iter()
-                .filter_map(|(addr, entry)| entry.key().map(|key| (key, *addr)))
-                .collect();
+            let known = self.sessions.known();
+            let held: Vec<_> = known.map(|(addr, key)| (key, addr)).collect();
             ordered!(
                 Mark::Part("identity feed"),
-                self.identity_cache.attach(host_link.clone(), held)
+                for news in self.identity_cache.attach(held) {
+                    host_link.send(news.into());
+                }
             );
         }
         ordered!(
             Mark::Part("synced message"),
             host_link.send(FromMesh::Synced)
         );
-        ordered!(Mark::Part("node's ends held"), {
-            self.supervisor.host_link = Some(host_link);
-            self.supervisor.datagram_rx = Some(datagrams);
-            self.supervisor.learned_rx = Some(learned);
-        });
+        ordered!(
+            Mark::Part("node's ends held"),
+            self.runtime.adapter.link(host_link, datagrams, learned)
+        );
         ordered!(
             Mark::Part("adapter attached"),
-            self.supervisor.ipv6tun.attached(mesh_link, feeds)
+            self.runtime
+                .adapter
+                .ipv6tun_mut()
+                .attached(mesh_link, feeds)
         );
     }
 
     /// End the link and wait for the adapter to apply what was still queued
-    /// on it: its receiver closes once both senders go.
+    /// on it: its receiver closes once the sender goes.
     pub(in crate::node) async fn detach_host(&mut self) {
         mark!(Mark::Detach {
-            packets_gone: self.supervisor.packet_tx.is_none() && self.packet_rx.is_none(),
+            packets_gone: self.runtime.inlets.packets_gone(),
         });
-        ordered!(Mark::Part("node's ends dropped"), {
-            self.supervisor.host_link = None;
-            self.supervisor.datagram_rx = None;
-            self.supervisor.learned_rx = None;
-        });
+        ordered!(
+            Mark::Part("node's ends dropped"),
+            self.runtime.adapter.unlink()
+        );
         ordered!(
             Mark::Part("identity feed ended"),
             self.identity_cache.detach()
         );
-        ordered!(
-            Mark::Part("path MTU feed ended"),
-            self.path_mtu_lookup.detach()
-        );
+        ordered!(Mark::Part("path MTU feed ended"), self.path_mtus.detach());
         ordered!(
             Mark::Part("adapter detached"),
-            self.supervisor.ipv6tun.detached().await
+            self.runtime.adapter.ipv6tun_mut().detached().await
         );
     }
 
@@ -253,15 +265,7 @@ impl Node {
     /// change was seen.
     pub(in crate::node) fn publish_mtu(&self) -> u16 {
         let limit = self.native_max_payload();
-        // Read first: this runs per datagram, and the limit rarely moves.
-        if self.node_mtu.published.load(Ordering::Relaxed) != limit
-            && self.node_mtu.published.swap(limit, Ordering::Relaxed) != limit
-            && let Some(host_link) = &self.supervisor.host_link
-        {
-            host_link.send(FromMesh::NodeMtu {
-                payload_limit: limit,
-            });
-        }
+        self.runtime.adapter.publish(limit);
         limit
     }
 }
@@ -282,25 +286,6 @@ pub(in crate::node) fn path_refusal(len: usize, path_mtu: u16, limit: u16) -> Op
 /// without a path MTU.
 pub(in crate::node) fn sent_limit(limit: u16, path_mtu: Option<u16>) -> u16 {
     path_mtu.map_or(limit, |mtu| limit.min(payload_limit(mtu)))
-}
-
-/// What a host datagram's destination session is, read once for the checks
-/// and the send.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::node) enum Toward {
-    /// An established session, with the path MTU its MMP has learned, if it
-    /// runs MMP.
-    Established {
-        /// The session's current path MTU.
-        path_mtu: Option<u16>,
-    },
-    /// A session still being set up.
-    Opening {
-        /// Whether this node initiated it.
-        initiating: bool,
-    },
-    /// No session.
-    Absent,
 }
 
 impl Node {
@@ -338,7 +323,7 @@ impl Node {
             return;
         };
 
-        let toward = self.toward(&dest_addr);
+        let toward = self.sessions.toward(&dest_addr);
 
         // The path MTU an established session has learned. The first
         // oversized packet is forwarded normally and triggers the
@@ -362,19 +347,6 @@ impl Node {
 
         self.send_outbound(dest_addr, dest_pubkey, peer, payload, limit, toward)
             .await;
-    }
-
-    /// What the session toward `dest_addr` is, for one host datagram.
-    fn toward(&self, dest_addr: &NodeAddr) -> Toward {
-        match self.sessions.get(dest_addr) {
-            Some(entry) if entry.is_established() => Toward::Established {
-                path_mtu: entry.mmp().map(|mmp| mmp.path_mtu.current_mtu()),
-            },
-            Some(entry) => Toward::Opening {
-                initiating: entry.is_initiating(),
-            },
-            None => Toward::Absent,
-        }
     }
 
     /// Our own mesh address, the one the attach gives the adapter and the
@@ -403,28 +375,6 @@ impl Node {
         self.lookup_by_fips_prefix(&prefix)
     }
 
-    /// Tell the adapter to forget each key the node can no longer route to.
-    /// Called on every tick.
-    pub(in crate::node) fn sweep_identities(&mut self) {
-        let sessions = &self.sessions;
-        self.identity_cache.sweep(|addr, key| {
-            sessions
-                .get(addr)
-                .and_then(|entry| entry.key())
-                .map(|k| PeerKey::from_xonly(&k))
-                == Some(*key)
-        });
-        #[cfg(debug_assertions)]
-        for (addr, entry) in &self.sessions {
-            if let Some(key) = entry.key() {
-                debug_assert!(
-                    self.identity_cache.told(&PeerKey::from_xonly(&key)),
-                    "the session to {addr} holds a key the adapter was never told of"
-                );
-            }
-        }
-    }
-
     /// Forward one IPv6 packet from the host as the adapter would, for tests
     /// written against the TUN path: run the adapter's host half on it, then
     /// handle the datagram it produces in line. A node no start has attached
@@ -433,7 +383,7 @@ impl Node {
     /// adapter cannot name is judged by the limit the node carries now.
     #[cfg(test)]
     pub(in crate::node) async fn handle_tun_outbound(&mut self, ipv6_packet: Vec<u8>) {
-        if !self.supervisor.ipv6tun.is_attached() {
+        if !self.runtime.adapter.ipv6tun().is_attached() {
             self.attach_with(Attach {
                 port: Some(link::IPV6_PORT),
                 feeds: link::Feeds {
@@ -443,7 +393,7 @@ impl Node {
             });
         }
         self.publish_mtu();
-        if let Some(datagram) = self.supervisor.ipv6tun.outbound(&ipv6_packet) {
+        if let Some(datagram) = self.runtime.adapter.ipv6tun_mut().outbound(&ipv6_packet) {
             self.handle_datagram(datagram).await;
         }
     }

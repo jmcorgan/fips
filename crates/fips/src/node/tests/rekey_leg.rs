@@ -229,7 +229,7 @@ async fn every_leg_exit_releases_its_lease() {
 
         let stranger = Identity::generate();
         let dir = tempfile::tempdir().unwrap();
-        nodes[b].node.peer_acl = crate::node::acl::PeerAclReloader::with_paths(
+        nodes[b].node.runtime.acl = crate::node::acl::PeerAclReloader::with_paths(
             dir.path().join("peers.allow"),
             dir.path().join("peers.deny"),
         );

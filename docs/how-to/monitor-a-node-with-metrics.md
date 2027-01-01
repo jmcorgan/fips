@@ -45,7 +45,8 @@ first:
 | Reading | What it means | Next step |
 | ------- | ------------- | --------- |
 | `fipsctl` exits `1` | The daemon is stopped or still starting, or you may not use the socket. The error is on stderr | The service manager's status, then [the log](manage-daemon-logs.md) |
-| `state` is `degraded` | Something configured is missing or has failed | [Find out why a node is degraded](diagnose-reachability.md#find-out-why-a-node-is-degraded) |
+| `state` is `degraded` | Something configured is missing or has failed | [Find out why a node is degraded or faulted](diagnose-reachability.md#find-out-why-a-node-is-degraded-or-faulted) |
+| `state` is `faulted` | Every transport has stopped listening, so no new session can come in | The same section: keep the log, then restart the daemon |
 | `tun_state` is not `active`, on a node with `tun.enabled: true` | The node has no IPv6 adapter | [troubleshoot-tun.md](troubleshoot-tun.md) |
 | `peer_count` is below what the node should have | Links are down | [diagnose-reachability.md](diagnose-reachability.md) |
 | `lag_ms` keeps growing | The daemon's main loop has stalled. It publishes once a second, so up to about 1000 is normal | Keep the log, then restart the daemon |

@@ -1,32 +1,27 @@
 # crates/fips-core/src/proto/fsp
 
 The FIPS Session Protocol: end-to-end sessions between two nodes over
-any number of hops. This module holds the session wire codec, the
-stateless coordinate and path-MTU decisions and the transforms applied to
-session data, and in `rekey/` the session's profile of the shared rekey
-machine. The fips-mesh crate's `node::session` keeps the session table, and
-each session's first handshake and keys live in a rekey machine on that
-profile; outside `rekey/` this module has no cryptography.
+any number of hops. This module holds the session wire codec, what a
+report of a broken path does to a destination's coordinates, and in `rekey/`
+the session's profile of the shared rekey machine. The fips-mesh crate's
+`node::session` keeps the session table, and each session's first
+handshake and keys live in a rekey machine on that profile; outside
+`rekey/` this module has no cryptography. What a session does about a routing
+signal, and who may open one, is decided by that session table. The path MTU of
+a destination is `node::path_mtus`'s, and what waits for its session is
+`node::hold`'s.
 
 ## Files
 
-- `mod.rs`: declares the files and re-exports their public items.
-  `core` is private, and its items are reached through re-exports.
-  `quorum` and the re-exports of `core` are `#[doc(hidden)]`: a driver
-  steps them, but their shape may still change, so they are outside the
-  crate's semver promise. `wire` and its re-exports, `SessionFlags`
-  among them, are documented.
-- `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: the
-  coordinate and path-MTU reactions, and the MTU clamp and bounded queue
-  transforms. Marking a delivered IPv6 packet Congestion Experienced is the
-  IPv6 adapter's, in fips-mesh's `ipv6tun::inbound`. The first
-  handshake, with its resends and the decision between crossing
-  handshakes, and every rekey, with its handshake messages, cutovers and
-  drains, are the rekey machine's.
-- `quorum.rs`: `LinkQuorum<I>`, the distinct-link count that must report
-  a broken path before verified coordinates are demoted, inside a window
-  measured on instants of the caller's monotonic clock (the same instant
-  type as the coordinate cache), and `QUORUM_LINKS`, that link count.
+- `mod.rs`: declares the files and re-exports the public items of `wire`.
+  `quorum` is `#[doc(hidden)]`: a driver steps it, but its shape may still
+  change, so it is outside the crate's semver promise. `wire` and its
+  re-exports, `SessionFlags` among them, are documented.
+- `quorum.rs`: `LinkQuorum<I>`, which decides what a `PathBroken` does to
+  the cached coordinates of its destination (`broken`, a `Broken`): unverified
+  ones go, and verified ones are demoted once `QUORUM_LINKS` distinct links
+  have reported inside a window measured on instants of the caller's
+  monotonic clock (the same instant type as the coordinate cache).
 - `rekey/`: the session's profile of the shared rekey machine
   (`proto::rekey`) over Noise XX. Hidden from the docs; fips-mesh's
   session table holds one machine per session, from its first handshake.
@@ -48,8 +43,7 @@ profile; outside `rekey/` this module has no cryptography.
   handshake and its key rotation are run by the shared machine one level
   up, `proto/rekey/`, which holds keys and takes a clock's instants; the
   session profile that
-  binds it to Noise XX sits in `rekey/` here with the same exemption, and
-  `core.rs` keeps the rule.
+  binds it to Noise XX sits in `rekey/` here with the same exemption.
 - **The session wire is protocol** and does not change on the deployed
   lines.
 - **The shared decoders stay lenient.** A transit reads the coordinates

@@ -179,9 +179,8 @@ pub(crate) struct MeshLink {
 
 /// The node's end of the link: the sender of everything the adapter receives.
 ///
-/// Dropping every clone ends the link; the adapter then sees its receiver
-/// close.
-#[derive(Clone)]
+/// There is one, and dropping it ends the link; the adapter then sees its
+/// receiver close.
 pub(crate) struct HostLink {
     /// Messages to the adapter.
     pub(crate) to_host: UnboundedSender<FromMesh>,

@@ -1,6 +1,6 @@
 //! Mesh lookup protocol rate limiting and backoff.
 //!
-//! Two complementary mechanisms:
+//! Three complementary mechanisms:
 //!
 //! - **`LookupBackoff`** (originator-side, optional): Exponential
 //!   suppression of fresh lookups after the per-attempt sequence in
@@ -18,6 +18,9 @@
 //!   misbehaving nodes generating fresh request_ids at high rate. Bounded at
 //!   [`MAX_FORWARD_ENTRIES`]; at the bound the peer holding the most entries
 //!   loses its oldest.
+//!
+//! - **`LookupSignRateLimiter`** (target-side): Token bucket per link peer for
+//!   the signatures this node's answers cost.
 
 use crate::identity::NodeAddr;
 use crate::time::{Instant, backoff, deadline};
@@ -47,7 +50,7 @@ const DEFAULT_BACKOFF_MAX_SECS: u64 = 0;
 /// The legitimate load is the number of distinct targets that failed within
 /// one backoff window plus one cap interval, which an ordinary node does not
 /// approach; the value has no measured basis and matches
-/// [`MAX_RECENT_LOOKUP_REQUESTS`]. At roughly 80 to 100 bytes an entry with
+/// `MAX_RECENT_LOOKUP_REQUESTS`. At roughly 80 to 100 bytes an entry with
 /// its expiry index (estimated) the table stays under about 400 KB. A sender
 /// that fails more targets than this only evicts the entries nearest expiry,
 /// and eviction fails open: an evicted target can only be retried sooner.
@@ -71,7 +74,7 @@ pub struct LookupBackoff<I> {
     base_ms: u64,
     /// Maximum backoff cap in milliseconds.
     max_ms: u64,
-    /// Entries evicted at the bound since the shell last took the count.
+    /// Entries evicted at the bound since the count was last taken.
     evicted: u64,
 }
 
@@ -304,7 +307,7 @@ pub struct LookupForwardRateLimiter<I> {
     min_interval_ms: u64,
     next_seq: u64,
     last_sweep: Option<I>,
-    /// Entries evicted at the bound since the shell last took the count.
+    /// Entries evicted at the bound since the count was last taken.
     evicted: u64,
 }
 
@@ -366,8 +369,8 @@ impl<I: Instant> LookupForwardRateLimiter<I> {
     ///
     /// The per-record purge only reaches the recording peer's own queue;
     /// this is what clears entries of peers that have gone quiet. The rebuild
-    /// keeps the index level with the map, as the dedup cache's
-    /// `purge_recent` does: an element survives only if its entry does.
+    /// keeps the index level with the map, as the dedup cache's `purge` does:
+    /// an element survives only if its entry does.
     ///
     /// An instant before the last sweep, which a monotonic clock does not
     /// give, makes a sweep due at once. Entries stamped after it would read
@@ -511,3 +514,114 @@ impl<I: Instant> Default for LookupForwardRateLimiter<I> {
         Self::new()
     }
 }
+
+// ============================================================================
+// Target-side: Lookup Signing Budget
+// ============================================================================
+
+/// Signatures one link peer may buy in a burst before the refill paces it.
+///
+/// Sized for the case that actually produces a burst: a topology change
+/// invalidates correspondents' cached coordinates for this node and they all
+/// look this node up at once, through whichever few link peers lead here,
+/// each retrying on the `node.lookup.attempt_timeouts_secs` ladder. Lowering
+/// this makes a genuinely popular node intermittently unresolvable, which is
+/// the same symptom as the flood it defends against; raising it raises the
+/// worst-case signing burst one neighbour can force.
+const DEFAULT_SIGN_BURST: f64 = 256.0;
+
+/// Sustained signatures per second per link peer.
+///
+/// At the default eight or so link peers this caps the node near 256
+/// signatures per second in the sustained case. The real cost of one
+/// `Identity::sign` on this codebase has not been measured, so this number
+/// is a bound rather than a tuned value; it is the one line to change if a
+/// measurement says otherwise.
+const DEFAULT_SIGN_RATE: f64 = 32.0;
+
+/// Maximum age of an idle bucket before cleanup.
+const SIGN_MAX_AGE: Duration = Duration::from_secs(300);
+
+/// Token bucket per link peer for lookups this node answers about itself.
+///
+/// A min-interval limiter is the wrong shape here: a popular node receives
+/// legitimate bursts of lookups for itself through the few link peers that
+/// lead to it, and a min interval refuses all but the first of each burst.
+/// A bucket absorbs the burst and paces the sustained rate.
+pub struct LookupSignRateLimiter<I> {
+    buckets: BTreeMap<NodeAddr, SignBucket<I>>,
+    burst: f64,
+    rate: f64,
+}
+
+struct SignBucket<I> {
+    /// Tokens remaining, at most `burst`.
+    tokens: f64,
+    /// When `tokens` was last refilled.
+    updated: I,
+}
+
+impl<I: Instant> LookupSignRateLimiter<I> {
+    /// Create with default burst and refill rate.
+    pub fn new() -> Self {
+        Self::with_params(DEFAULT_SIGN_BURST, DEFAULT_SIGN_RATE)
+    }
+
+    /// Create with a custom burst and refill rate.
+    pub fn with_params(burst: f64, rate: f64) -> Self {
+        Self {
+            buckets: BTreeMap::new(),
+            burst,
+            rate,
+        }
+    }
+
+    /// Spend one token for `from` at `now`, or report that its budget is
+    /// exhausted.
+    ///
+    /// Returns true when the signature may be produced. A zero burst is
+    /// read as "unlimited" rather than "refuse everything", so a
+    /// misconfiguration cannot make this node unresolvable.
+    pub fn should_sign(&mut self, from: &NodeAddr, now: I) -> bool {
+        if self.burst <= 0.0 {
+            return true;
+        }
+        let burst = self.burst;
+        let rate = self.rate;
+        let bucket = self.buckets.entry(*from).or_insert(SignBucket {
+            tokens: burst,
+            updated: now,
+        });
+        let elapsed = now.saturating_duration_since(bucket.updated).as_secs_f64();
+        bucket.tokens = (bucket.tokens + elapsed * rate).min(burst);
+        bucket.updated = now;
+        if bucket.tokens < 1.0 {
+            return false;
+        }
+        bucket.tokens -= 1.0;
+        self.cleanup(now);
+        true
+    }
+
+    /// Drop buckets untouched for longer than [`SIGN_MAX_AGE`]; a full
+    /// bucket carries no state worth keeping.
+    fn cleanup(&mut self, now: I) {
+        self.buckets
+            .retain(|_, b| now.saturating_duration_since(b.updated) < SIGN_MAX_AGE);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.buckets.len()
+    }
+}
+
+impl<I: Instant> Default for LookupSignRateLimiter<I> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/limits_sign.rs"]
+mod sign_limiter_tests;

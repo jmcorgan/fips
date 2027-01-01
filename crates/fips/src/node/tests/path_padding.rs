@@ -42,6 +42,7 @@ async fn udp_on(tn: &mut TestNode, mtu: u16) -> (TransportAddr, PacketRx) {
             .to_string(),
     );
     tn.node
+        .runtime
         .transports
         .insert(udp_id(), TransportHandle::Udp(udp));
     (addr, rx)
@@ -130,7 +131,7 @@ async fn prove(b_mtu: u16) -> (Vec<PathState>, Option<usize>, u64) {
         settle(&mut nodes, &mut udp).await;
         note(&nodes, &mut seen);
     }
-    let sent = match nodes[0].node.transports.get(&udp_id()) {
+    let sent = match nodes[0].node.runtime.transports.get(&udp_id()) {
         Some(TransportHandle::Udp(t)) => t.stats().snapshot().packets_sent,
         _ => 0,
     };

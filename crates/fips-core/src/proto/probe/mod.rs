@@ -1,9 +1,10 @@
 //! Sans-IO diagnostic-probe state.
 //!
 //! Pure, runtime-agnostic decisions for the `probe` diagnostic: a four-stage
-//! machine (resolve, path, session, rtt) driven one step per rx-loop tick. The
-//! async adapter lives in `node::handlers::probe`; the control-socket
-//! projection lives in `control::probe`.
+//! machine (resolve, path, session, rtt) driven one step per rx-loop tick.
+//! fips-mesh steps it in `node::probes` and carries its actions out in
+//! `node::handlers::probe`; the control-socket projection lives in
+//! `control::probe`.
 //!
 //! - `core.rs` — the [`Probe`] stage machine, its [`Observation`] input and
 //!   [`ProbeAction`] output, and the pure [`describe_path`] LCA arithmetic.

@@ -5,9 +5,8 @@
 //! sender admits (up to the configured MTU) must be delivered whatever the
 //! connection's `TCP_MAXSEG`. Each test clamps the MSS with `TCP_MAXSEG` on a
 //! raw socket on the far side, then checks that a frame above the clamp but
-//! within the configured MTU is delivered without a receive error, on each of
-//! the three ways a connection is set up: accepted, dialled by
-//! connect-on-send, and dialled in the background.
+//! within the configured MTU is delivered without a receive error, on both ways
+//! a connection is set up: accepted, and dialled in the background.
 //!
 //! Linux only: elsewhere the transport never reads the MSS.
 
@@ -104,10 +103,11 @@ async fn deliver(
 /// The per-connection value read from `TCP_MAXSEG` at setup, for the only
 /// pooled connection. Asserting it is below the frame under test shows the
 /// clamp took effect, so the test is not passing on an unclamped link.
-async fn pooled_mss(t: &TcpTransport) -> u16 {
-    let pool = t.pool.lock().await;
-    assert_eq!(pool.len(), 1, "expected exactly one pooled connection");
-    pool.values().next().unwrap().mtu
+fn pooled_mss(t: &TcpTransport) -> u16 {
+    let shared = t.pool.lock();
+    let keys: Vec<_> = shared.table().keys().collect();
+    assert_eq!(keys.len(), 1, "expected exactly one pooled connection");
+    shared.find(&keys[0].remote).unwrap().mtu
 }
 
 /// Send a small frame, then a frame above the clamped MSS but within the
@@ -122,7 +122,7 @@ async fn assert_delivers(
         (true, 0),
         "control: a frame below the clamp is delivered"
     );
-    let mss_mtu = pooled_mss(t).await;
+    let mss_mtu = pooled_mss(t);
     assert!(
         mss_mtu < CONFIGURED_MTU,
         "precondition: the clamp must hold the connection's MSS below the MTU, read {mss_mtu}"
@@ -153,7 +153,7 @@ async fn test_tcp_frame_larger_than_the_local_mss_but_within_the_configured_mtu_
     drop(unclamped);
     assert!(
         wait_until(
-            || t.pool.try_lock().is_ok_and(|p| p.is_empty()),
+            || t.pool.lock().table().total() == 0,
             Duration::from_secs(2)
         )
         .await,
@@ -162,25 +162,6 @@ async fn test_tcp_frame_larger_than_the_local_mss_but_within_the_configured_mtu_
 
     let mut clamped = raw_client(addr, Some(CLAMPED_MSS));
     assert_delivers(&t, &mut rx, &mut clamped).await;
-
-    t.stop_async().await.unwrap();
-}
-
-#[tokio::test]
-async fn test_tcp_frame_larger_than_the_local_mss_is_delivered_on_a_connect_on_send_connection() {
-    let (tx, mut rx) = packet_channel(10);
-    let mut t = TcpTransport::new(TransportId::new(1), None, outbound_config(), tx);
-    t.start_async().await.unwrap();
-    let (listener, addr) = clamped_listener(CLAMPED_MSS);
-    let remote = TransportAddr::from_string(&addr.to_string());
-
-    // No connection exists, so this send dials.
-    t.send_async(&remote, &frame(64)).await.unwrap();
-    let (mut far, _) = timeout(Duration::from_secs(2), listener.accept())
-        .await
-        .expect("the transport dials the listener")
-        .unwrap();
-    assert_delivers(&t, &mut rx, &mut far).await;
 
     t.stop_async().await.unwrap();
 }

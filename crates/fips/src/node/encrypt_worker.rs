@@ -45,11 +45,6 @@
 //! cost dominates; on a real NIC (or `--network=host` benches) the
 //! single skb walk through the TX stack lands the expected win.
 
-// On Windows nothing inside this module is called (the pool isn't
-// spawned by `Node::start` in `lifecycle/mod.rs`). Silence the cascade of
-// dead-code warnings rather than gate every function individually.
-#![cfg_attr(not(unix), allow(dead_code))]
-
 use crate::node::handlers::path::SendReport;
 use crate::node::unsent::UnsentNote;
 #[cfg(test)]
@@ -2271,7 +2266,7 @@ mod unix_tests {
     }
 
     /// End-to-end round-trip for the pipelined FSP+FMP wire layout
-    /// that `try_send_session_data_pipelined` builds.
+    /// that `send_by_worker` builds.
     ///
     /// The pipelined send path hand-rolls the byte offsets for both
     /// AEAD seals: the inner FSP seal keys off `fsp_aad_offset` /
@@ -2287,7 +2282,7 @@ mod unix_tests {
     /// (`EncryptedHeader::parse`, `SessionDatagramRef::decode`)
     /// expect.
     ///
-    /// This test mirrors session.rs::try_send_session_data_pipelined
+    /// This test mirrors session/send.rs::send_by_worker
     /// (no coords, common established-session path), runs the worker's
     /// real seal + send via `flush_direct_batch_sync`, then decodes
     /// the resulting wire packet using only canonical decoders. Any
@@ -2332,7 +2327,7 @@ mod unix_tests {
             let fsp_flags: u8 = 0;
             let fsp_plaintext = b"pipelined-send wire-layout round-trip plaintext".to_vec();
 
-            // Encoder geometry mirrors session.rs::try_send_session_data_pipelined
+            // Encoder geometry mirrors session/send.rs::send_by_worker
             // (no coords, the typical established-session path).
             let link_plaintext_len =
                 SESSION_DATAGRAM_HEADER_SIZE + FSP_HEADER_SIZE + fsp_plaintext.len();

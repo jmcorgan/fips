@@ -5,7 +5,7 @@
 //! same target from the same link peer again until the forward interval has
 //! passed (`LookupForwardRateLimiter`). The originator sends the next attempt
 //! on the first tick at which the current rung has elapsed since the last
-//! attempt (`poll_pending`), so attempt 2 leaves from `rung` to `rung + tick`
+//! attempt (`Lookups::tick`), so attempt 2 leaves from `rung` to `rung + tick`
 //! after attempt 1, which is sent off the tick when traffic asks for it. Each
 //! rung that comes before another attempt must therefore be long enough for
 //! the retry to clear that limit at every transit that carried the attempt

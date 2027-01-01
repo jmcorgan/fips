@@ -276,3 +276,34 @@ fn test_payload_len_in_msg3() {
     // payload_len = sender_idx(4) + receiver_idx(4) + noise_msg3(73) = 81
     assert_eq!(prefix.payload_len, 81);
 }
+
+/// The phase says how long each frame is that the builders make.
+#[test]
+fn frame_size_matches_what_the_builders_emit_and_knows_no_other_phase() {
+    let index = SessionIndex::new(1);
+    let msg1 = build_msg1(index, &[0; HANDSHAKE_MSG1_SIZE]);
+    let msg2 = build_msg2(index, index, &[0; HANDSHAKE_MSG2_SIZE]);
+    let msg3 = build_msg3(index, index, &[0; HANDSHAKE_MSG3_SIZE]);
+    let header = build_established_header(index, 0, 0, 0);
+    let empty = build_encrypted(&header, &[0; TAG_SIZE]);
+    for (frame, size) in [
+        (&msg1, FrameSize::Exactly(41)),
+        (&msg2, FrameSize::AtLeast(118)),
+        (&msg3, FrameSize::AtLeast(85)),
+        (&empty, FrameSize::AtLeast(32)),
+    ] {
+        let phase = frame[0] & 0x0F;
+        assert_eq!(frame_size(phase), size, "defect: the size of phase {phase}");
+        let (FrameSize::Exactly(n) | FrameSize::AtLeast(n)) = size else {
+            unreachable!("a known size")
+        };
+        assert_eq!(frame.len(), n, "defect: a built frame of phase {phase}");
+    }
+    for phase in 0x4..=0xF {
+        assert_eq!(
+            frame_size(phase),
+            FrameSize::Unknown,
+            "defect: a size for phase {phase}, which is no frame"
+        );
+    }
+}

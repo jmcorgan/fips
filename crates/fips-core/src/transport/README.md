@@ -1,29 +1,45 @@
 # crates/fips-core/src/transport
 
 The transport value types: the identifiers, address and statistics that
-a transport and the protocol cores both name. Nothing here sends or
+a transport and the protocol cores both name. Beside them, in modules of
+their own, what the transports decide without a socket, so that each host's
+transports decide it the same way. Nothing here sends or
 receives; the transports themselves (UDP, TCP, Ethernet, BLE, Tor and
 the rest) own sockets and devices and stay in fips-mesh.
 
 The fips-mesh crate and its library users name these types by their paths
-here, `fips_core::transport::...`; fips-mesh re-exports none of them. The
-protocol cores in `proto/` import them from here too.
+here, `fips_core::transport::...`; fips-mesh re-exports none of them but
+`Lane`. The protocol cores in `proto/` import them from here too.
 
 ## Files
 
-- `mod.rs`: declares `types` and re-exports its five public types.
+- `mod.rs`: declares the modules and re-exports the six public types of
+  `types`, and nothing else.
+- `framing.rs`: where a frame on a byte stream ends. `remaining` answers from
+  the frame's first four bytes, or refuses them with a `FrameError`;
+  `RECV_CEILING` is the largest frame a stream transport accepts. The size of
+  each kind of frame is the wire module's (`proto::fmp::wire::frame_size`).
+  TCP, Tor, Nym and BLE in fips-mesh read by it. Hidden from the docs.
 - `types.rs`: `TransportId` (one transport instance), `LinkId` (one
   link), `LinkDirection` (who opened it), `TransportAddr` (an opaque
-  address in the transport's own form) and `LinkStats` (a link's
-  counters). `TransportAddr::from_socket_addr` is here too.
+  address in the transport's own form), `LinkStats` (a link's
+  counters) and `Lane` (which of a connection's send queues a frame joins).
+  `TransportAddr::from_socket_addr` is here too.
   `LinkStats`'s `update_rtt` and `time_since_recv`, the hooks through
   which a driver maintains a link's statistics, are `pub` and
   `#[doc(hidden)]`, outside the semver promise.
-- `tests/`: the unit tests for `types.rs`; its README describes it.
+- `stream/`: what a transport that keeps a connection for each peer decides:
+  connection keys, queue depths, inbound caps and deadlines, and the table of its
+  connections. Hidden from the docs. Its README describes it.
+- `tests/`: the unit tests; its README describes it.
 
 ## Invariants
 
-- **Value types only.** No sockets, no clocks and no I/O. A helper that
+- **One direction.** A module here may use the rest of the crate. The rest of
+  the crate names only the types `mod.rs` re-exports from `types`, never a
+  module here: the protocol does not know how a transport works. A test in
+  `../tests/scan.rs` reads the crate's sources and fails on any other path.
+- **No I/O.** No sockets, no clocks and no async code. A helper that
   needs the operating system, such as resolving a host name or reading a
   socket's local address, stays in fips-mesh's `transport` module.
 - **`from_socket_addr` does not allocate for formatting.** It writes the

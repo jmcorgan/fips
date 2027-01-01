@@ -187,6 +187,16 @@ impl<P: Profile, C: Clock> Rekey<P, C> {
         self.mem.damp.is_some_and(|until| now < until)
     }
 
+    /// Let the current epoch seal no more frames than it has, as one whose
+    /// counters are spent. The next poll ends the session, as it would there.
+    #[doc(hidden)]
+    pub fn spend_counters(&mut self) {
+        if let Some(cur) = self.cur.as_ref() {
+            use super::profile::SessionKeys;
+            self.params.cfg.hard = cur.session.sent();
+        }
+    }
+
     /// Record `epoch` as the peer's startup epoch, standing up a peer whose
     /// next handshake shows another one as restarted.
     #[doc(hidden)]

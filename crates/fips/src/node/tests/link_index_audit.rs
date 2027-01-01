@@ -31,7 +31,7 @@ use super::*;
 pub(super) fn audit(node: &Node, step: &str) {
     crate::node::settle::audit::index(node, step);
     #[cfg(unix)]
-    if node.supervisor.decrypt_workers.is_some() {
+    if node.runtime.pools.decrypt().is_some() {
         for peer in node.peers.values() {
             let current = peer.our_index().unwrap().as_u32();
             assert!(
@@ -48,15 +48,15 @@ pub(super) fn audit(node: &Node, step: &str) {
 /// the new session only through this when a worker holds that session.
 async fn worker_frames(tn: &mut TestNode) {
     #[cfg(unix)]
-    if tn.node.supervisor.decrypt_workers.is_some()
-        && let Some(mut rx) = tn.node.decrypt_fallback_rx.take()
+    if tn.node.runtime.pools.decrypt().is_some()
+        && let Some(mut rx) = tn.node.runtime.pools.take_events()
     {
         while let Ok(Some(event)) =
             tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await
         {
             tn.node.process_decrypt_worker_event(event).await;
         }
-        tn.node.decrypt_fallback_rx = Some(rx);
+        tn.node.runtime.pools.return_events(rx);
     }
     #[cfg(not(unix))]
     let _ = tn;
@@ -87,7 +87,10 @@ async fn steps(workers: bool) {
     if workers {
         use crate::node::decrypt_worker::DecryptWorkerPool;
         for tn in nodes.iter_mut() {
-            tn.node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+            tn.node
+                .runtime
+                .pools
+                .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
         }
     }
     #[cfg(not(unix))]

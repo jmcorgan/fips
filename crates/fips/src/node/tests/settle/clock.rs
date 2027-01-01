@@ -189,7 +189,7 @@ async fn pending_inbound_leg_holding_its_msg2() -> (Node, LinkId) {
     let mut node = make_node_with(with_path(Config::new(), false));
     let initiator = make_node_with(with_path(Config::new(), false));
     let transport_id = TransportId::new(1);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     let config = EthernetConfig {
         interface: "fips-absent-x0".to_string(),
         ethertype: None,
@@ -209,7 +209,8 @@ async fn pending_inbound_leg_holding_its_msg2() -> (Node, LinkId) {
     eth.start_async()
         .await
         .expect("precondition: an absent interface is not a start failure");
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Ethernet(eth));
 
     let target = PeerIdentity::from_pubkey_full(node.identity().pubkey_full());

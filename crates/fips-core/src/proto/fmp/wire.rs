@@ -488,6 +488,38 @@ pub const FLAG_KEY_EPOCH: u8 = 0x01;
 /// Congestion Experienced echo flag.
 pub const FLAG_CE: u8 = 0x02;
 
+/// How long a frame is on the wire, as far as its phase alone tells.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSize {
+    /// Exactly this many bytes.
+    Exactly(usize),
+    /// This many bytes or more; the frame's `payload_len` tells how many.
+    AtLeast(usize),
+    /// No frame of this phase exists.
+    Unknown,
+}
+
+/// The size of a frame of `phase`, prefix included.
+///
+/// A reader of a stream needs it before it has the frame: with `payload_len` it
+/// says where the frame ends, and a handshake message of a wrong size is no
+/// frame. msg2 and msg3 carry a negotiation payload, so they only have a least
+/// size. In a handshake message `payload_len` counts everything after the
+/// prefix; in an established frame it leaves out the rest of the header and the
+/// AEAD tag.
+#[doc(hidden)]
+#[inline]
+pub fn frame_size(phase: u8) -> FrameSize {
+    match phase {
+        PHASE_ESTABLISHED => FrameSize::AtLeast(ENCRYPTED_MIN_SIZE),
+        PHASE_MSG1 => FrameSize::Exactly(MSG1_WIRE_SIZE),
+        PHASE_MSG2 => FrameSize::AtLeast(MSG2_WIRE_SIZE),
+        PHASE_MSG3 => FrameSize::AtLeast(MSG3_WIRE_SIZE),
+        _ => FrameSize::Unknown,
+    }
+}
+
 // ============================================================================
 // Common Prefix
 // ============================================================================

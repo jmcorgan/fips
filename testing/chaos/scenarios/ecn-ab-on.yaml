@@ -7,7 +7,7 @@
 #   - Ingress policing at 1000 kbps: unlike HTB (which paces smoothly),
 #     the ingress policer *drops* excess inbound packets at the kernel
 #     level. This creates real packet loss visible to the FIPS UDP
-#     socket, triggering detect_congestion() via transport_drops.
+#     socket, triggering detect_congestion() via the transport's kernel drops.
 #   - 10 Mbps egress bandwidth: lets traffic flow freely outbound so
 #     that the ingress policer is the bottleneck. Multiple flows
 #     competing through bottleneck nodes generate excess traffic that
@@ -16,7 +16,7 @@
 #     packets into bursts, making ingress drops more likely.
 #   - 8KB recv_buf_size: small buffer amplifies the effect of bursty
 #     arrivals — dropped packets at ingress + buffer overflow trigger
-#     detect_congestion() via both MMP loss and transport_drops paths.
+#     detect_congestion() via both MMP loss and kernel drops.
 #   - tcp_ecn=1 in entrypoint.sh: TCP negotiates ECN so CE marks
 #     reach TCP congestion control, enabling proactive backoff.
 #   - 4 concurrent sessions with 4 parallel streams: moderate load

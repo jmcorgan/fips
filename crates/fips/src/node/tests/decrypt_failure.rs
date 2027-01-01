@@ -239,7 +239,9 @@ async fn a_job_dropped_at_a_full_decrypt_channel_is_counted_in_dataplane_metrics
     let tid = TransportId::new(1);
     let (mut node, peer, index, _far_side) = promoted_peer_with_the_far_side_session(tid);
     let (start, held) = std::sync::mpsc::channel();
-    node.supervisor.decrypt_workers = Some(DecryptWorkerPool::held(held));
+    node.runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::held(held)));
     let release = HeldRelease::arm(start.clone());
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);

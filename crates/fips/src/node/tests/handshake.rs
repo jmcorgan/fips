@@ -41,9 +41,11 @@ async fn test_two_node_handshake_udp() {
     let remote_addr_a = TransportAddr::from_string(&addr_a.to_string());
 
     node_a
+        .runtime
         .transports
         .insert(transport_id_a, TransportHandle::Udp(transport_a));
     node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -95,7 +97,7 @@ async fn test_two_node_handshake_udp() {
         .insert((transport_id_a, our_index_a.as_u32()), link_id_a);
 
     // Send msg1 from A to B over UDP
-    let transport = node_a.transports.get(&transport_id_a).unwrap();
+    let transport = node_a.runtime.transports.get(&transport_id_a).unwrap();
     transport
         .send(&remote_addr_b, &wire_msg1)
         .await
@@ -199,7 +201,7 @@ async fn test_two_node_handshake_udp() {
         0,
         &inner_a,
     );
-    let transport = node_a.transports.get(&transport_id_a).unwrap();
+    let transport = node_a.runtime.transports.get(&transport_id_a).unwrap();
     transport
         .send(&remote_addr_b, &wire_encrypted)
         .await
@@ -226,7 +228,7 @@ async fn test_two_node_handshake_udp() {
         0,
         &inner_b,
     );
-    let transport = node_b.transports.get(&transport_id_b).unwrap();
+    let transport = node_b.runtime.transports.get(&transport_id_b).unwrap();
     transport
         .send(&remote_addr_a, &wire_encrypted_b)
         .await
@@ -241,10 +243,10 @@ async fn test_two_node_handshake_udp() {
     node_a.handle_encrypted_frame(encrypted_packet_a).await;
 
     // Clean up transports
-    for (_, t) in node_a.transports.iter_mut() {
+    for (_, t) in node_a.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
-    for (_, t) in node_b.transports.iter_mut() {
+    for (_, t) in node_b.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -289,19 +291,21 @@ async fn test_run_rx_loop_handshake() {
     let remote_addr_b = TransportAddr::from_string(&addr_b.to_string());
 
     node_a
+        .runtime
         .transports
         .insert(transport_id_a, TransportHandle::Udp(transport_a));
     node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
     // Store packet_rx on nodes for run_rx_loop
-    node_a.packet_rx = Some(packet_rx_a);
-    node_b.packet_rx = Some(packet_rx_b);
+    node_a.runtime.inlets.stage_packets(None, packet_rx_a);
+    node_b.runtime.inlets.stage_packets(None, packet_rx_b);
 
     // Set node state to Running (transports need to be operational)
-    node_a.supervisor.state = NodeState::Running;
-    node_b.supervisor.state = NodeState::Running;
+    node_a.supervisor.force(NodeState::Running);
+    node_b.supervisor.force(NodeState::Running);
 
     // === Phase 1: Node A initiates handshake to Node B ===
 
@@ -345,7 +349,7 @@ async fn test_run_rx_loop_handshake() {
         .insert((transport_id_a, our_index_a.as_u32()), link_id_a);
 
     // Send msg1 from A to B over real UDP
-    let transport = node_a.transports.get(&transport_id_a).unwrap();
+    let transport = node_a.runtime.transports.get(&transport_id_a).unwrap();
     transport
         .send(&remote_addr_b, &wire_msg1)
         .await
@@ -436,10 +440,10 @@ async fn test_run_rx_loop_handshake() {
     );
 
     // Clean up transports
-    for (_, t) in node_a.transports.iter_mut() {
+    for (_, t) in node_a.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
-    for (_, t) in node_b.transports.iter_mut() {
+    for (_, t) in node_b.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -486,9 +490,11 @@ async fn test_cross_connection_both_initiate() {
     let remote_addr_a = TransportAddr::from_string(&addr_a.to_string());
 
     node_a
+        .runtime
         .transports
         .insert(transport_id_a, TransportHandle::Udp(transport_a));
     node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -581,13 +587,13 @@ async fn test_cross_connection_both_initiate() {
         .insert((transport_id_b, our_index_b.as_u32()), link_id_b_out);
 
     // Both send msg1 over UDP
-    let transport = node_a.transports.get(&transport_id_a).unwrap();
+    let transport = node_a.runtime.transports.get(&transport_id_a).unwrap();
     transport
         .send(&remote_addr_b, &wire_msg1_a)
         .await
         .expect("A send msg1");
 
-    let transport = node_b.transports.get(&transport_id_b).unwrap();
+    let transport = node_b.runtime.transports.get(&transport_id_b).unwrap();
     transport
         .send(&remote_addr_a, &wire_msg1_b)
         .await
@@ -720,10 +726,10 @@ async fn test_cross_connection_both_initiate() {
     );
 
     // Clean up transports
-    for (_, t) in node_a.transports.iter_mut() {
+    for (_, t) in node_a.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
-    for (_, t) in node_b.transports.iter_mut() {
+    for (_, t) in node_b.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -1311,7 +1317,8 @@ async fn test_should_admit_msg1_rejects_fresh_when_accept_off() {
     };
     let (tx, _rx) = packet_channel(64);
     let tcp = TcpTransport::new(transport_id, None, cfg, tx);
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Tcp(tcp));
 
     let addr = TransportAddr::from_string("10.0.0.2:2121");
@@ -1336,7 +1343,8 @@ async fn test_should_admit_msg1_admits_rekey_when_accept_off() {
     };
     let (tx, _rx) = packet_channel(64);
     let tcp = TcpTransport::new(transport_id, None, cfg, tx);
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Tcp(tcp));
 
     let addr = TransportAddr::from_string("10.0.0.2:2121");
@@ -1371,7 +1379,8 @@ async fn test_should_admit_msg1_admits_rekey_when_udp_accept_off() {
     };
     let (tx, _rx) = packet_channel(64);
     let udp = UdpTransport::new(transport_id, None, cfg, tx);
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let addr = TransportAddr::from_string("10.0.0.2:2121");
@@ -1426,7 +1435,8 @@ async fn test_should_admit_msg1_admits_rekey_when_addr_form_differs() {
     };
     let (tx, _rx) = packet_channel(64);
     let udp = UdpTransport::new(transport_id, None, cfg, tx);
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     // Simulate initiate_connection's effect when peer config carries a
@@ -1496,7 +1506,8 @@ async fn a_msg1_from_a_held_path_other_than_the_active_one_is_not_from_an_establ
     };
     let (tx, _rx) = packet_channel(64);
     let udp = UdpTransport::new(transport_id, None, cfg, tx);
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let peer_full = crate::Identity::generate();
@@ -1592,7 +1603,8 @@ async fn established_predicate_is_independent_of_should_admit_msg1() {
         };
         let (tx, _rx) = packet_channel(64);
         let udp = UdpTransport::new(transport_id, None, cfg, tx);
-        node.transports
+        node.runtime
+            .transports
             .insert(transport_id, TransportHandle::Udp(udp));
 
         let addr = TransportAddr::from_string("10.0.0.2:2121");
@@ -1637,7 +1649,8 @@ async fn established_predicate_is_independent_of_should_admit_msg1() {
         };
         let (tx, _rx) = packet_channel(64);
         let udp = UdpTransport::new(transport_id, None, cfg, tx);
-        node.transports
+        node.runtime
+            .transports
             .insert(transport_id, TransportHandle::Udp(udp));
 
         let addr = TransportAddr::from_string("10.0.0.3:2121");
@@ -1676,7 +1689,8 @@ async fn established_predicate_is_independent_of_should_admit_msg1() {
         };
         let (tx, _rx) = packet_channel(64);
         let udp = UdpTransport::new(transport_id, None, cfg, tx);
-        node.transports
+        node.runtime
+            .transports
             .insert(transport_id, TransportHandle::Udp(udp));
 
         let hostname_addr = TransportAddr::from_string("node-b.example.net:2121");
@@ -1785,7 +1799,8 @@ async fn make_hs_node_as(identity: Option<Identity>, config: Config) -> HsNode {
     let mut transport = UdpTransport::new(transport_id, None, udp_config, packet_tx);
     transport.start_async().await.unwrap();
     let addr = TransportAddr::from_string(&transport.local_addr().unwrap().to_string());
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(transport));
 
     HsNode {
@@ -1850,7 +1865,7 @@ async fn make_hs_node_refuses_a_ninth_udp_transport_in_one_test() {
 }
 
 async fn stop_hs(n: &mut HsNode) {
-    for (_, t) in n.node.transports.iter_mut() {
+    for (_, t) in n.node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -1936,6 +1951,7 @@ async fn drive_to_msg3(
 
     initiator
         .node
+        .runtime
         .transports
         .get(&initiator.transport_id)
         .unwrap()
@@ -4063,7 +4079,7 @@ async fn test_outbound_msg2_acl_reject_reschedules_dial() {
     let mut initiator = make_hs_node(config).await;
 
     let dir = tempfile::tempdir().unwrap();
-    initiator.node.peer_acl = PeerAclReloader::with_paths(
+    initiator.node.runtime.acl = PeerAclReloader::with_paths(
         dir.path().join("peers.allow"),
         dir.path().join("peers.deny"),
     );
@@ -4710,6 +4726,7 @@ fn bare_msg3(
 /// Send `wire` from `from`'s socket to `to` and have `to` handle it as msg1.
 async fn deliver_msg1(from: &mut HsNode, to: &mut HsNode, wire: &[u8]) {
     from.node
+        .runtime
         .transports
         .get(&from.transport_id)
         .unwrap()
@@ -4861,7 +4878,7 @@ async fn absent_node(transport_id: TransportId, config: Config) -> Node {
     use crate::transport::ethernet::EthernetTransport;
 
     let mut node = make_node_with(config);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     let eth_config = EthernetConfig {
         interface: "fips-absent-x0".to_string(),
         ethertype: None,
@@ -4881,7 +4898,8 @@ async fn absent_node(transport_id: TransportId, config: Config) -> Node {
     eth.start_async()
         .await
         .expect("an absent interface is not a start failure");
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Ethernet(eth));
     node
 }
@@ -5075,10 +5093,11 @@ async fn rekey_rejects(transient: bool) -> u64 {
         (node, TransportAddr::from_string("aa:bb:cc:dd:ee:ff"))
     } else {
         let mut node = make_node_with(rekey_config());
-        node.supervisor.state = NodeState::Running;
+        node.supervisor.force(NodeState::Running);
         let (tx, _rx) = packet_channel(8);
         let udp = UdpTransport::new(transport_id, None, UdpConfig::default(), tx);
-        node.transports
+        node.runtime
+            .transports
             .insert(transport_id, TransportHandle::Udp(udp));
         (node, TransportAddr::from_string("127.0.0.1:5000"))
     };
@@ -5165,9 +5184,11 @@ mod dead_encrypt_worker {
         let addr_b = transport_b.local_addr().unwrap();
         let remote_addr_b = TransportAddr::from_string(&addr_b.to_string());
         node_a
+            .runtime
             .transports
             .insert(tid, TransportHandle::Udp(transport_a));
         node_b
+            .runtime
             .transports
             .insert(tid, TransportHandle::Udp(transport_b));
 
@@ -5208,6 +5229,7 @@ mod dead_encrypt_worker {
             .raw()
             .insert((tid, our_index.as_u32()), link_id);
         node_a
+            .runtime
             .transports
             .get(&tid)
             .unwrap()
@@ -5256,7 +5278,7 @@ mod dead_encrypt_worker {
         {
             pair.node_b.handle_encrypted_frame(packet).await;
         }
-        pair.node_a.supervisor.encrypt_workers = Some(pool.clone());
+        pair.node_a.runtime.pools.set_encrypt(Some(pool.clone()));
         let peer = pair.node_a.get_peer(&pair.peer_b).unwrap();
         let counter_before = peer.noise_session().unwrap().current_send_counter();
         let sent_before = peer.link_stats().packets_sent;

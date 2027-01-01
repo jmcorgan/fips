@@ -13,6 +13,8 @@
 #   SETTLE_SECONDS=3   topology startup delay passed through to iperf-test.sh
 #   IPERF_TIMEOUT      per-path timeout, defaults to DURATION + 30
 #   RUNS=1             total measurement runs per ref
+#   TRANSPORT=udp      what the links between the nodes run over, udp or tcp.
+#                      Each run checks that its links do, on every node
 #   FIXED_IMAGE        an image built earlier, by tag or ID, measured beside
 #                      the two refs in every run. It runs twice, as the arms
 #                      fixed-1 and fixed-2: the difference between those two
@@ -22,8 +24,9 @@
 # The order of the arms moves on by one with each run, so with RUNS a
 # multiple of the number of arms each arm runs equally often in each place.
 #
-# Exit 0: every run read every path. Exit 1: a run failed or lost a path; the
-# tables are printed all the same, and the failures are listed after them.
+# Exit 0: every run read every path. Exit 1: a run failed, lost a path or had
+# a link over another transport; the tables are printed all the same, and the
+# failures are listed after them.
 # Exit 2: wrong arguments, or no such fixed image.
 set -euo pipefail
 
@@ -37,12 +40,20 @@ CANDIDATE_REF="$2"
 PROFILE="${3:-mesh}"
 RUNS="${RUNS:-1}"
 FIXED_IMAGE="${FIXED_IMAGE:-}"
+TRANSPORT="${TRANSPORT:-udp}"
 
 # The paths iperf-test.sh measures, in both of its topologies.
 PATHS=("A→B" "A→C" "A→D" "A→E" "E→A")
 
+# The nodes of both topologies.
+NODES=(a b c d e)
+
 if [[ "$PROFILE" != mesh && "$PROFILE" != chain ]]; then
     echo "The topology must be mesh or chain" >&2
+    exit 2
+fi
+if [[ "$TRANSPORT" != udp && "$TRANSPORT" != tcp ]]; then
+    echo "TRANSPORT must be udp or tcp" >&2
     exit 2
 fi
 if ! [[ "$RUNS" =~ ^[1-9][0-9]*$ ]]; then
@@ -132,8 +143,29 @@ run_profile() {
         echo "=== $label exited with status $status ===" | tee -a "$log"
         FAILURES+=("$label run $run: iperf-test.sh exited with status $status")
     fi
+    # Before the containers go, and after the traffic went over the links.
+    check_links "$label" "$run"
     docker compose -f "$COMPOSE_FILE" --profile "$PROFILE" down
     check_paths "$label" "$run"
+}
+
+# Record a failure for each node that has a link over another transport than
+# TRANSPORT, or no link at all: the figures would then be of something else.
+check_links() {
+    local label="$1"
+    local run="$2"
+    local node links
+    for node in "${NODES[@]}"; do
+        links="$(docker exec "fips-node-$node${FIPS_CI_NAME_SUFFIX:-}" fipsctl show peers \
+            | python3 -c '
+import json, sys
+kinds = [str(p.get("transport_type")) for p in json.load(sys.stdin)["peers"]]
+print(" ".join(f"{kinds.count(k)} {k}" for k in sorted(set(kinds))))')" || links=""
+        echo "$label run $run: node $node has these links: ${links:-none}"
+        if ! [[ "$links" =~ ^[1-9][0-9]*\ $TRANSPORT$ ]]; then
+            FAILURES+=("$label run $run: node $node should have only $TRANSPORT links and has: ${links:-none}")
+        fi
+    done
 }
 
 # Record a failure for each path the run has no bandwidth for. A median over
@@ -277,7 +309,7 @@ print_aggregate() {
     ' "$summary"
 }
 
-"$SCRIPT_DIR/generate-configs.sh" "$PROFILE"
+DEFAULT_TRANSPORT="$TRANSPORT" "$SCRIPT_DIR/generate-configs.sh" "$PROFILE"
 
 BASE_IMAGE="$(image_tag base "$BASE_REF")"
 CANDIDATE_IMAGE="$(image_tag candidate "$CANDIDATE_REF")"
@@ -302,7 +334,7 @@ for run in $(seq 1 "$RUNS"); do
 done
 
 echo ""
-echo "=== Summary ==="
+echo "=== Summary: links over $TRANSPORT ==="
 SUMMARY_FILE="$TMP_DIR/summary.tsv"
 {
     printf 'ref\trun\ttest\tbandwidth\n'

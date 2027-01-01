@@ -230,7 +230,8 @@ impl Node {
         }) {
             return true;
         }
-        self.transports
+        self.runtime
+            .transports
             .get(&transport_id)
             .is_none_or(|t| t.accept_connections())
     }
@@ -590,7 +591,7 @@ impl Node {
         // connection has closed, a dial to its address (for an inbound
         // connection, the initiator's ephemeral port) would hold the rx loop
         // for up to the connect timeout. The failure tears the leg down below.
-        if let Some(transport) = self.transports.get(&packet.transport_id) {
+        if let Some(transport) = self.runtime.transports.get(&packet.transport_id) {
             match transport
                 .send_existing(&packet.remote_addr, &wire_msg2)
                 .await
@@ -712,7 +713,7 @@ impl Node {
     /// (an inbound connection's ephemeral port) would hold the loop for up to
     /// the connect timeout.
     async fn resend_msg2(&self, link: Option<LinkId>, msg2: &[u8], packet: &ReceivedPacket) {
-        let Some(transport) = self.transports.get(&packet.transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&packet.transport_id) else {
             return;
         };
         match transport.send_existing(&packet.remote_addr, msg2).await {
@@ -1358,7 +1359,7 @@ impl Node {
             if !node_fault!(WithheldMsg3NotResent) {
                 self.resend_msg3(&peer_node_addr).await;
             }
-        } else if let Some(transport) = self.transports.get(&packet.transport_id) {
+        } else if let Some(transport) = self.runtime.transports.get(&packet.transport_id) {
             match transport
                 .send_existing(&packet.remote_addr, &wire_msg3)
                 .await
@@ -1562,7 +1563,7 @@ impl Node {
                     // (FRC-1203), for a peer whose handshake the ACL has
                     // passed; no probe is stepped here.
                     let facts = NodeFacts {
-                        transports: &self.transports,
+                        transports: &self.runtime.transports,
                         denied: false,
                     };
                     let mut caps = LinkCaps {
@@ -1780,7 +1781,7 @@ impl Node {
         else {
             return;
         };
-        let Some(transport) = self.transports.get(&tid) else {
+        let Some(transport) = self.runtime.transports.get(&tid) else {
             return;
         };
         match transport.send_existing(&addr, &msg3).await {
@@ -2334,7 +2335,7 @@ impl Node {
                 // rebuilding it), leaving the active peer untouched. On the
                 // msg3's connection, never dialing.
                 if let Some(msg2) = msg2
-                    && let Some(transport) = self.transports.get(&packet.transport_id)
+                    && let Some(transport) = self.runtime.transports.get(&packet.transport_id)
                 {
                     let sent = transport.send_existing(&packet.remote_addr, &msg2).await;
                     // Each guard counts the line its arm logs; a suppressed

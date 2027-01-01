@@ -106,9 +106,9 @@ behind the socket's sends, so the ack to the probe a traversal adopts goes
 out first, and then the task stops and hands the socket to the node as a
 punched link (the node's `EstablishedTraversal`, in `node/handoff.rs`, with
 the transport name `nostr-nat`); the pump closes every socket when it ends.
-`classify.rs` holds the punch-packet test and the datagram classifier
-registered with every UDP transport instance, so a punch packet that
-arrives on an adopted socket is dropped before FMP sees it.
+The UDP transport's default filter drops a punch packet that arrives on a
+socket after its adoption, before FMP sees it; nothing here registers with
+the transport for that.
 `stun.rs` reads the host for a traversal's local candidates (the interface
 list, and the local address of each probe and wildcard bind) and hands them
 to the machine raw; the machine selects. `traversal.rs` is the wall clock
@@ -117,16 +117,14 @@ shell's tests use; the machine seals and opens signals itself.
 
 ## Node-side state, signal routing and types
 
-`driver.rs` holds `RendezvousDriver`, the rendezvous state the node keeps
-(the handle to the pump, its start time, the start-up sweep latch and the
-bootstrap transports adopted from traversals, each with its `BootstrapPeer`,
-which also says since when nothing has been on the transport),
-and the calls the node makes through it: the overlay addresses it dials a
-peer at, publishing the first advert, and sending the capacity.
-`signal_route.rs` holds `SignalRouter`, the relay client's event admission
-policy: it copies each traversal signal onto the pump's signal channel and
-refuses it to the relay pool, so a flood of adverts on the pool's channel
-cannot overwrite a signal. `types.rs` holds the shell's error
+`driver.rs` holds `RendezvousDriver`, the rendezvous state the node keeps (the
+handle to the pump, its start time, the start-up sweep latch and what was last
+sent to the pump), and the calls the node makes through it: the overlay
+addresses it dials a peer at, publishing the first advert, and sending the
+capacity. `signal_route.rs` holds `SignalRouter`, the relay client's event
+admission policy: it copies each traversal signal onto the pump's signal
+channel and refuses it to the relay pool, so a flood of adverts on the pool's
+channel cannot overwrite a signal. `types.rs` holds the shell's error
 (`BootstrapError`) and the events the node receives (`BootstrapEvent`), maps
 the machine's error onto `BootstrapError` and the configuration onto the
 machine's `Params`, and re-exports the machine's wire and payload types.

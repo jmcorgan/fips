@@ -135,13 +135,14 @@ The node's side of the run-time seam is in `crates/fips/src/node`:
 
 - **The link** (`link.rs`). `handlers/host_link.rs` answers the adapter's
   `Attach`, sends it `FromMesh` messages such as `Attached`, and handles
-  each `Datagram` it sends. `lifecycle/supervisor.rs` holds the node's end
+  each `Datagram` it sends. `runtime/adapter.rs` holds the node's end
   (`HostLink`) and the receivers (`DatagramRx`, `LearnedRx`) until
   `dataplane/rx_loop.rs` takes them to drain the adapter's datagrams and
-  learned keys (`Learned`). `handlers/session.rs` hands the adapter refusals
-  and deliveries (`Refusal`, `Deliver`), and `identities.rs` and
-  `path_mtu.rs` push the keys the node knows and its path MTUs
-  (`FromMesh::KnownKey`, `FromMesh::PathMtu`). The node names the remote end
+  learned keys (`Learned`). `handlers/session/` hands the adapter refusals
+  and deliveries (`Refusal`, `Deliver`). What the node's identity cache and its
+  path MTUs, both in `fips-core`, say of a change goes to the adapter through
+  `runtime/adapter.rs`'s `tell` (`FromMesh::KnownKey`, `FromMesh::ForgotKey`,
+  `FromMesh::PathMtu`). The node names the remote end
   of each of these, of a held packet and of a path-MTU seed by `PeerKey`, so
   `dataplane/establish.rs`, `handlers/handshake.rs`, `handlers/lookup.rs`,
   `handlers/path.rs`, `handlers/timeout.rs`, `settle/exec/cross.rs`,
@@ -149,11 +150,11 @@ The node's side of the run-time seam is in `crates/fips/src/node`:
 - **The handles** (`lifecycle.rs`). `Node::new` and `Node::with_identity` in
   `mod.rs` build `Handles` from `adapter_settings`, which turns the node's
   configuration into `config::Settings` and the peer aliases into
-  `config::Alias`; `lifecycle/supervisor.rs` holds them. `lifecycle/` starts
+  `config::Alias`; `runtime/adapter.rs` holds them. `lifecycle/` starts
   and stops the TUN and DNS children through them, the receive loop and the
   handlers drive them for each packet (`outbound`, `answer`, `deliver`),
   `dataplane/rx_loop.rs` and `lifecycle/supervisor.rs` take a child's exit
-  (`Exit`, `ExitRx`), and `handlers/session.rs` reads what became of a
+  (`Exit`, `ExitRx`), and `handlers/session/receive.rs` reads what became of a
   delivery (`Delivery`). The
   `Node` methods `tun_state`, `tun_name`, `tun_tx`, `enable_app_owned_tun`
   and `dns_local_addr` read or install through them, with the TUN types
@@ -169,22 +170,23 @@ function that holds no adapter state, so it adds no run-time crossing:
   (`effective_ipv6_mtu`), the MSS ceiling it publishes (`mss_ceiling`) and
   how far the bound transports fall short of the IPv6 minimum, which it
   warns about; `handlers/host_link.rs` starts its MTU feed at the IPv6
-  minimum. `handlers/lookup.rs` calls `mss_ceiling` on a link MTU to warn
+  minimum. `path_mtu.rs` calls `mss_ceiling` on a link MTU to warn
   when a link leaves no room for a TCP payload byte; the warning stays in
   the node because it fires on every link seed and logs the raw link MTU,
   where the adapter is sent only a payload limit. `crates/fips/src/config/transport.rs`
   sets the default UDP MTU to `IPV6_MIN_MTU + FIPS_IPV6_OVERHEAD`.
 - **Fragmentation and the held-SYN clamp** (`outbound.rs`). The node judges
   each datagram by its own limits and holds it while a session is set up, so
-  it applies these where it decides, passing the datagram's key and its own
-  address: `handlers/host_link.rs` calls `outbound::can_split` at its two
-  refusal sites (the node-wide limit and an established session's path MTU),
-  and `handlers/session.rs` calls `outbound::split` in `send_tun_packet`,
-  which sends a datagram whole or as fragments or, when it is over the limit
-  and cannot be split, refuses it as too big, and `outbound::reclamp` when
-  it flushes the datagrams held for a new session. All three hold no adapter
-  state; the re-clamp reads the node's own path MTU map, not the adapter's
-  copy, which can trail it.
+  it applies these where it decides. `handlers/host_link.rs` calls
+  `outbound::can_split`, with the datagram's key and the node's address, at its
+  two refusal sites (the node-wide limit and an established session's path MTU).
+  A send asks `runtime/adapter.rs` how the datagram fits (`fit`, over
+  `outbound::split`): `handlers/session/hold.rs` then sends it whole or as
+  fragments or, when it is over the limit and cannot be split, refuses it as too
+  big. A flush of the datagrams held for a new session clamps a SYN again first
+  (`reclamp`, over `outbound::reclamp`). All of it holds no adapter state but our
+  address (`our_addr`); the re-clamp is given the node's own path MTU, not the
+  adapter's copy, which can trail it.
 - **Configuration** (`config.rs`, `link.rs`). `crates/fips/src/config/mod.rs` embeds
   `TunConfig` and `DnsConfig` as the `tun` and `dns` sections, and
   `crates/fips/src/lib.rs` re-exports both at the crate root. `crates/fips/src/config/node.rs`

@@ -807,7 +807,9 @@ async fn a_cross_connection_move_abandons_our_rekey_ends_the_drain_and_keeps_the
     {
         use crate::node::decrypt_worker::DecryptWorkerPool;
         let node = &mut nodes[s].node;
-        node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+        node.runtime
+            .pools
+            .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
         let offer = node.get_peer(&l_addr).unwrap().offer_to_workers();
         node.run_link_outputs(&l_addr, offer);
     }

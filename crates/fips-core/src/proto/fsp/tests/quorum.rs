@@ -1,7 +1,7 @@
 //! Unit tests for the `PathBroken` link quorum.
 
 use crate::identity::NodeAddr;
-use crate::proto::fsp::quorum::{LinkQuorum, QUORUM_LINKS, QUORUM_WINDOW_MS, QuorumVerdict};
+use crate::proto::fsp::quorum::{Broken, LinkQuorum, QUORUM_LINKS, QUORUM_WINDOW_MS};
 use crate::testutil::TestInstant;
 
 fn addr(v: u8) -> NodeAddr {
@@ -19,22 +19,39 @@ fn the_quorum_needs_two_links() {
     assert_eq!(QUORUM_LINKS, 2);
 }
 
+/// A hint has nothing for the quorum to protect: it goes at the first report,
+/// and the report does not count toward a quorum about coordinates a lookup
+/// verifies later.
+#[test]
+fn a_report_against_coordinates_nothing_verified_forgets_them_and_is_not_counted() {
+    let mut q = LinkQuorum::new();
+    let at = TestInstant(T0);
+    assert_eq!(q.broken(addr(1), addr(0xA), false, at), Broken::Forget);
+    assert_eq!(q.broken(addr(1), addr(0xB), false, at), Broken::Forget);
+    assert_eq!(q.len(), 0, "defect: a report about a hint is remembered");
+    assert_eq!(
+        q.broken(addr(1), addr(0xB), true, at),
+        Broken::Keep { distinct: 1 },
+        "defect: a report about a hint counts toward the quorum"
+    );
+}
+
 #[test]
 fn one_report_stays_below_the_quorum() {
     let mut q = LinkQuorum::new();
     assert_eq!(
-        q.record(addr(1), addr(0xA), TestInstant(T0)),
-        QuorumVerdict::Below { distinct: 1 }
+        q.broken(addr(1), addr(0xA), true, TestInstant(T0)),
+        Broken::Keep { distinct: 1 }
     );
 }
 
 #[test]
 fn two_distinct_links_inside_the_window_reach_the_quorum() {
     let mut q = LinkQuorum::new();
-    let _ = q.record(addr(1), addr(0xA), TestInstant(T0));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(T0));
     assert_eq!(
-        q.record(addr(1), addr(0xB), TestInstant(T0 + QUORUM_WINDOW_MS)),
-        QuorumVerdict::Reached
+        q.broken(addr(1), addr(0xB), true, TestInstant(T0 + QUORUM_WINDOW_MS)),
+        Broken::Demote
     );
 }
 
@@ -43,8 +60,8 @@ fn the_same_link_repeated_never_reaches_the_quorum() {
     let mut q = LinkQuorum::new();
     for i in 0..10 {
         assert_eq!(
-            q.record(addr(1), addr(0xA), TestInstant(T0 + i)),
-            QuorumVerdict::Below { distinct: 1 },
+            q.broken(addr(1), addr(0xA), true, TestInstant(T0 + i)),
+            Broken::Keep { distinct: 1 },
             "repeat {i} counted again"
         );
     }
@@ -53,37 +70,47 @@ fn the_same_link_repeated_never_reaches_the_quorum() {
 #[test]
 fn links_further_apart_than_the_window_do_not_combine() {
     let mut q = LinkQuorum::new();
-    let _ = q.record(addr(1), addr(0xA), TestInstant(T0));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(T0));
     assert_eq!(
-        q.record(addr(1), addr(0xB), TestInstant(T0 + QUORUM_WINDOW_MS + 1)),
-        QuorumVerdict::Below { distinct: 1 }
+        q.broken(
+            addr(1),
+            addr(0xB),
+            true,
+            TestInstant(T0 + QUORUM_WINDOW_MS + 1)
+        ),
+        Broken::Keep { distinct: 1 }
     );
 }
 
 #[test]
 fn a_repeat_does_not_refresh_its_links_first_seen_time() {
     let mut q = LinkQuorum::new();
-    let _ = q.record(addr(1), addr(0xA), TestInstant(T0));
-    let _ = q.record(addr(1), addr(0xA), TestInstant(T0 + QUORUM_WINDOW_MS));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(T0));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(T0 + QUORUM_WINDOW_MS));
     // Had the repeat refreshed A's time, this would combine with it.
     assert_eq!(
-        q.record(addr(1), addr(0xB), TestInstant(T0 + QUORUM_WINDOW_MS + 1)),
-        QuorumVerdict::Below { distinct: 1 }
+        q.broken(
+            addr(1),
+            addr(0xB),
+            true,
+            TestInstant(T0 + QUORUM_WINDOW_MS + 1)
+        ),
+        Broken::Keep { distinct: 1 }
     );
 }
 
 #[test]
 fn reaching_the_quorum_clears_the_destination() {
     let mut q = LinkQuorum::new();
-    let _ = q.record(addr(1), addr(0xA), TestInstant(T0));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(T0));
     assert_eq!(
-        q.record(addr(1), addr(0xB), TestInstant(T0 + 1)),
-        QuorumVerdict::Reached
+        q.broken(addr(1), addr(0xB), true, TestInstant(T0 + 1)),
+        Broken::Demote
     );
     assert_eq!(q.len(), 0);
     assert_eq!(
-        q.record(addr(1), addr(0xA), TestInstant(T0 + 2)),
-        QuorumVerdict::Below { distinct: 1 },
+        q.broken(addr(1), addr(0xA), true, TestInstant(T0 + 2)),
+        Broken::Keep { distinct: 1 },
         "the next demotion must need a fresh quorum"
     );
 }
@@ -91,21 +118,21 @@ fn reaching_the_quorum_clears_the_destination() {
 #[test]
 fn clear_forgets_the_reports_about_a_destination() {
     let mut q = LinkQuorum::new();
-    let _ = q.record(addr(1), addr(0xA), TestInstant(T0));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(T0));
     q.clear(&addr(1));
     assert_eq!(
-        q.record(addr(1), addr(0xB), TestInstant(T0 + 1)),
-        QuorumVerdict::Below { distinct: 1 }
+        q.broken(addr(1), addr(0xB), true, TestInstant(T0 + 1)),
+        Broken::Keep { distinct: 1 }
     );
 }
 
 #[test]
 fn destinations_are_counted_separately() {
     let mut q = LinkQuorum::new();
-    let _ = q.record(addr(1), addr(0xA), TestInstant(T0));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(T0));
     assert_eq!(
-        q.record(addr(2), addr(0xB), TestInstant(T0)),
-        QuorumVerdict::Below { distinct: 1 }
+        q.broken(addr(2), addr(0xB), true, TestInstant(T0)),
+        Broken::Keep { distinct: 1 }
     );
 }
 
@@ -113,11 +140,16 @@ fn destinations_are_counted_separately() {
 fn the_sweep_drops_destinations_with_no_live_link() {
     let mut q = LinkQuorum::new();
     for d in 0..100 {
-        let _ = q.record(addr(d), addr(0xA), TestInstant(T0));
+        let _ = q.broken(addr(d), addr(0xA), true, TestInstant(T0));
     }
     assert_eq!(q.len(), 100);
     // One report a window and a millisecond later sweeps the stale records.
-    let _ = q.record(addr(200), addr(0xA), TestInstant(T0 + QUORUM_WINDOW_MS + 1));
+    let _ = q.broken(
+        addr(200),
+        addr(0xA),
+        true,
+        TestInstant(T0 + QUORUM_WINDOW_MS + 1),
+    );
     assert_eq!(q.len(), 1);
 }
 
@@ -127,7 +159,7 @@ fn the_sweep_drops_destinations_with_no_live_link() {
 #[test]
 fn a_quorum_that_has_never_swept_sweeps_from_the_clocks_first_instant() {
     let mut q = LinkQuorum::new();
-    let _ = q.record(addr(1), addr(0xA), TestInstant(0));
-    let _ = q.record(addr(2), addr(0xA), TestInstant(QUORUM_WINDOW_MS + 1));
+    let _ = q.broken(addr(1), addr(0xA), true, TestInstant(0));
+    let _ = q.broken(addr(2), addr(0xA), true, TestInstant(QUORUM_WINDOW_MS + 1));
     assert_eq!(q.len(), 1, "the record from the first instant was swept");
 }

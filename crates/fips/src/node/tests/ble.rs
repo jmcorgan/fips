@@ -70,7 +70,8 @@ async fn make_test_node_ble_with(node_num: u8, config: BleConfig) -> TestNode {
 
     let ta = addr.to_transport_addr();
 
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Ble(transport));
 
     TestNode {
@@ -99,7 +100,8 @@ pub(super) async fn make_test_node_ble_from(
     let (packet_tx, packet_rx) = packet_channel(256);
     let mut transport = BleTransport::new(transport_id, None, config, io, packet_tx);
     transport.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Ble(transport));
     TestNode {
         node,
@@ -141,6 +143,7 @@ async fn wire_ble_connection(nodes: &[TestNode], i: usize, j: usize, bank: &Stre
     // Inject stream_j into node j's accept loop so it sees the inbound.
     let transport_j = nodes[j]
         .node
+        .runtime
         .transports
         .get(&nodes[j].transport_id)
         .unwrap();
@@ -157,6 +160,7 @@ fn install_connect_handler(nodes: &[TestNode], i: usize, bank: &StreamBank) {
     let bank = Arc::clone(bank);
     let transport_i = nodes[i]
         .node
+        .runtime
         .transports
         .get(&nodes[i].transport_id)
         .unwrap();
@@ -183,6 +187,7 @@ fn install_connect_handler(nodes: &[TestNode], i: usize, bank: &StreamBank) {
 async fn establish_ble_connection(nodes: &[TestNode], i: usize, j: usize) {
     let transport = nodes[i]
         .node
+        .runtime
         .transports
         .get(&nodes[i].transport_id)
         .unwrap();
@@ -351,7 +356,8 @@ async fn test_ble_discovery() {
     assert_eq!(peers.len(), 2);
 
     let ta = addr.to_transport_addr();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Ble(transport));
 
     let mut nodes = vec![TestNode {
@@ -377,7 +383,13 @@ const RACE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The BLE transport of a test node.
 fn ble_transport(node: &TestNode) -> &BleTransport<MockBleIo> {
-    match node.node.transports.get(&node.transport_id).unwrap() {
+    match node
+        .node
+        .runtime
+        .transports
+        .get(&node.transport_id)
+        .unwrap()
+    {
         TransportHandle::Ble(t) => t,
         _ => panic!("expected BLE transport"),
     }
@@ -647,6 +659,7 @@ async fn reaping_a_handshake_leg_keeps_the_peer_link_it_shares() {
     let connected = |nodes: &[TestNode]| {
         nodes[0]
             .node
+            .runtime
             .transports
             .get(&transport_id)
             .unwrap()
@@ -1448,6 +1461,7 @@ async fn an_authenticated_frame_from_the_decrypt_worker_moves_the_verification_t
     // back at the same address: the next frame there marks it again.
     let handle = nodes[1]
         .node
+        .runtime
         .transports
         .get(&nodes[1].transport_id)
         .unwrap();
@@ -1926,6 +1940,7 @@ async fn add_second_ble(nodes: &mut [TestNode]) -> TransportId {
     transport.start_async().await.unwrap();
     nodes[1]
         .node
+        .runtime
         .transports
         .insert(second, TransportHandle::Ble(transport));
     second
@@ -2022,10 +2037,11 @@ async fn a_ble_transport_holds_its_paths_as_ble() {
         new_registry(),
     );
     tn.node
+        .runtime
         .transports
         .insert(loopback, TransportHandle::Loopback(lo));
     let facts = NodeFacts {
-        transports: &tn.node.transports,
+        transports: &tn.node.runtime.transports,
         denied: false,
     };
     let peer = fips_core::transport::TransportAddr::from_string("loopback:peer");

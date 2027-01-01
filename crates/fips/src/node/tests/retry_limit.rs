@@ -49,7 +49,7 @@ fn node_with_retry_limit(auto_reconnect: bool, max_retries: u32) -> (Node, NodeA
     peer.auto_reconnect = auto_reconnect;
     config.peers.push(peer);
     let mut node = Node::new(config).unwrap();
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     (node, addr)
 }
 

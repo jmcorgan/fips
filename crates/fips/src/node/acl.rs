@@ -634,17 +634,17 @@ impl Reloadable for PeerAclReloader {
 impl Node {
     /// Reload the peer ACL if the ACL or hosts files changed.
     pub(crate) async fn reload_peer_acl(&mut self) -> bool {
-        self.peer_acl.reload().await
+        self.runtime.acl.reload().await
     }
 
     /// Return a control-plane snapshot of the current peer ACL.
     pub(crate) fn peer_acl_status(&self) -> PeerAclStatus {
-        self.peer_acl.status()
+        self.runtime.acl.status()
     }
 
     /// Whether the current peer ACL allows `peer`, without logging.
     pub(crate) fn peer_allowed(&self, peer: &PeerIdentity) -> bool {
-        self.peer_acl.acl().check(peer).allowed()
+        self.runtime.acl.acl().check(peer).allowed()
     }
 
     /// Reject a peer if the current ACL denies it.
@@ -655,7 +655,7 @@ impl Node {
         transport_id: TransportId,
         remote_addr: &TransportAddr,
     ) -> Result<(), NodeError> {
-        let decision = self.peer_acl.acl().check(peer_identity);
+        let decision = self.runtime.acl.acl().check(peer_identity);
         if decision.allowed() {
             return Ok(());
         }
@@ -685,7 +685,7 @@ impl Node {
     /// edited the system ACL files on the dev/CI machine.
     #[cfg(test)]
     pub(crate) fn isolate_peer_acl_for_test(&mut self, allow: PathBuf, deny: PathBuf) {
-        self.peer_acl = PeerAclReloader::with_paths(allow, deny);
+        self.runtime.acl = PeerAclReloader::with_paths(allow, deny);
     }
 }
 

@@ -211,7 +211,7 @@ places where the joint world and the node differ, both outside this model:
 - The joint party reaps a responder's leg when its connection closes
   (`JointParty::closed`). The node keeps it to the handshake timeout: the
   TCP transport drops a closed connection from its pool and tells the node
-  nothing (`crates/fips/src/transport/tcp/mod.rs`, the receive loop's clean-up), and
+  nothing (`crates/fips/src/transport/tcp/backend/conn.rs`, the receive loop's clean-up), and
   no other site gives a responder's leg up at a close. When this model
   wins the tie-break it moves onto its second dial's session, sends on
   UDP and closes the TCP connection; a joint node that reads that close

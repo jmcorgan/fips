@@ -23,12 +23,14 @@
 //!   `proto::probe`, the non-wire parts of `proto::lookup`, `proto::mmp` and
 //!   `proto::path` other than the `PATH_` constants the docs show, the FMP
 //!   and FSP lifecycle cores, the spanning tree's state and
-//!   `proto::bloom::BloomState`), the node's rate limiters and
-//!   statistics history (`node`), the per-address limiter
-//!   (`proto::rate_limit`), `utils::hash` and `utils::onlink`, and single
-//!   items elsewhere, such as the Noise session's worker hand-outs.
-//!   The compiler does not stop another crate from using them, so a crate
-//!   that does takes on that risk.
+//!   `proto::bloom::BloomState`), the node's identity cache, path MTUs, held
+//!   datagrams, rate limiters and statistics history (`node`), the
+//!   per-address limiter (`proto::rate_limit`), `transport::framing`,
+//!   `transport::stream`, `utils::bound_log`, `utils::counts`, `utils::hash`,
+//!   `utils::onlink`, `utils::punch`, `utils::routable` and
+//!   `utils::verdict`, and single items elsewhere, such as the Noise
+//!   session's worker hand-outs. The compiler does not stop another crate
+//!   from using them, so a crate that does takes on that risk.
 //! - Items compiled only with the `test-hooks` feature, which exists for
 //!   fips-mesh's tests and its chaos test image. No package build enables
 //!   it.
@@ -78,6 +80,9 @@ pub mod identity;
 pub mod node;
 pub mod noise;
 pub mod proto;
+#[doc(hidden)]
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod scan;
 pub mod time;
 pub mod transport;
 pub mod utils;

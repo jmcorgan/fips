@@ -11,7 +11,7 @@
 //! mesh, and the `rtt: ok` path stays unexercised here.
 
 use super::*;
-use crate::proto::probe::StageVerdict;
+use crate::proto::probe::{MAX_CONCURRENT_PROBES, StageVerdict};
 use spanning_tree::{
     TestNode, cleanup_nodes, populate_all_coord_caches, process_available_packets, run_tree_test,
     verify_tree_convergence,
@@ -114,6 +114,57 @@ async fn a_probe_is_stepped_at_admission_rather_than_waiting_for_the_next_tick()
         snap.session
     );
 
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A probe past the limit is refused by an error of its own, and leaves no
+/// trace of its target.
+#[tokio::test]
+async fn a_probe_past_the_limit_is_refused_and_its_target_stays_unknown() {
+    let mut node = make_node();
+    for _ in 0..MAX_CONCURRENT_PROBES {
+        let npub = Identity::generate().npub();
+        node.api_probe_start(&npub).await.expect("room for a probe");
+    }
+    let target = Identity::generate();
+
+    let refused = node.api_probe_start(&target.npub()).await;
+
+    assert_eq!(refused, Err("too many probes in flight".to_string()));
+    assert!(!node.has_cached_identity(target.node_addr()));
+    assert_eq!(node.names.known(target.node_addr()), None);
+}
+
+/// The target must be sent the coordinates once the session is up: the round
+/// trip the probe then waits for is measured on what they start.
+#[tokio::test]
+async fn a_probe_sends_its_target_the_coordinates_once_the_session_is_up() {
+    let mut nodes = two_peered_nodes().await;
+    crate::time::freeze();
+    let prober = *nodes[0].node.node_addr();
+    let (logs, _guard) = crate::testutil::capture_logs_scoped();
+    let arrived = |nodes: &[TestNode]| {
+        let from = nodes[1].node.peer_display_name(&prober);
+        let lines = logs.lines_with("CoordsWarmup received");
+        let field = |line: &String| crate::testutil::log_field(line, "src") == Some(from.as_str());
+        lines.into_iter().filter(field).count()
+    };
+    let id = start_probe(&mut nodes, 1).await;
+    while process_available_packets(&mut nodes).await > 0 {}
+    let warmups = |nodes: &[TestNode]| {
+        let job = nodes[0].node.probe_job(id).unwrap();
+        job.probe().snapshot().warmups_sent
+    };
+    assert_eq!(warmups(&nodes), 0, "precondition");
+    let before = arrived(&nodes);
+
+    for _ in 0..3 {
+        nodes[0].node.poll_probes().await;
+    }
+    while process_available_packets(&mut nodes).await > 0 {}
+
+    assert_eq!(warmups(&nodes), 1, "precondition: asked for once");
+    assert_eq!(arrived(&nodes), before + 1, "defect: not sent");
     cleanup_nodes(&mut nodes).await;
 }
 
@@ -712,7 +763,7 @@ async fn the_target_of_a_probe_that_opened_a_session_can_still_reach_the_prober(
         "precondition: node 1 holds an established responder session"
     );
 
-    let unknown_before = nodes[0].node.stats().session.unknown_session;
+    let unknown_before = nodes[0].node.sessions.stats().unknown_session;
 
     nodes[1]
         .node
@@ -749,7 +800,7 @@ async fn the_target_of_a_probe_that_opened_a_session_can_still_reach_the_prober(
     let snap1 = nodes[1].node.probe_job(id1).unwrap().probe().snapshot();
 
     assert_eq!(
-        nodes[0].node.stats().session.unknown_session,
+        nodes[0].node.sessions.stats().unknown_session,
         unknown_before,
         "node 0 dropped node 1's frames as belonging to an unknown session"
     );
@@ -825,7 +876,7 @@ async fn the_target_can_reach_a_prober_that_lost_the_initiation_tie_break_and_wa
     nodes[p].node.api_probe_cancel(id).await.expect("cancel");
     let cleanup = nodes[p].node.api_probe_poll(id).expect("poll")["report"]["cleanup"].clone();
 
-    let unknown_before = nodes[p].node.stats().session.unknown_session;
+    let unknown_before = nodes[p].node.sessions.stats().unknown_session;
     for _ in 0..5 {
         tokio::time::sleep(Duration::from_millis(10)).await;
         process_available_packets(&mut nodes).await;
@@ -841,7 +892,7 @@ async fn the_target_can_reach_a_prober_that_lost_the_initiation_tie_break_and_wa
     }
 
     assert_eq!(
-        nodes[p].node.stats().session.unknown_session,
+        nodes[p].node.sessions.stats().unknown_session,
         unknown_before,
         "the prober dropped the target's frames as belonging to an unknown session"
     );
@@ -897,6 +948,230 @@ async fn a_second_probe_within_the_idle_timeout_finds_the_session_the_first_left
             .get_session(&node1_addr)
             .is_some_and(|e| e.is_established()),
         "the session is still up after the second probe"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A chain of three nodes, the far end (node 2) out of node 0's reach but
+/// for a lookup: not a peer, its coordinates and key not cached.
+async fn chain_with_an_unknown_end() -> Vec<TestNode> {
+    let mut nodes = run_tree_test(3, &[(0, 1), (1, 2)], false).await;
+    verify_tree_convergence(&nodes);
+    while process_available_packets(&mut nodes).await > 0 {}
+    // From here a test steps the clock itself, so no stage's budget depends
+    // on how long the test takes to run.
+    crate::time::freeze();
+    let far = *nodes[2].node.node_addr();
+    let node = &nodes[0].node;
+    assert!(
+        node.get_peer(&far).is_none()
+            && !node.coord_cache().contains(&far, Node::route_now())
+            && !node.has_cached_identity(&far)
+            && node.get_session(&far).is_none(),
+        "precondition: node 0 knows nothing of node 2"
+    );
+    nodes
+}
+
+/// Deliver packets, one hop a pass, until node 0 holds node 2's coordinates.
+async fn deliver_until_answered(nodes: &mut [TestNode]) {
+    let far = *nodes[2].node.node_addr();
+    for _ in 0..10 {
+        process_available_packets(nodes).await;
+        if nodes[0]
+            .node
+            .coord_cache()
+            .contains(&far, Node::route_now())
+        {
+            return;
+        }
+    }
+    panic!("the lookup was not answered in ten passes");
+}
+
+/// A probe of a target two hops away finds it by a lookup of its own: the
+/// request goes out at admission, the answer is checked against the key the
+/// probe was given, and the session opens over the route it brought.
+#[tokio::test]
+async fn a_probe_of_an_unknown_target_looks_it_up_and_opens_a_session_over_the_answer() {
+    let mut nodes = chain_with_an_unknown_end().await;
+    let far = *nodes[2].node.node_addr();
+    let near = *nodes[1].node.node_addr();
+    let lookup = &nodes[0].node.metrics().lookup;
+    let before = (lookup.req_initiated.get(), lookup.resp_accepted.get());
+
+    let id = start_probe(&mut nodes, 2).await;
+    let snap = |nodes: &[TestNode]| nodes[0].node.probe_job(id).unwrap().probe().snapshot();
+    assert_eq!(snap(&nodes).bloom.verdict, StageVerdict::Running);
+    assert_eq!(
+        nodes[0].node.metrics().lookup.req_initiated.get(),
+        before.0 + 1,
+        "the request goes out at admission, not on the next tick"
+    );
+
+    // A tick before the answer: the request is out, and the probe waits.
+    nodes[0].node.poll_probes().await;
+    assert_eq!(snap(&nodes).bloom.verdict, StageVerdict::Ok);
+    assert_eq!(snap(&nodes).discovery.verdict, StageVerdict::Running);
+    assert!(nodes[0].node.get_session(&far).is_none());
+
+    // The tick after the answer opens the session.
+    deliver_until_answered(&mut nodes).await;
+    nodes[0].node.poll_probes().await;
+    assert_eq!(snap(&nodes).discovery.verdict, StageVerdict::Ok);
+    assert!(
+        nodes[0]
+            .node
+            .get_session(&far)
+            .is_some_and(|e| e.is_initiating()),
+        "defect: the answer's coordinates must open the session on the next tick"
+    );
+    while process_available_packets(&mut nodes).await > 0 {}
+    nodes[0].node.poll_probes().await;
+
+    let lookup = &nodes[0].node.metrics().lookup;
+    assert_eq!(
+        (lookup.req_initiated.get(), lookup.resp_accepted.get()),
+        (before.0 + 1, before.1 + 1),
+        "one request and one answer"
+    );
+    let data = nodes[0].node.api_probe_poll(id).expect("poll accepted");
+    let report = &data["report"];
+    assert_eq!(report["bloom"]["verdict"], "ok");
+    assert_eq!(report["bloom"]["fanout"], 1);
+    assert_eq!(report["discovery"]["verdict"], "ok");
+    assert_eq!(report["discovery"]["source"], "lookup");
+    assert_eq!(report["discovery"]["attempts"], 1);
+    assert_eq!(report["path"]["verdict"], "ok");
+    assert_eq!(report["path"]["next_hop"]["node_addr"], near.to_string());
+    assert_eq!(report["session"]["verdict"], "ok");
+    assert_eq!(report["session"]["preexisting"], false);
+    assert_eq!(report["cleanup"]["lookup_issued"], true);
+    assert_eq!(report["cleanup"]["coords_were_cached"], false);
+    assert!(
+        nodes[2]
+            .node
+            .get_session(nodes[0].node.node_addr())
+            .is_some_and(|e| e.is_established()),
+        "the target holds the other end"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A lookup answered before the next tick is never seen pending by the probe
+/// that started it, and still counts as one attempt.
+#[tokio::test]
+async fn a_probe_whose_lookup_is_answered_before_the_next_tick_reports_one_attempt() {
+    let mut nodes = chain_with_an_unknown_end().await;
+    let far = *nodes[2].node.node_addr();
+    let id = start_probe(&mut nodes, 2).await;
+    deliver_until_answered(&mut nodes).await;
+    assert!(
+        !nodes[0].node.lookups.in_flight().contains_key(&far),
+        "precondition: the lookup ended before the probe was stepped again"
+    );
+
+    nodes[0].node.poll_probes().await;
+
+    let data = nodes[0].node.api_probe_poll(id).expect("poll accepted");
+    let found = &data["report"]["discovery"];
+    assert_eq!(found["verdict"], "ok", "precondition");
+    assert_eq!(found["source"], "lookup", "precondition");
+    assert_eq!(
+        found["attempts"], 1,
+        "defect: a lookup answered within a tick must count its attempt"
+    );
+
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A probe of a target a filter claims and nobody answers for follows the
+/// lookup through its attempts, and fails on the tick the lookup gives up.
+#[tokio::test]
+async fn a_probe_whose_lookup_nobody_answers_counts_its_attempts_and_fails_when_it_gives_up() {
+    let mut nodes = chain_with_an_unknown_end().await;
+    let near = *nodes[1].node.node_addr();
+    let stranger = Identity::generate();
+    super::discovery::claim_in_filter(&mut nodes[0].node, &near, stranger.node_addr());
+    let data = nodes[0].node.api_probe_start(&stranger.npub()).await;
+    let id = data.expect("probe admitted")["probe_id"].as_u64().unwrap();
+    let ladder = nodes[0]
+        .node
+        .config()
+        .node
+        .lookup
+        .attempt_timeouts_secs
+        .clone();
+
+    let mut seen = Vec::new();
+    for secs in ladder {
+        // The daemon's tick runs the lookups' step, then the probes'.
+        process_available_packets(&mut nodes).await;
+        nodes[0].node.check_pending_lookups(Node::route_now()).await;
+        nodes[0].node.poll_probes().await;
+        let job = nodes[0].node.probe_job(id).unwrap();
+        seen.push((
+            job.lookup_attempts(),
+            job.probe().snapshot().discovery.verdict,
+        ));
+        crate::time::advance(Duration::from_secs(secs));
+    }
+    assert_eq!(
+        seen,
+        [1, 2, 3, 4].map(|n| (Some(n), StageVerdict::Running)),
+        "defect: the probe must report the attempt in flight"
+    );
+    nodes[0].node.check_pending_lookups(Node::route_now()).await;
+    nodes[0].node.poll_probes().await;
+
+    let data = nodes[0].node.api_probe_poll(id).expect("poll accepted");
+    assert_eq!(data["state"], "done", "defect: the lookup gave up");
+    let report = &data["report"];
+    assert_eq!(report["overall"], "failed");
+    assert_eq!(report["discovery"]["verdict"], "failed");
+    assert_eq!(report["discovery"]["reason"], "bloom_unconfirmed");
+    assert_eq!(report["discovery"]["attempts"], 4);
+    assert_eq!(report["session"]["reason"], "not_reached");
+    assert!(nodes[0].node.get_session(stranger.node_addr()).is_none());
+
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// Two probes of one target share its lookup. On the tick after the answer
+/// the first opens the session, and the second, stepped after it in the same
+/// tick, already finds the session there. Looking at both probes before
+/// acting on either would have the second report no session yet.
+#[tokio::test]
+async fn a_probe_sees_the_session_another_probe_opened_earlier_in_the_same_tick() {
+    let mut nodes = chain_with_an_unknown_end().await;
+    let far = *nodes[2].node.node_addr();
+    let first = start_probe(&mut nodes, 2).await;
+    let second = start_probe(&mut nodes, 2).await;
+    assert_eq!(
+        nodes[0].node.metrics().lookup.req_deduplicated.get(),
+        1,
+        "precondition: the second probe joined the first's lookup"
+    );
+    deliver_until_answered(&mut nodes).await;
+    assert!(nodes[0].node.get_session(&far).is_none(), "precondition");
+
+    nodes[0].node.poll_probes().await;
+
+    assert!(
+        nodes[0].node.get_session(&far).is_some(),
+        "precondition: the first probe opened the session on this tick"
+    );
+    let found = [first, second].map(|id| {
+        let snap = nodes[0].node.probe_job(id).unwrap().probe().snapshot();
+        assert_eq!(snap.discovery.verdict, StageVerdict::Ok, "precondition");
+        snap.session_preexisting
+    });
+    assert_eq!(
+        found,
+        [false, true],
+        "defect: a probe must be observed after the probes before it have acted"
     );
 
     cleanup_nodes(&mut nodes).await;

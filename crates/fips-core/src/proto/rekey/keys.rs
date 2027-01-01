@@ -77,6 +77,11 @@ impl SendCopy {
     pub fn key(&self) -> Option<&AeadKey> {
         self.0.as_ref()
     }
+
+    /// The keyed AEAD, to be handed on to whoever seals.
+    pub fn into_key(self) -> Option<AeadKey> {
+        self.0
+    }
 }
 
 impl fmt::Debug for SendCopy {

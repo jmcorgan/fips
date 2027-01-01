@@ -38,31 +38,44 @@
 //! path skips the drain. `Draining` and `Stop` share a single teardown-plan
 //! author (`begin_stopping`), so the teardown ordering is defined once.
 //!
-//! ## Health: `Running{Full|Degraded}` and `Failed`
+//! ## Health: `Running{Full|Degraded|Faulted}` and `Failed`
 //!
-//! The machine owns the operator-visible start-completion health policy and,
-//! with it, [`Action::PublishState`]:
+//! The machine owns the operator-visible health policy and, with it,
+//! [`Action::PublishState`]:
 //!
-//! - [`SupState::Running`] carries a [`Health`] (`Full` or `Degraded`), and
-//!   [`SupState::Failed`] is the fatal path. When `Starting.pending` empties (or
+//! - [`SupState::Running`] carries a [`Health`] (`Full`, `Degraded` or
+//!   `Faulted`), and [`SupState::Failed`] is the fatal end of a start. When `Starting.pending` empties (or
 //!   the degenerate no-children path), the machine resolves health once
 //!   ([`SupervisorFsm::resolve_start_health`]): **zero transports up → `Failed`**
 //!   (fatal); **≥1 transport up but a configured optional child failed →
 //!   `Degraded`**; **everything configured came up → `Full`**. Not-configured
 //!   children never count (a node never asked to run DNS is not degraded for
 //!   lacking it); worker-pool failures are `Degraded` at most, never `Failed`.
-//! - the health outcome is a fork that a single direct `self.state` write cannot
+//! - while the node runs, the last transport to exit leaves it `Faulted`
+//!   and not `Failed`: it still sends, serves the sessions something still
+//!   receives for ([`NodeState::Faulted`] says which), and can be stopped and
+//!   drained. Nothing puts an exited transport back, so `Faulted` stays until
+//!   a restart.
+//! - the health outcome is a fork that a single direct state write cannot
 //!   express, so the machine emits [`Action::PublishState`] carrying the resolved
-//!   [`NodeState`]; the driver writes it. The non-forking transitions
-//!   (`Starting`/`Draining`/`Stopping`/`Stopped`) keep their direct `self.state`
-//!   writes; only health outcomes route through `PublishState`.
+//!   [`NodeState`]; the driver writes it, with [`Supervisor::publish`]. It
+//!   writes the non-forking transitions (`Starting`/`Draining`/`Stopping`/
+//!   `Stopped`) on its own; only health outcomes route through `PublishState`.
 //! - the degenerate no-children path resolves to `Failed` (zero transports).
 //!
 //! [`Event::ChildExited`] re-routes health when a task or thread dies at
 //! runtime. Its producers are the children that report their own exit (TUN
-//! threads, the DNS task, the mDNS/Nostr monitor) and, for the crypto worker
-//! pools, the rx loop tick's liveness sweep, which reports a pool's child as
-//! exited when it loses a worker.
+//! threads and the DNS task), the monitor that polls mDNS and Nostr, and two
+//! sweeps of the rx loop's tick: one reports a crypto worker pool as exited
+//! when it loses a worker, the other a transport when the task that listens
+//! on it has ended.
+//!
+//! Not every task of a transport is watched. No event comes from the end of
+//! one of its auxiliary tasks (the Ethernet beacon, the BLE scan, the Tor
+//! control-port monitor), of a task that serves one connection, or of the
+//! thread that receives for one peer over a connected UDP socket. The exit of a
+//! transport adopted from a NAT traversal changes nothing: the machine was
+//! never told that it came up.
 //!
 //! ## Interface presence, and `Degraded` as a level
 //!
@@ -78,10 +91,11 @@
 //!   an absent interface is expected to come back.
 //! - **`Degraded` is a level, not a latch.** Nothing removes a child from
 //!   `failed` during a run, but a child leaves `absent` when its interface
-//!   returns, so [`Self::classify_health`](SupervisorFsm::classify_health) is
-//!   recomputed on every transition **in both directions**. Plugging the WAN
-//!   back in clears that reason, and `Degraded` means "something is broken
-//!   now", not "something broke at some point since boot".
+//!   returns, so [`Self::classify_running`](SupervisorFsm::classify_running)
+//!   recomputes health on every edge and exit, **in both directions**.
+//!   Plugging the WAN back in clears that reason, and `Degraded` means
+//!   "something is broken now", not "something broke at some point since
+//!   boot".
 //!
 //! An absent transport still counts as *up*. It came up — `start_async` returns
 //! `Ok` with the transport absent — so it does not push a single-transport node
@@ -96,10 +110,10 @@
 //! [`Absent`]: crate::transport::ethernet::Presence::Absent
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use crate::node::NodeState;
-use crate::transport::PacketTx;
+#[cfg(test)]
+use crate::node::order::Mark;
 use fips_core::transport::TransportId;
 
 /// A supervised substrate child.
@@ -141,7 +155,8 @@ impl From<crate::ipv6tun::lifecycle::Exit> for Child {
 /// `SubstrateUp` / `SubstrateFailed` / `ChildStopped`.
 ///
 /// There is no periodic tick event. `ChildExited` feeds runtime child-liveness
-/// monitoring, routing health the same way a start failure does.
+/// monitoring, and counts against health as a start failure does, except that
+/// losing the last transport is `Faulted` and not the end of a start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
     /// Begin bring-up. `transports` are the ids the driver has already created
@@ -199,11 +214,11 @@ pub(crate) enum Event {
         child: Child,
     },
     /// A supervised child's task or thread exited on its own at runtime — not
-    /// in response to a `StopChild`. Valid from `Running`; routes
-    /// health the same way a start failure does (the last transport out →
-    /// `Failed`, an optional child out → `Degraded`), but at runtime `Failed` is
-    /// a published health signal, not a teardown — the driver keeps serving. No
-    /// restart (the FSM has no restart action). Inert outside `Running`.
+    /// in response to a `StopChild`. Valid from `Running`, which the machine
+    /// stays in: the last transport out → `Faulted`, any other child out →
+    /// `Degraded`. Either is a published health signal and not a teardown —
+    /// the driver keeps serving. No restart (the FSM has no restart action).
+    /// Inert outside `Running`.
     ChildExited {
         /// The child whose task/thread exited.
         child: Child,
@@ -247,9 +262,9 @@ pub(crate) enum PeeringDesired {
 
 /// An effect the driver must perform. The core never performs I/O itself.
 ///
-/// A health outcome is a fork (`Full`/`Degraded`/`Failed`) that a single
-/// direct `self.state` write cannot express, so the machine authors it as
-/// [`Action::PublishState`]. The driver keeps its direct `self.state` writes
+/// A health outcome is a fork (`Full`/`Degraded`/`Faulted`/`Failed`) that a
+/// single direct state write cannot express, so the machine authors it as
+/// [`Action::PublishState`]. The driver writes the state directly
 /// for the non-forking transitions (`Starting`/`Draining`/`Stopping`/
 /// `Stopped`); every health outcome, at start completion, on a child exit and
 /// on an interface presence edge, routes through `PublishState`.
@@ -262,9 +277,10 @@ pub(crate) enum Action {
     /// health is resolved: at start completion (when `Starting.pending`
     /// empties, or the degenerate no-children path), on a runtime child exit,
     /// and on an interface presence edge while `Running`. It carries the
-    /// outcome, [`NodeState::Running`] (Full), [`NodeState::Degraded`] or
-    /// [`NodeState::Failed`], to the driver, which writes it to the published
-    /// state.
+    /// outcome to the driver, which writes it to the published state:
+    /// [`NodeState::Running`] (Full) or [`NodeState::Degraded`] from any of
+    /// them, [`NodeState::Failed`] only from a start's completion, and
+    /// [`NodeState::Faulted`] only from an exit or an edge.
     PublishState(NodeState),
     /// Tear down this child (the driver performs the stop / join I/O and
     /// reports `ChildStopped`).
@@ -289,8 +305,9 @@ pub(crate) enum Action {
 /// Node health while `Running`. Resolved when `Starting.pending` empties and
 /// again on every runtime child exit and presence edge: `Full` iff every
 /// configured child is up and bound, `Degraded` iff ≥1 transport is up but some
-/// configured child has failed, exited or lost its interface.
-/// Zero transports up is not a health — it is the fatal [`SupState::Failed`].
+/// configured child has failed, exited or lost its interface, `Faulted` iff no
+/// transport is up any more. A start that ends with no transport up has no
+/// health — it is the fatal [`SupState::Failed`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Health {
     /// Every configured child came up, and none has exited or lost its
@@ -303,6 +320,16 @@ pub(crate) enum Health {
     Degraded {
         /// The configured children that failed to start, exited at runtime, or
         /// are absent.
+        reasons: HashSet<Child>,
+    },
+    /// Every transport that came up has since exited, so no new session can
+    /// come in. The node still sends, and is operational, supervised, and can
+    /// be stopped and drained. [`NodeState::Faulted`] says which of its
+    /// sessions go on. Nothing puts an exited transport back, so it stays
+    /// until a restart.
+    Faulted {
+        /// The configured children that failed to start, exited at runtime, or
+        /// are absent, the transports among them.
         reasons: HashSet<Child>,
     },
 }
@@ -328,10 +355,12 @@ pub(crate) enum SupState {
         /// Children asked to spawn that have not yet reported up-or-failed.
         pending: HashSet<Child>,
     },
-    /// All children resolved and ≥1 transport up; node operational. Carries the
-    /// resolved [`Health`] (`Full` or `Degraded`).
+    /// The start completed with ≥1 transport up; node operational. Carries the
+    /// resolved [`Health`]. The machine stays here through every later exit,
+    /// the last transport's included.
     Running {
-        /// Resolved start-completion health.
+        /// The health resolved at start completion, or at the last child exit
+        /// or presence edge since.
         health: Health,
     },
     /// Start completed with zero transports up — fatal. The
@@ -566,62 +595,82 @@ impl SupervisorFsm {
         }
     }
 
-    /// Resolve start-completion health. Called once when
-    /// `Starting.pending` empties (or the degenerate no-children path); the
-    /// classification is shared with runtime child-exit via
-    /// [`Self::classify_health`].
+    /// Resolve start-completion health. Called once, when `Starting.pending`
+    /// empties (or on the degenerate no-children path):
+    ///
+    /// - zero transports up → [`SupState::Failed`] / [`NodeState::Failed`],
+    ///   which only a start ends in;
+    /// - otherwise [`Self::classify_serving`].
+    ///
+    /// A transport whose interface is absent is still counted up: it came up,
+    /// it is simply not bound. Excluding it would make a single-ethernet node
+    /// that booted before its wifi resolve to the fatal
+    /// [`FailReason::NoTransports`] and exit — which is the failure this whole
+    /// mechanism exists to remove. Absence degrades; it never kills.
     fn resolve_start_health(&mut self) -> NodeState {
-        self.classify_health()
-    }
-
-    /// Classify health from the current `up` / `failed` / `absent` sets and set
-    /// the resulting state, returning the [`NodeState`] the driver should
-    /// publish. Shared by start-completion ([`Self::resolve_start_health`]),
-    /// runtime child-exit ([`Self::on_child_exited`]) and the presence edges
-    /// ([`Self::on_child_absent`] / [`Self::on_child_present`]):
-    ///
-    /// - zero transports up → [`SupState::Failed`] / [`NodeState::Failed`];
-    /// - ≥1 transport up but some child in `failed` or `absent` →
-    ///   [`Health::Degraded`] / [`NodeState::Degraded`];
-    /// - everything up, nothing failed, nothing absent → [`Health::Full`] /
-    ///   [`NodeState::Running`].
-    ///
-    /// Worker-pool failures are captured in `failed` like any other optional
-    /// child, so they contribute `Degraded` (never `Failed`) — the inline crypto
-    /// fallback keeps the node correct without the pools.
-    ///
-    /// A transport whose interface is absent is still counted among
-    /// `transports_up`: it came up, it is simply not bound. Excluding it would
-    /// make a single-ethernet node that booted before its wifi resolve to the
-    /// fatal [`FailReason::NoTransports`] and exit — which is the failure this
-    /// whole mechanism exists to remove. Absence degrades; it never kills.
-    ///
-    /// Recomputed in **both** directions. This function is the reason
-    /// `Degraded` is a level rather than a latch.
-    fn classify_health(&mut self) -> NodeState {
-        let transports_up = self
-            .up
-            .iter()
-            .filter(|c| matches!(c, Child::Transport(_)))
-            .count();
-        if transports_up == 0 {
+        if self.transports_up() == 0 {
             self.state = SupState::Failed {
                 reason: FailReason::NoTransports,
             };
-            NodeState::Failed
-        } else if !self.failed.is_empty() || !self.absent.is_empty() {
+            return NodeState::Failed;
+        }
+        self.classify_serving()
+    }
+
+    /// Classify the health of a machine that is `Running`, after a child exit
+    /// ([`Self::on_child_exited`]) or a presence edge
+    /// ([`Self::on_child_absent`] / [`Self::on_child_present`]):
+    ///
+    /// - zero transports up → [`Health::Faulted`] / [`NodeState::Faulted`];
+    /// - otherwise [`Self::classify_serving`].
+    ///
+    /// The machine stays in [`SupState::Running`] whatever it finds, so a node
+    /// that has lost its last transport still takes its later exits and edges,
+    /// and can still be stopped and drained. No outcome here is one a start
+    /// ends in.
+    fn classify_running(&mut self) -> NodeState {
+        if self.transports_up() == 0 {
             self.state = SupState::Running {
-                health: Health::Degraded {
+                health: Health::Faulted {
                     reasons: self.degraded_children(),
                 },
             };
-            NodeState::Degraded
-        } else {
-            self.state = SupState::Running {
-                health: Health::Full,
-            };
-            NodeState::Running
+            return NodeState::Faulted;
         }
+        self.classify_serving()
+    }
+
+    /// Classify the health of a node with ≥1 transport up from `failed` and
+    /// `absent`, set the resulting state and return the [`NodeState`] the
+    /// driver should publish:
+    ///
+    /// - some child in either set → [`Health::Degraded`] /
+    ///   [`NodeState::Degraded`];
+    /// - both empty → [`Health::Full`] / [`NodeState::Running`].
+    ///
+    /// Worker-pool failures are captured in `failed` like any other optional
+    /// child, so they contribute `Degraded` and no more — the inline crypto
+    /// fallback keeps the node correct without the pools.
+    ///
+    /// Recomputed in **both** directions, which is why `Degraded` is a level
+    /// rather than a latch.
+    fn classify_serving(&mut self) -> NodeState {
+        let reasons = self.degraded_children();
+        let (health, state) = if reasons.is_empty() {
+            (Health::Full, NodeState::Running)
+        } else {
+            (Health::Degraded { reasons }, NodeState::Degraded)
+        };
+        self.state = SupState::Running { health };
+        state
+    }
+
+    /// How many transports are up, the ones whose interface is away included.
+    fn transports_up(&self) -> usize {
+        self.up
+            .iter()
+            .filter(|c| matches!(c, Child::Transport(_)))
+            .count()
     }
 
     /// An interface-bound child lost its interface.
@@ -645,7 +694,7 @@ impl SupervisorFsm {
                 if !self.absent.insert(child) {
                     return Vec::new();
                 }
-                vec![Action::PublishState(self.classify_health())]
+                vec![Action::PublishState(self.classify_running())]
             }
             _ => Vec::new(),
         }
@@ -665,7 +714,7 @@ impl SupervisorFsm {
                 if !self.absent.remove(&child) {
                     return Vec::new();
                 }
-                vec![Action::PublishState(self.classify_health())]
+                vec![Action::PublishState(self.classify_running())]
             }
             _ => Vec::new(),
         }
@@ -737,15 +786,13 @@ impl SupervisorFsm {
     /// `pending` / `up` sets and the `SubstrateUp` / `SubstrateFailed` /
     /// `ChildStopped` events, so a stray exit signal in those states is ignored.
     ///
-    /// The exit is routed exactly like a start-time failure via
-    /// [`Self::classify_health`] — the last transport out → `Failed`, an optional
-    /// child out → `Degraded{+child}` — the runtime analogue of the
-    /// start-time policy. Two differences from start: `Failed` here is a
-    /// published health signal only (the driver keeps serving, per the resolved
-    /// runtime policy — no auto-teardown), and there is no restart (the FSM has
-    /// no restart action). If the exiting child is not currently up (a duplicate
-    /// signal, or one that never came up) the machine is unchanged and emits
-    /// nothing.
+    /// The child joins `failed`, as one that failed to start does, and
+    /// [`Self::classify_running`] judges what is left: the last transport out →
+    /// `Faulted`, any other child out → `Degraded{+child}`. Both are published
+    /// health signals only: the machine stays `Running` and the driver keeps
+    /// serving, with no teardown, and no restart (the FSM has no restart
+    /// action). If the exiting child is not currently up (a duplicate signal, or
+    /// one that never came up) the machine is unchanged and emits nothing.
     fn on_child_exited(&mut self, child: Child) -> Vec<Action> {
         if !matches!(self.state, SupState::Running { .. }) {
             return Vec::new();
@@ -756,7 +803,7 @@ impl SupervisorFsm {
         // An exit supersedes an absence: the child is gone, not waiting.
         self.absent.remove(&child);
         self.failed.insert(child);
-        vec![Action::PublishState(self.classify_health())]
+        vec![Action::PublishState(self.classify_running())]
     }
 
     /// Teardown order over the up-set:
@@ -793,164 +840,123 @@ impl SupervisorFsm {
     }
 }
 
-/// Owner of the node's lifecycle-managed substrate handles plus the sans-IO
-/// [`SupervisorFsm`] that authors their spawn/teardown ordering.
+/// The published [`NodeState`] with the sans-IO [`SupervisorFsm`] that authors
+/// the spawn/teardown ordering of the node's children.
 ///
-/// The fields moved here off `Node` are exactly the children the supervisor
-/// governs — the packet-send channel, the TUN reader/writer plumbing, the DNS
-/// responder task, the Nostr/LAN rendezvous drivers, and (on unix) the
-/// encrypt/decrypt worker pools — together with the published `NodeState`.
-/// This is a pure relocation: the driver (`start()`/`stop()`) reaches each
-/// field through `self.supervisor.*`, and the initializers are the same ones
-/// `Node::new` used.
+/// Both are private: the driver (`start()`/`stop()`) hands the machine an
+/// event with [`Self::note`] or [`Self::plan`] and writes the state with
+/// [`Self::publish`], so when a health the machine resolved is published
+/// stays the driver's choice. The handles of the children the machine governs,
+/// the Nostr and mDNS rendezvous, the IPv6 adapter's, the encrypt/decrypt
+/// worker pools and the transports, are in the node's runtime.
 pub(crate) struct Supervisor {
-    /// Node operational state (the published `NodeState`; the driver keeps its
-    /// verbatim writes here at their current positions).
-    pub(in crate::node) state: NodeState,
-
-    /// Packet sender for transports.
-    pub(in crate::node) packet_tx: Option<PacketTx>,
-
-    /// TUN and DNS child state and handles: our address, the TUN state and
-    /// the ICMPv6 rate limiter; the TUN device name, channels, reader and
-    /// writer threads and (macOS/FreeBSD) shutdown pipe; and the DNS
-    /// responder task, bound address and peer-alias sender.
-    pub(in crate::node) ipv6tun: crate::ipv6tun::lifecycle::Handles,
-
-    /// The node's end of the link to the IPv6 adapter: `Some` from the
-    /// attach in `start()` until teardown drops the packet channels.
-    pub(in crate::node) host_link: Option<crate::ipv6tun::link::HostLink>,
-
-    /// The node's receiver of the adapter's datagrams: `Some` from the
-    /// attach until the receive loop takes it, or teardown drops it.
-    pub(in crate::node) datagram_rx: Option<crate::ipv6tun::link::DatagramRx>,
-
-    /// The node's receiver of the keys the adapter learned: `Some` from the
-    /// attach until the receive loop takes it, or teardown drops it.
-    pub(in crate::node) learned_rx: Option<crate::ipv6tun::link::LearnedRx>,
-
-    /// The receiver of the adapter's children's exits: `Some` from the start
-    /// that opened it until the receive loop takes it.
-    pub(in crate::node) exit_rx: Option<crate::ipv6tun::lifecycle::ExitRx>,
-
-    /// Sender for each UDP listen socket the transport spawn binds — its raw
-    /// fd and the instance name it was configured under — armed by
-    /// [`Node::enable_app_owned_udp_fd`](crate::Node::enable_app_owned_udp_fd)
-    /// and fired from the transport-spawn arm of `start()` once the socket is
-    /// bound. `None` unless the embedder armed it.
-    #[cfg(unix)]
-    pub(in crate::node) udp_fd_tx: Option<std::sync::mpsc::Sender<crate::node::AppOwnedUdpSocket>>,
-
-    /// Node-side driver state for the Nostr overlay peer-rendezvous
-    /// subsystem: the engine handle, its startup timestamp, the one-shot
-    /// startup-sweep latch, and the per-peer bootstrap-transport bookkeeping
-    /// adopted from NAT-traversal handoffs.
-    pub(in crate::node) nostr_rendezvous: crate::nostr::RendezvousDriver,
-    /// mDNS / DNS-SD responder + browser for local-link peer discovery.
-    /// Identity is unverified at this layer — the Noise XX handshake
-    /// initiated against an mDNS-observed endpoint is what proves the
-    /// peer holds the matching private key.
-    pub(in crate::node) lan_rendezvous: Option<Arc<crate::mdns::LanRendezvous>>,
-
-    /// Off-task FMP-encrypt + UDP-send worker pool. Unix-only —
-    /// the worker issues direct sendmmsg(2) / sendmsg+UDP_GSO calls
-    /// on raw fds via `AsRawFd`. None on Windows or when no worker
-    /// thread could be started.
-    #[cfg(unix)]
-    pub(crate) encrypt_workers: Option<crate::node::encrypt_worker::EncryptWorkerPool>,
-
-    /// Off-task FMP decrypt worker pool — receiver-side mirror of
-    /// `encrypt_workers`. Workers are shards: each owns its session
-    /// state directly in a thread-local `HashMap` (no `RwLock`,
-    /// no `Mutex` per packet). Hash-by-cache-key dispatch.
-    /// None on Windows, with `FIPS_DECRYPT_WORKERS=0`, or when no worker
-    /// thread could be started.
-    #[cfg(unix)]
-    pub(crate) decrypt_workers: Option<crate::node::decrypt_worker::DecryptWorkerPool>,
-
-    /// A watch on each UDP socket that may hold a listen port past the stop
-    /// of its transport: every connected socket from when it is opened, so
-    /// one whose peer has since been removed is here too, and each listen
-    /// socket from when its transport stops. The teardown waits on them. A
-    /// strong count of 0 means the socket is closed.
-    #[cfg(unix)]
-    pub(in crate::node) udp_sockets: Vec<std::sync::Weak<()>>,
-
-    /// Pools a test has built for start-up to install in place of spawning
-    /// its own.
-    #[cfg(all(test, unix))]
-    pub(in crate::node) staged_pools: StagedPools,
-
-    /// Transport-medium change detection: the receiver the rx loop drains and
-    /// the detector task behind it.
-    ///
-    /// Deliberately **not** a [`Child`]. The FSM's children are the substrate
-    /// the node's health is defined against — a detector that dies makes
-    /// recovery slower, not the node unhealthy, and giving it a `Child` would
-    /// put it in the start plan, the teardown order and the N-of-M health
-    /// policy for no gain. It is spawned after bring-up and aborted in
-    /// teardown, like the runtime child-liveness monitor.
-    pub(in crate::node) netmon_rx: Option<crate::node::netmon::NetChangeRx>,
-    /// Handle for the detector task, aborted at teardown.
-    pub(in crate::node) netmon_task: Option<tokio::task::JoinHandle<()>>,
+    /// Node operational state (the published `NodeState`).
+    state: NodeState,
 
     /// The sans-IO lifecycle FSM authoring spawn/teardown ordering.
-    pub(in crate::node) fsm: SupervisorFsm,
-}
-
-/// Crypto worker pools a test hands to start-up, each taken by the first
-/// start of its pool's child.
-#[cfg(all(test, unix))]
-#[derive(Default)]
-pub(in crate::node) struct StagedPools {
-    pub encrypt: Option<crate::node::encrypt_worker::EncryptWorkerPool>,
-    pub decrypt: Option<crate::node::decrypt_worker::DecryptWorkerPool>,
-    /// Makes the next start run no decrypt workers, as
-    /// `FIPS_DECRYPT_WORKERS=0` does, without a change to the environment
-    /// every test shares.
-    pub no_decrypt: bool,
+    fsm: SupervisorFsm,
 }
 
 impl Supervisor {
-    /// A fresh supervisor with all handles empty and the FSM in `Created`,
-    /// matching the field initializers `Node::new` previously used. The
-    /// TUN and DNS state, built by the node from its identity and config,
-    /// is handed in.
-    pub(crate) fn new(ipv6tun: crate::ipv6tun::lifecycle::Handles) -> Self {
+    /// A fresh supervisor: the node and the FSM in `Created`.
+    pub(crate) fn new() -> Self {
         Self {
             state: NodeState::Created,
-            packet_tx: None,
-            ipv6tun,
-            host_link: None,
-            datagram_rx: None,
-            learned_rx: None,
-            exit_rx: None,
-            #[cfg(unix)]
-            udp_fd_tx: None,
-            nostr_rendezvous: crate::nostr::RendezvousDriver::default(),
-            lan_rendezvous: None,
-            #[cfg(unix)]
-            encrypt_workers: None,
-            #[cfg(unix)]
-            decrypt_workers: None,
-            #[cfg(unix)]
-            udp_sockets: Vec::new(),
-            #[cfg(all(test, unix))]
-            staged_pools: StagedPools::default(),
-            netmon_rx: None,
-            netmon_task: None,
             fsm: SupervisorFsm::new(),
         }
     }
 
-    /// Have the next teardown wait until `socket` is closed, and forget the
-    /// sockets that already are.
-    #[cfg(unix)]
-    pub(in crate::node) fn watch_socket(&mut self, socket: std::sync::Weak<()>) {
-        self.udp_sockets.retain(|held| held.strong_count() > 0);
-        self.udp_sockets.push(socket);
+    /// The published state.
+    pub(in crate::node) fn state(&self) -> NodeState {
+        self.state
+    }
+
+    /// Write the published state.
+    pub(in crate::node) fn publish(&mut self, state: NodeState) {
+        ordered!(Mark::State(state), self.state = state);
+    }
+
+    /// Tell the machine what became of a child, and return the health it
+    /// resolved to publish, if it resolved one. Nothing is published here: a
+    /// start collects what its children resolve and publishes once, at its
+    /// end.
+    pub(in crate::node) fn note(&mut self, event: Event) -> Option<NodeState> {
+        self.step(event)
+            .into_iter()
+            .rev()
+            .find_map(|action| match action {
+                Action::PublishState(state) => Some(state),
+                _ => None,
+            })
+    }
+
+    /// Begin a start, a stop or a drain, or end a drain's window, and return
+    /// what the machine has the driver do, in order. A start with no child at
+    /// all comes back as the health it resolves to.
+    pub(in crate::node) fn plan(&mut self, event: Event) -> Vec<Action> {
+        self.step(event)
+    }
+
+    /// Give the machine `event`, for [`Self::note`] and [`Self::plan`].
+    fn step(&mut self, event: Event) -> Vec<Action> {
+        ordered!(mark_of(&event), self.fsm.step(event))
+    }
+
+    /// Rebuild the machine as running with the children `up`, which is what a
+    /// teardown is planned from. It forgets which children had failed or were
+    /// absent.
+    pub(in crate::node) fn seed(&mut self, up: Vec<Child>) {
+        ordered!(Mark::Seeded, self.fsm = SupervisorFsm::running_with(up));
+    }
+
+    /// Whether the machine is in the bounded-drain window.
+    pub(in crate::node) fn is_draining(&self) -> bool {
+        self.fsm.is_draining()
+    }
+
+    /// Every child that degrades the node: those that failed or exited, and
+    /// those whose interface is away.
+    pub(in crate::node) fn degraded(&self) -> HashSet<Child> {
+        self.fsm.degraded_children()
+    }
+
+    /// The children whose interface is away.
+    pub(in crate::node) fn absent(&self) -> &HashSet<Child> {
+        self.fsm.absent()
+    }
+
+    /// Set the published state for a test that did not start its node.
+    #[cfg(test)]
+    pub(in crate::node) fn force(&mut self, state: NodeState) {
+        self.state = state;
     }
 }
+
+/// The mark of the machine taking `event`.
+#[cfg(test)]
+fn mark_of(event: &Event) -> Mark {
+    match event {
+        Event::Start { .. } => Mark::Fsm("start"),
+        Event::SubstrateUp { child } => Mark::Fed {
+            child: *child,
+            up: true,
+        },
+        Event::SubstrateFailed { child } => Mark::Fed {
+            child: *child,
+            up: false,
+        },
+        Event::Stop => Mark::Fsm("stop"),
+        Event::Drain { .. } => Mark::Fsm("drain"),
+        Event::DrainDeadlineElapsed => Mark::Fsm("drain deadline"),
+        Event::ChildStopped { child } => Mark::Stopped(*child),
+        Event::ChildExited { .. } => Mark::Fsm("child exited"),
+        Event::ChildAbsent { .. } | Event::ChildPresent { .. } => Mark::Fsm("presence"),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/supervisor.rs"]
+mod exit_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1467,29 +1473,30 @@ mod tests {
     }
 
     #[test]
-    fn child_exited_last_transport_is_failed() {
-        // The only transport exits → Failed (published), but no teardown action:
-        // per the runtime policy the driver keeps serving on the Failed health
-        // signal; the FSM emits only `PublishState(Failed)`.
+    fn child_exited_last_transport_is_faulted() {
+        // The only transport exits → Faulted (published), and no teardown action:
+        // the driver keeps serving, and the machine stays `Running`.
         let mut s = SupervisorFsm::running_with([Child::Transport(tid(1)), Child::Dns]);
         assert_eq!(
             s.step(Event::ChildExited {
                 child: Child::Transport(tid(1))
             }),
-            vec![Action::PublishState(NodeState::Failed)]
+            vec![Action::PublishState(NodeState::Faulted)]
         );
         assert_eq!(
             s.state(),
-            &SupState::Failed {
-                reason: FailReason::NoTransports
+            &SupState::Running {
+                health: Health::Faulted {
+                    reasons: [Child::Transport(tid(1))].into()
+                }
             }
         );
     }
 
     #[test]
-    fn child_exited_accumulates_reasons_then_fails_on_last_transport() {
+    fn child_exited_accumulates_reasons_then_faults_on_last_transport() {
         // Runtime exits accumulate in `reasons` and stay Degraded while a
-        // transport survives; the last transport out flips to Failed.
+        // transport survives; the last transport out flips to Faulted.
         let mut s = SupervisorFsm::running_with([
             Child::Transport(tid(1)),
             Child::Transport(tid(2)),
@@ -1512,14 +1519,20 @@ mod tests {
         reasons.insert(Child::Nostr);
         reasons.insert(Child::Transport(tid(1)));
         assert_eq!(s.failed(), &reasons);
-        // Last transport out → Failed.
+        // Last transport out → Faulted, with every exit as its reason.
         assert_eq!(
             s.step(Event::ChildExited {
                 child: Child::Transport(tid(2))
             }),
-            vec![Action::PublishState(NodeState::Failed)]
+            vec![Action::PublishState(NodeState::Faulted)]
         );
-        assert!(matches!(s.state(), SupState::Failed { .. }));
+        reasons.insert(Child::Transport(tid(2)));
+        assert_eq!(
+            s.state(),
+            &SupState::Running {
+                health: Health::Faulted { reasons }
+            }
+        );
     }
 
     #[test]

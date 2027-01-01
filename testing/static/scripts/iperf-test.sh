@@ -98,7 +98,7 @@ echo ""
 # Print topology so the operator can see the configured routing
 # context. The bench measures iperf3 throughput between the named
 # nodes — labels DO NOT encode hop count, since peer discovery
-# converges every same-subnet pair onto a direct UDP path within a
+# converges every same-subnet pair onto a direct path within a
 # few ticks regardless of the static `peers:` list.
 if [ "$PROFILE" = "mesh" ]; then
     echo "Topology (static \`peers:\` from mesh.yaml):"
@@ -108,7 +108,7 @@ if [ "$PROFILE" = "mesh" ]; then
     echo "  D peers with: A, C, E"
     echo "  E peers with: A, C, D"
     echo "  (Same docker-bridge subnet — discovery converges every"
-    echo "   pair onto a direct UDP path; static \`peers:\` only seeds"
+    echo "   pair onto a direct path; static \`peers:\` only seeds"
     echo "   the initial mesh, not the steady-state routing.)"
 elif [ "$PROFILE" = "chain" ]; then
     echo "Topology (static chain): A — B — C — D — E"

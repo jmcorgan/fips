@@ -104,23 +104,26 @@ pub(in crate::node::tests) async fn restart_dial(nodes: &mut [TestNode], config:
     );
 }
 
-/// Outbound connections in the TCP pool of `tn`'s transport `id`. Reading
-/// them finishes no connect, as asking for a connection's state does.
+/// Outbound connections in the TCP pool of `tn`'s transport `id`, each there
+/// from the moment its connect opened it. Counting them does not count as asking
+/// about one, as asking for its state does.
 fn outbound(tn: &TestNode, id: TransportId) -> u64 {
-    match tn.node.transports.get(&id) {
+    match tn.node.runtime.transports.get(&id) {
         Some(TransportHandle::Tcp(t)) => t.stats().snapshot().pool_outbound,
         _ => panic!("precondition: transport {id} is a TCP transport"),
     }
 }
 
 /// Ask for the state of the connection to `addr` until it has left
-/// `Connecting`, which also moves a finished connect into the pool. The
-/// limit counts polls, so a loaded host only makes the wait longer, and it
-/// fails as a precondition: a connect that has not finished must not read as
-/// a connection that was closed.
+/// `Connecting`. An answer of `Connected` also makes the connection the
+/// caller's to close: the transport no longer drops it for want of anyone
+/// asking. The limit counts polls, so a loaded host only makes the wait
+/// longer, and it fails as a precondition: a connect that has not finished
+/// must not read as a connection that was closed.
 async fn connect_settled(tn: &TestNode, id: TransportId, addr: &TransportAddr) -> ConnectionState {
     let transport = tn
         .node
+        .runtime
         .transports
         .get(&id)
         .expect("precondition: the transport is held");
@@ -158,6 +161,7 @@ async fn with_tcp() -> (Vec<TestNode>, NodeAddr, TransportId) {
         .expect("precondition: the TCP transport starts");
     nodes[0]
         .node
+        .runtime
         .transports
         .insert(t3, TransportHandle::Tcp(tcp));
     (nodes, b, t3)
@@ -360,6 +364,7 @@ async fn a_connect_at_a_pair_another_link_uses_stays_open() {
     nodes[0].node.path_tick().await;
     let transport = nodes[0]
         .node
+        .runtime
         .transports
         .get(&t3)
         .expect("precondition: the transport is held");

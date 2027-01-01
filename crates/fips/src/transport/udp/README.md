@@ -12,7 +12,7 @@ entry in `create_transports` (`crates/fips/src/node/mod.rs`) and drives it throu
 Parts of the node reach past the handle into this transport. Its
 off-task send paths take a clone of the socket (`async_socket()`) and
 resolve addresses through `resolve_for_off_task()`
-(`crates/fips/src/node/mod.rs`, `crates/fips/src/node/handlers/session.rs`,
+(`crates/fips/src/node/mod.rs`, `crates/fips/src/node/handlers/session/send.rs`,
 `crates/fips/src/node/dataplane/connected_udp.rs`); the node lifecycle hands a NAT
 traversal socket to `adopt_socket_async` (`crates/fips/src/node/lifecycle/mod.rs`);
 and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_intake.rs`).
@@ -36,7 +36,11 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   `DNS_CACHE_MAX_ENTRIES` 256 names). `congestion()` reports the kernel
   drop counter. `accept_connections()` is false under `outbound_only`,
   otherwise the configured value; the node's handshake handler is the
-  gate that consults it. It carries an inline `mod tests` block.
+  gate that consults it. `recv_task_finished` tells the node when nothing
+  receives here any more: the receive loop has ended or its interface has
+  gone, and the binder that would replace the socket, if there is one, has
+  ended too. It carries an inline `mod tests`
+  block and declares `exit_tests` from `tests/`.
 - `binding.rs`: `Binding`, the slot the instance's socket and receive
   loop live in, which every reader takes the socket from at the time it
   needs it, and `Opener`, the one routine that opens a socket (on the
@@ -54,11 +58,12 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   retried with `presence::bind_backoff`; a failed bind at start on a
   present interface still fails the start.
 - `classify.rs`: what happens to each received datagram before FMP sees
-  it, `Fmp` or `Discard`. A subsystem registers a `Classifier` (a plain
-  `fn`, so the receive loop and every drain thread can copy it) with
-  `set_classifier`; an instance with none uses the default filter, which
-  discards the two reserved punch-packet prefixes. The node registers
-  `crate::nostr::classify_datagram` when Nostr rendezvous is enabled.
+  it, `Fmp` or `Discard`. The default filter discards the two reserved
+  punch-packet prefixes (`fips_core::utils::punch`), and every instance
+  the node creates or adopts uses it, with or without Nostr rendezvous. A
+  `Classifier` (a plain `fn`, so the receive loop and every drain thread
+  can copy it) registered with `set_classifier` decides in its place, and
+  must discard those prefixes itself.
 - `dns.rs`: hostname resolution off the caller's task. Every caller of
   the send and resolve paths runs on the node's receive loop, so a lookup
   runs in a spawned task and the caller that started it waits at most

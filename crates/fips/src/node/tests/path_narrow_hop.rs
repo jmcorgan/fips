@@ -12,6 +12,7 @@
 //! packet A would send B. Every run is on the frozen clock, stepped only by
 //! the machines' wakes.
 
+use super::discovery::claim_in_filter;
 use super::paths::{enabled, loopback_mut, second_transport, state_at, t2};
 use super::rekey_parity::linked_pair;
 use super::spanning_tree::{TestNode, cleanup_nodes};
@@ -21,6 +22,7 @@ use crate::proto::fmp::wire::{
     COMMON_PREFIX_SIZE, CommonPrefix, FRAME_OVERHEAD, PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2,
 };
 use crate::proto::link::SessionDatagram;
+use crate::proto::lookup::LookupRequest;
 use crate::transport::TransportType;
 use fips_core::proto::path::PathState;
 
@@ -455,4 +457,26 @@ async fn a_stream_path_proven_below_its_link_mtu_by_lost_probes_keeps_the_link_m
     );
     assert!(large && frame == 1280, "a {frame}-byte frame arrives");
     assert_eq!(state, Some(PathState::Live));
+}
+
+/// A hop of 1000 bytes between two link MTUs of 1280: the path proves less than
+/// a request asks of its links, and the request is passed on to B all the same.
+/// Whether a link is large enough goes by its own MTU.
+#[tokio::test]
+async fn a_request_is_passed_on_by_the_links_mtu_whatever_its_path_proves() {
+    const ID: u64 = 77;
+    let mut rig = Rig::pinned(1280, 1000).await;
+    let carried = rig.nodes[0].node.next_mtu(&rig.b);
+    assert!(
+        carried.is_some_and(|mtu| mtu <= 1000),
+        "precondition: A's path to B carries less than its link: {carried:?}"
+    );
+    let [target, origin, from] = [(); 3].map(|()| *Identity::generate().node_addr());
+    claim_in_filter(&mut rig.nodes[0].node, &rig.b, &target);
+    let request = LookupRequest::new(ID, target, origin, 5, 1280).encode();
+    let a = &mut rig.nodes[0].node;
+    a.handle_lookup_request(&from, &request[1..]).await;
+    let to = a.lookups.recent().requests[&ID].forwarded_to.clone();
+    cleanup_nodes(&mut rig.nodes).await;
+    assert_eq!(to, [rig.b], "defect: B is judged by its path");
 }

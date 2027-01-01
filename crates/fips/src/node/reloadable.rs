@@ -39,7 +39,7 @@
 //! Two node-owned resources are deliberately *not* `Reloadable` because
 //! neither has a "re-read from a backing source" concept:
 //!
-//! - `path_mtu_lookup` is an event-driven cache (`PathMtuMap`)
+//! - `path_mtus` is an event-driven cache (the core's `PathMtus`)
 //!   populated from observed path-MTU discovery traffic, not loaded from a
 //!   file. There is nothing to poll. Release is mostly event-driven for the
 //!   same reason: an entry is dropped when the path it describes is declared
@@ -54,7 +54,7 @@
 //!   inside a session carry no deadline. That sweep is expiry, not a reload.
 //!   (The read side could adopt the same lock-free `ArcSwap` shape in the
 //!   future, but that is an optimization, not a reload.)
-//! - `nostr_rendezvous` is an async spawned subsystem, not a snapshot of disk
+//! - the Nostr rendezvous is an async spawned subsystem, not a snapshot of disk
 //!   state.
 //!
 //! Both [`HostMapReloadable`] and the peer ACL reloader currently stat

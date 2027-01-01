@@ -536,10 +536,12 @@ async fn a_worker_decrypt_failure_logs_the_frames_index_and_path() {
     )
     .await;
     let n0 = &mut nodes[0].node;
-    n0.supervisor.decrypt_workers = Some(DecryptWorkerPool::for_test(vec![TestWorker::Run]));
+    n0.runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::for_test(vec![TestWorker::Run])));
     let offer = n0.get_peer(&node1_addr).unwrap().offer_to_workers();
     n0.run_link_outputs(&node1_addr, offer);
-    let mut events = n0.decrypt_fallback_rx.take().expect("the event receiver");
+    let mut events = n0.runtime.pools.take_events().expect("the event receiver");
     let idx = n0.get_peer(&node1_addr).unwrap().our_index().unwrap();
     assert!(
         n0.decrypt_registered_sessions.contains(&idx.as_u32()),

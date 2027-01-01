@@ -87,7 +87,9 @@ Each directory has its own README.
   (`run_ok`, `in_netns`) the root-only tests use, `shortage`, which runs a
   test in a child process that has no file descriptor left, and `write_script`,
   which writes a stand-in for a system program from a child process so
-  that no fork in the test process can hold it open for writing.
+  that no fork in the test process can hold it open for writing. It also
+  sets the test binary's allocator, which counts each thread's allocations
+  (`allocations`).
 
 ## Rules for this level
 

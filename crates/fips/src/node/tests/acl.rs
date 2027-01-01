@@ -2,7 +2,7 @@ use super::*;
 use crate::ReceivedPacket;
 use crate::hosts::HostMap;
 use crate::node::acl::PeerAclReloader;
-use crate::node::reloadable::HostMapReloadable;
+use crate::node::names::Names;
 use crate::proto::fmp::wire::build_msg2;
 use fips_core::utils::index::SessionIndex;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::time::Duration;
 fn make_acl_node() -> (tempfile::TempDir, Node) {
     let dir = tempfile::tempdir().unwrap();
     let mut node = Node::new(Config::new()).unwrap();
-    node.peer_acl = PeerAclReloader::with_paths(
+    node.runtime.acl = PeerAclReloader::with_paths(
         dir.path().join("peers.allow"),
         dir.path().join("peers.deny"),
     );
@@ -183,7 +183,7 @@ async fn test_inbound_msg3_denied_triggers_disconnect() {
 
     let dir_b = tempfile::tempdir().unwrap();
     let mut node_b = make_node();
-    node_b.peer_acl = PeerAclReloader::with_paths(
+    node_b.runtime.acl = PeerAclReloader::with_paths(
         dir_b.path().join("peers.allow"),
         dir_b.path().join("peers.deny"),
     );
@@ -214,9 +214,11 @@ async fn test_inbound_msg3_denied_triggers_disconnect() {
     let addr_b = TransportAddr::from_string(&transport_b.local_addr().unwrap().to_string());
 
     node_a
+        .runtime
         .transports
         .insert(transport_id_a, TransportHandle::Udp(transport_a));
     node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -263,7 +265,7 @@ async fn test_inbound_msg3_denied_triggers_disconnect() {
         .raw()
         .insert((transport_id_a, our_index_a.as_u32()), link_id_a);
 
-    let transport = node_a.transports.get(&transport_id_a).unwrap();
+    let transport = node_a.runtime.transports.get(&transport_id_a).unwrap();
     transport
         .send(&addr_b, &wire_msg1)
         .await
@@ -316,10 +318,10 @@ async fn test_inbound_msg3_denied_triggers_disconnect() {
     );
 
     // Clean up transports
-    for (_, t) in node_a.transports.iter_mut() {
+    for (_, t) in node_a.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
-    for (_, t) in node_b.transports.iter_mut() {
+    for (_, t) in node_b.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -330,7 +332,7 @@ async fn test_host_map_hot_reloads_from_tick() {
     let hosts_path = dir.path().join("hosts");
 
     let mut node = Node::new(Config::new()).unwrap();
-    node.host_map = HostMapReloadable::new(HostMap::new(), hosts_path.clone());
+    node.names = Names::new(HostMap::new(), hosts_path.clone());
 
     let peer = Identity::generate();
     let peer_addr = *PeerIdentity::from_pubkey_full(peer.pubkey_full()).node_addr();

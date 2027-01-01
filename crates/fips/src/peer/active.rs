@@ -1773,6 +1773,15 @@ impl ActivePeer {
         }
     }
 
+    /// Test-only seam: leave this link no counter to seal another frame on.
+    /// Compiled out of release builds.
+    #[cfg(test)]
+    pub(crate) fn spend_counters(&mut self) {
+        if let Some(rekey) = self.rekey.as_mut() {
+            rekey.spend_counters();
+        }
+    }
+
     /// Test-only seam: seal `plaintext` under this peer's session in `slot`
     /// for `receiver_idx` with header flags `flags`, as the inline send path
     /// seals a frame, and return the framed wire bytes. A test forges with it

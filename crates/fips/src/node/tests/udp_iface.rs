@@ -34,7 +34,7 @@ async fn a_node_whose_only_transport_is_udp_on_a_missing_interface_starts_degrad
     );
     assert_eq!(node.state(), NodeState::Degraded);
     assert!(
-        node.transports.values().all(|t| !t.is_bound()),
+        node.runtime.transports.values().all(|t| !t.is_bound()),
         "the instance has no socket while its interface is missing"
     );
     node.stop().await.ok();
@@ -131,7 +131,8 @@ fn a_udp_instance_whose_interface_appears_after_start_is_bound_and_health_recove
             let mut node = make_node_with(config);
             node.start().await.expect("the node starts");
             let bound = |node: &Node| {
-                node.transports
+                node.runtime
+                    .transports
                     .values()
                     .any(|t| t.name() == Some("bound") && t.is_bound())
             };

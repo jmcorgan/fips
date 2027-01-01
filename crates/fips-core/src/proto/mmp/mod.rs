@@ -43,10 +43,7 @@ mod tests;
 #[doc(hidden)]
 pub use algorithms::{DualEwma, JitterEstimator, SrttEstimator, compute_etx, quality_index};
 #[doc(hidden)]
-pub use core::{
-    BackoffUpdate, LinkReportKind, LinkReportSnapshot, MmpAction, PeerLivenessSnapshot, SendResult,
-    SessionReportKind, SessionReportSnapshot,
-};
+pub use core::{LinkReportKind, LinkReportSnapshot, MmpAction, PeerLivenessSnapshot};
 #[doc(hidden)]
 pub use metrics::{MmpMetrics, RrLog};
 #[doc(hidden)]

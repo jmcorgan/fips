@@ -47,6 +47,9 @@ that adds its backend and its arm in the cascade.
     UUID and the bound PSM, and starts the scan and probe loop;
     `stop_async` stops them and every connection. With
     `accept_connections` off there is no listener, and so no advertising.
+    `recv_task_finished` tells the node when the accept loop has ended by
+    itself. The scan's end is not reported: it ends whenever the scanner
+    does, and the listener goes on.
   - `Channels`: the one place every path that builds a channel (the
     accept loop, the probe, the node's own dial) starts its reader and
     writer and offers it to the pool (`admit`), records the outcome in the

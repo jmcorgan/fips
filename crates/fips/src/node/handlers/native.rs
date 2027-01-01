@@ -5,27 +5,24 @@
 //! which is why the receive path takes no lock.
 //!
 //! The work itself is in [`crate::native::link`], as a free function over the
-//! registry. This file supplies the clock and nothing else, so the logic the
-//! daemon runs is the same logic a test drives without building a node.
+//! registry, so the logic the daemon runs is the same logic a test drives
+//! without building a node. A datagram that a client sends goes out on its
+//! destination's session here, and the core's `NativeHold`
+//! (`fips_core::node::hold::native`) has those that wait for one: it decides
+//! what a flush sends, one datagram at a time through the work queue, by what
+//! became of the one before.
 
 use crate::native::link::{self, NativeMessage, Outcome, Served};
 use crate::native::registry::FlowKey;
 use crate::node::Node;
+use crate::node::effects::{Answer, NodeEffect};
+use crate::node::session::Toward;
+use crate::node::work::run;
 use fips_core::identity::NodeAddr;
+use fips_core::node::hold::native::{HeldNative, NativeEffect, NativeHold, NativeNote, NativeSent};
+use fips_core::utils::verdict::{Cause, Verdict};
 use secp256k1::XOnlyPublicKey;
 use tracing::debug;
-
-/// One native datagram held while its destination's session establishes.
-///
-/// Carries its ports, which is exactly what the TUN pending queue lacks and
-/// why native datagrams need a queue of their own.
-#[derive(Debug, Clone)]
-pub(in crate::node) struct PendingNative {
-    /// The flow this datagram belongs to.
-    pub key: FlowKey,
-    /// The payload, without any port header: `send_session_data` adds that.
-    pub payload: Vec<u8>,
-}
 
 impl Node {
     /// Answer one native API request, and count what it did.
@@ -124,8 +121,8 @@ impl Node {
             return;
         }
 
-        if let Some(entry) = self.sessions.get(&key.peer) {
-            if entry.is_established() {
+        match self.sessions.toward(&key.peer) {
+            Toward::Established { .. } => {
                 let bytes = payload.len();
                 if let Err(error) = self
                     .send_session_data(&key.peer, key.local, key.remote, &payload)
@@ -144,13 +141,16 @@ impl Node {
             }
             // As on the TUN path: a session holding only the peer's setups
             // makes this node start its own attempt beside them at once.
-            if !entry.is_initiating() {
-                let pubkey = peer.public_key(secp256k1::Parity::Even);
-                self.cache_flow_key(&key.peer, pubkey);
-                self.initiate_behind_candidates(key.peer, pubkey).await;
+            Toward::Opening { initiating } => {
+                if !initiating {
+                    let pubkey = peer.public_key(secp256k1::Parity::Even);
+                    self.cache_flow_key(&key.peer, pubkey);
+                    self.initiate_behind_candidates(key.peer, pubkey).await;
+                }
+                self.queue_native(key, payload);
+                return;
             }
-            self.queue_native(key, payload);
-            return;
+            Toward::Absent => {}
         }
 
         // No session. Start one and hold the datagram; if there is no route,
@@ -188,83 +188,96 @@ impl Node {
         self.queue_native(key, payload);
     }
 
-    /// Cache the key a native flow supplied for `peer` before a session is
-    /// started for it.
-    ///
-    /// If there is no route, the discovery lookup verifies its answer against
-    /// this cache, and `initiate_session` registers the key only after a send
-    /// succeeds, so without this the answer is dropped. Only on a miss, the
-    /// same rule `cache_session_identity` follows: when no route is known, a
-    /// key already cached from DNS, a handshake or a configured peer keeps its
-    /// own parity. The presence check refreshes that entry, so it is not the
-    /// oldest one when the answer arrives.
-    fn cache_flow_key(&mut self, peer: &NodeAddr, pubkey: secp256k1::PublicKey) {
-        let prefix = peer.prefix();
-        if self.lookup_by_fips_prefix(&prefix).is_none() {
-            self.register_identity(*peer, pubkey);
-        }
-    }
-
     /// Hold a native datagram until its destination's session establishes.
     ///
     /// Bounded the same way the TUN queue is, and by the same configured
     /// numbers, so one client cannot make the node hold without limit.
     fn queue_native(&mut self, key: FlowKey, payload: Vec<u8>) {
-        let max_dests = self.config().node.session.pending_max_destinations;
-        if !self.pending_native.contains_key(&key.peer) && self.pending_native.len() >= max_dests {
-            return;
-        }
-        let per_dest = self.config().node.session.pending_packets_per_dest;
-        let queue = self.pending_native.entry(key.peer).or_default();
-        crate::proto::fsp::push_bounded_pending(queue, PendingNative { key, payload }, per_dest);
+        let held = HeldNative {
+            local: key.local,
+            remote: key.remote,
+            payload,
+        };
+        self.native_hold.hold(key.peer, held, self.hold_limits());
     }
 
     /// Whether a native datagram of `len` bytes to `dest` is over
-    /// [`Self::dest_limit`]: it is then logged and counted in
-    /// `drop_oversize`, for the caller to drop.
+    /// [`Self::dest_limit`]: it is then counted in `drop_oversize` and logged,
+    /// for the caller to drop.
     fn refuse_oversize(&self, dest: &NodeAddr, len: usize) -> bool {
-        let max = usize::from(self.dest_limit(dest));
-        if len <= max {
-            return false;
-        }
-        debug!(
-            peer = %self.peer_display_name(dest),
-            len,
-            max,
-            "Native API datagram exceeds the payload limit to its destination, dropping"
-        );
-        self.metrics.native.drop_oversize.inc();
-        true
+        let limit = self.dest_limit(dest);
+        let note = NativeHold::too_long(dest, len, limit, &*self.metrics);
+        note.inspect(|note| self.log_native(*note)).is_some()
     }
 
-    /// Send the native datagrams held for a destination whose session is up.
+    /// Send the native datagrams held for a destination whose session is up, as
+    /// the hold decides ([`NativeHold::flush`]).
     ///
     /// Called beside `flush_pending_packets` at every site that flushes the TUN
     /// queue. A separate queue means a separate flush, and forgetting one would
-    /// leave datagrams held until the session went away. A datagram over
-    /// [`Self::dest_limit`], which is narrower than when it was held if the
-    /// session has a path MTU by now, is dropped and counted as on a send.
+    /// leave datagrams held until the session went away.
     pub(in crate::node) async fn flush_pending_native(&mut self, dest: &NodeAddr) {
-        let Some(held) = self.pending_native.remove(dest) else {
+        // Every frame a session receives comes here, most with nothing held.
+        if !self.native_hold.holds(dest) {
             return;
+        }
+        let limit = self.dest_limit(dest);
+        let effects = self.native_hold.flush(dest, limit, &*self.metrics);
+        run(self, effects.into_iter().map(NodeEffect::Native).collect()).await;
+    }
+
+    /// Carry out one effect of the native hold.
+    pub(in crate::node) async fn carry_native(&mut self, effect: NativeEffect) -> Answer {
+        let (dest, held) = match effect {
+            NativeEffect::Send { dest, datagram } => (dest, datagram),
+            NativeEffect::Note(note) => {
+                self.log_native(note);
+                return Answer::Done;
+            }
         };
-        for entry in held {
-            let bytes = entry.payload.len();
-            if self.refuse_oversize(dest, bytes) {
-                continue;
-            }
-            if let Err(error) = self
-                .send_session_data(dest, entry.key.local, entry.key.remote, &entry.payload)
-                .await
-            {
-                debug!(
-                    peer = %self.peer_display_name(dest),
-                    error = %error,
-                    "Failed to send a queued native datagram"
-                );
-                break;
-            }
-            self.metrics.native.record_sent(bytes);
+        let sent = self
+            .send_session_data(&dest, held.local, held.remote, &held.payload)
+            .await;
+        let Err(error) = sent else {
+            return Answer::Sent(Verdict::Accepted);
+        };
+        debug!(
+            peer = %self.peer_display_name(&dest),
+            error = %error,
+            "Failed to send a queued native datagram"
+        );
+        Answer::Sent(Verdict::Refused(Cause::new(error)))
+    }
+
+    /// Have the native hold go on with its flush by what became of `sent`, and
+    /// the limit as it is now.
+    pub(in crate::node) fn native_sent(
+        &mut self,
+        sent: NativeSent,
+        verdict: Verdict,
+    ) -> Vec<NodeEffect> {
+        let limit = self.dest_limit(&sent.dest);
+        let effects = self.native_hold.sent(sent, verdict, limit, &*self.metrics);
+        effects.into_iter().map(NodeEffect::Native).collect()
+    }
+
+    /// Name what `note` is about and log its line.
+    fn log_native(&self, note: NativeNote) {
+        match note {
+            NativeNote::TooLong { dest, len, max } => debug!(
+                peer = %self.peer_display_name(&dest),
+                len,
+                max,
+                "Native API datagram exceeds the payload limit to its destination, dropping"
+            ),
+            NativeNote::Abandoned {
+                destinations,
+                datagrams,
+            } => debug!(
+                destinations,
+                datagrams,
+                "Released native datagrams held for destinations with no session or lookup"
+            ),
         }
     }
 
@@ -294,38 +307,13 @@ impl Node {
     }
 
     /// Release native datagrams held for a destination nothing of ours is
-    /// still trying to reach.
-    ///
-    /// A held datagram leaves only when its destination's session
-    /// establishes. Once the destination has neither a session entry, in any
-    /// state, nor a pending lookup, nothing of ours is still working to
-    /// establish one, so the datagram could be held for the daemon's life and
-    /// would count against `pending_max_destinations` until every new
-    /// destination was refused. The cost is that a session which comes up
-    /// later for another reason, such as the peer initiating or a later send
-    /// of ours, no longer finds the datagram. One predicate rather than a hook
-    /// per event, because some ways of reaching that state fire no event: a
-    /// lookup gated by a bloom miss or by backoff never creates a session
-    /// entry or a pending lookup.
+    /// still trying to reach: one with neither a session, in any state, nor a
+    /// pending lookup (see [`NativeHold::purge`]).
     fn purge_native(&mut self) {
-        let sessions = &self.sessions;
-        let lookups = &self.lookup.pending_lookups;
-        let before = self.pending_native.len();
-        let mut datagrams = 0usize;
-        self.pending_native.retain(|dest, held| {
-            let live = sessions.contains_key(dest) || lookups.contains_key(dest);
-            if !live {
-                datagrams += held.len();
-            }
-            live
-        });
-        let destinations = before - self.pending_native.len();
-        if destinations > 0 {
-            debug!(
-                destinations,
-                datagrams,
-                "Released native datagrams held for destinations with no session or lookup"
-            );
+        let (sessions, lookups) = (&self.sessions, &self.lookups);
+        let live = |dest: &NodeAddr| sessions.contains_key(dest) || lookups.is_pending(dest);
+        if let Some(note) = self.native_hold.purge(live) {
+            self.log_native(note);
         }
     }
 }

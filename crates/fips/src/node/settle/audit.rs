@@ -210,7 +210,7 @@ pub(in crate::node) fn index(node: &Node, step: &str) {
         "{step}: the allocator must hold exactly the leased indices"
     );
     #[cfg(unix)]
-    if node.supervisor.decrypt_workers.is_some() {
+    if node.runtime.pools.decrypt().is_some() {
         assert_eq!(
             node.decrypt_registered_sessions, onworker,
             "{step}: the workers must hold exactly the sessions the machines delegated"

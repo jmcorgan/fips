@@ -14,8 +14,6 @@
 //! loop already snapshots, so the read-seam is the **snapshot vector** (the
 //! FMP-style injected-snapshot form), not a live trait.
 
-use alloc::collections::BTreeMap;
-
 use super::MmpMode;
 use super::state::Mmp;
 use crate::identity::NodeAddr;
@@ -76,32 +74,6 @@ pub struct LinkReportSnapshot {
     pub log_due: bool,
 }
 
-/// A snapshot of one active session's report-gating state, taken by the shell
-/// so the core decides the session fan-out without touching live `Node` state or
-/// reading a clock.
-///
-/// Every timing read is resolved shell-side into a plain `bool`: `sr_due` /
-/// `rr_due` are the pre-evaluated `should_send_report` gates on the session's
-/// `proto/mmp/` sender/receiver primitives, `mtu_due` is the pre-evaluated
-/// `path_mtu.should_send_notification` gate, and `log_due` is the pre-evaluated
-/// `should_log` gate. Unlike the link path there is **no** `send_sr`/`send_rr`
-/// profile flag: the session handler does not gate on a profile.
-pub struct SessionReportSnapshot {
-    /// The session peer's node address (report target).
-    pub dest: NodeAddr,
-    /// The session's MMP reporting mode (gates which reports are eligible).
-    pub mode: MmpMode,
-    /// A SenderReport is due (`mmp.sender.should_send_report(now)`).
-    pub sr_due: bool,
-    /// A ReceiverReport is due (`mmp.receiver.should_send_report(now)`).
-    pub rr_due: bool,
-    /// A PathMtuNotification is due
-    /// (`mmp.path_mtu.should_send_notification(now)`). Gated in **all** modes.
-    pub mtu_due: bool,
-    /// A periodic operator log is due (`mmp.should_log(now)`).
-    pub log_due: bool,
-}
-
 /// Which link-layer report the shell should build/encode/send for a
 /// [`SendLinkReport`](MmpAction::SendLinkReport) action.
 pub enum LinkReportKind {
@@ -112,59 +84,15 @@ pub enum LinkReportKind {
     Receiver,
 }
 
-/// Which session-layer report the shell should build/encode/send for a
-/// [`SendSessionReport`](MmpAction::SendSessionReport) action.
-pub enum SessionReportKind {
-    /// A SessionSenderReport (Full mode only): `mmp.sender.build_report(now)`.
-    Sender,
-    /// A SessionReceiverReport (Full and Lightweight modes):
-    /// `mmp.receiver.build_report(now)`.
-    Receiver,
-    /// A PathMtuNotification (all modes): `mmp.path_mtu.build_notification(now)`.
-    PathMtu,
-}
-
-/// The outcome of one session-report send, collected by the shell while driving
-/// the [`SendSessionReport`](MmpAction::SendSessionReport) actions, and fed back
-/// into [`Mmp::plan_backoff`] for the per-destination backoff dedup.
-pub struct SendResult {
-    /// The destination the report was sent to.
-    pub dest: NodeAddr,
-    /// Whether `send_session_msg` succeeded.
-    pub ok: bool,
-}
-
-/// The per-destination backoff decision produced by [`Mmp::plan_backoff`] from a
-/// tick's [`SendResult`]s, deduplicating multiple reports to the same
-/// destination into a single success/failure verdict.
-///
-/// The core carries no failure count: the pre-refactor "Resumed session MMP
-/// reporting" log fires on the `prev` value **returned by** `record_send_success`
-/// (the previous consecutive-failure count), which is shell-owned mutation state.
-/// So `Success` carries no field — the shell calls `record_send_success`, reads
-/// its returned `prev`, and emits the resume log iff `prev > 3`, exactly as the
-/// original did.
-pub enum BackoffUpdate {
-    /// The destination had at least one successful report this cycle → the shell
-    /// runs `record_send_success` (and the `prev > 3` resume log).
-    Success { dest: NodeAddr },
-    /// Every report to the destination failed this cycle → the shell runs
-    /// `record_send_failure`.
-    Failure { dest: NodeAddr },
-}
-
 /// A registry/transport effect the async shell performs on the core's behalf.
 ///
 /// The heartbeat/liveness decision emits [`ReapPeer`]/[`Heartbeat`]; the
-/// link-report fan-out emits [`SendLinkReport`]/[`LogLink`]; the session-report
-/// fan-out emits [`SendSessionReport`]/[`LogSession`].
+/// link-report fan-out emits [`SendLinkReport`]/[`LogLink`].
 ///
 /// [`ReapPeer`]: MmpAction::ReapPeer
 /// [`Heartbeat`]: MmpAction::Heartbeat
 /// [`SendLinkReport`]: MmpAction::SendLinkReport
 /// [`LogLink`]: MmpAction::LogLink
-/// [`SendSessionReport`]: MmpAction::SendSessionReport
-/// [`LogSession`]: MmpAction::LogSession
 pub enum MmpAction {
     /// Reap a dead peer: the shell runs `remove_active_peer` +
     /// `schedule_reconnect` (with its wall-clock `now_ms`).
@@ -190,17 +118,6 @@ pub enum MmpAction {
     /// Emit the periodic link operator log for `peer` (shell owns the `tracing`
     /// call and runs `mark_logged`).
     LogLink { peer: NodeAddr },
-    /// Build (shell: `proto/mmp/` `build_report`/`build_notification` + the
-    /// `Session*`/`PathMtuNotification` codec) and send the given session report
-    /// over the encrypted session. The interval/notification-advancing build
-    /// mutation happens **only** while driving this action.
-    SendSessionReport {
-        dest: NodeAddr,
-        kind: SessionReportKind,
-    },
-    /// Emit the periodic session operator log for `dest` (shell owns the
-    /// `tracing` call and runs `mark_logged`).
-    LogSession { dest: NodeAddr },
 }
 
 impl Mmp {
@@ -285,93 +202,5 @@ impl Mmp {
             }
         }
         actions
-    }
-
-    /// Decide the per-tick session-layer report fan-out for the sessions the
-    /// shell snapshotted. Reproduces the pre-refactor `check_session_mmp_reports`
-    /// collect-pass gating exactly:
-    ///
-    /// - A SessionSenderReport is emitted for a `Full`-mode session whose sender
-    ///   interval is due (`mode == Full && sr_due`).
-    /// - A SessionReceiverReport is emitted for any non-`Minimal`-mode session
-    ///   whose receiver interval is due (`mode != Minimal && rr_due`).
-    /// - A PathMtuNotification is emitted for any session whose notification is
-    ///   due, in **all** modes (`mtu_due`) — the MTU gate is mode-independent.
-    /// - A `LogSession` marker is emitted for any session whose operator-log
-    ///   interval is due (`log_due`).
-    ///
-    /// Ordering: all `LogSession` markers (in session order) come **first**, then
-    /// the sends. The pre-refactor handler logged inline during its collect pass,
-    /// before any `send_session_msg`; the session operator log reads
-    /// `cumulative_packets_sent`, which each send advances (`send_session_msg` ->
-    /// `sender.record_sent`), while `build_report`/`build_notification` touch no
-    /// log-read field — so emitting the logs ahead of the sends reproduces the
-    /// original logged counters byte-identically. The sends preserve the
-    /// pre-refactor per-session emission order (Sender, then Receiver, then
-    /// PathMtu, interleaved by session), matching the order reports were pushed
-    /// into the collect vector. Pure over the snapshots; every build/log mutation
-    /// happens shell-side while driving.
-    pub fn plan_session_reports(&self, sessions: &[SessionReportSnapshot]) -> Vec<MmpAction> {
-        let mut actions = Vec::new();
-        // Logs first (see the ordering note above): they read the pre-send
-        // cumulative_packets_sent the original captured during its collect pass.
-        for snap in sessions {
-            if snap.log_due {
-                actions.push(MmpAction::LogSession { dest: snap.dest });
-            }
-        }
-        // Sends in the pre-refactor per-session push order: SR, RR, MTU.
-        for snap in sessions {
-            if snap.mode == MmpMode::Full && snap.sr_due {
-                actions.push(MmpAction::SendSessionReport {
-                    dest: snap.dest,
-                    kind: SessionReportKind::Sender,
-                });
-            }
-            if snap.mode != MmpMode::Minimal && snap.rr_due {
-                actions.push(MmpAction::SendSessionReport {
-                    dest: snap.dest,
-                    kind: SessionReportKind::Receiver,
-                });
-            }
-            if snap.mtu_due {
-                actions.push(MmpAction::SendSessionReport {
-                    dest: snap.dest,
-                    kind: SessionReportKind::PathMtu,
-                });
-            }
-        }
-        actions
-    }
-
-    /// Deduplicate a tick's session-report [`SendResult`]s into one
-    /// [`BackoffUpdate`] per distinct destination. Reproduces the pre-refactor
-    /// `check_session_mmp_reports` backoff reduction exactly:
-    ///
-    /// - A destination counts as **success if ANY** of its reports succeeded.
-    /// - A destination counts as **failure only if ALL** of its reports failed.
-    ///
-    /// One `BackoffUpdate::Success`/`Failure` is emitted per distinct dest. The
-    /// original accumulated into a `HashMap<NodeAddr, bool>` (success OR-fold,
-    /// initialized `false`) with nondeterministic iteration order; a `BTreeMap`
-    /// is used here for a deterministic (address-sorted) emission order — no test
-    /// depends on the old order (the backoff chartest exercises a single dest),
-    /// and the crate's `no_std` rule requires an ordered map regardless.
-    pub fn plan_backoff(&self, results: &[SendResult]) -> Vec<BackoffUpdate> {
-        let mut dest_success: BTreeMap<NodeAddr, bool> = BTreeMap::new();
-        for res in results {
-            let entry = dest_success.entry(res.dest).or_insert(false);
-            *entry |= res.ok;
-        }
-        dest_success
-            .into_iter()
-            .map(|(dest, success)| {
-                if success {
-                    BackoffUpdate::Success { dest }
-                } else {
-                    BackoffUpdate::Failure { dest }
-                }
-            })
-            .collect()
     }
 }

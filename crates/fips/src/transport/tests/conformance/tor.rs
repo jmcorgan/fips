@@ -143,12 +143,14 @@ impl Closing for Pair {
 pub(super) async fn a_frame_queued_just_before_a_close_reaches_the_peer() {
     let (far, far_rx, listen) = tcp_listener(100, SMALL_MTU).await;
     let (near, _near_rx) = dialler(200, SMALL_MTU, listen).await;
+    let remote = TransportAddr::from_string(&listen.to_string());
+    connected(&near, &remote).await;
     super::a_frame_queued_just_before_a_close_reaches_the_peer(Pair {
         near,
         _near_rx,
         far,
         far_rx,
-        remote: TransportAddr::from_string(&listen.to_string()),
+        remote,
     })
     .await;
 }
@@ -361,6 +363,7 @@ pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_hig
     let dir = TempDir::new().unwrap();
     let (receiver, rx, listen) = onion_listener(1, SMALL_MTU, &dir, None).await;
     let (sender, sender_rx) = dialler(2, LARGE_MTU, listen).await;
+    connected(&sender, &onion_target()).await;
     super::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered(
         &mut Link {
             sender: Sender::Tor(sender),
@@ -383,6 +386,7 @@ pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_hig
     let dir = TempDir::new().unwrap();
     let (sender, mut sender_rx, listen) = onion_listener(1, LARGE_MTU, &dir, None).await;
     let (receiver, rx) = dialler(2, SMALL_MTU, listen).await;
+    connected(&receiver, &onion_target()).await;
     receiver
         .send_async(&onion_target(), &frame(64))
         .await
@@ -412,10 +416,9 @@ pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_hig
  {
     let (sender, mut sender_rx, listen) = tcp_listener(1, LARGE_MTU).await;
     let (receiver, rx) = dialler(2, SMALL_MTU, listen).await;
-    receiver
-        .send_async(&TransportAddr::from_string(&listen.to_string()), &frame(64))
-        .await
-        .unwrap();
+    let dialled = TransportAddr::from_string(&listen.to_string());
+    connected(&receiver, &dialled).await;
+    receiver.send_async(&dialled, &frame(64)).await.unwrap();
     let to = next(&mut sender_rx)
         .await
         .expect("precondition: the TCP listener receives the Tor end's first frame")

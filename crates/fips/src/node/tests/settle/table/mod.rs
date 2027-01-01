@@ -513,7 +513,7 @@ fn read(
             let seen: Vec<String> = pairs
                 .iter()
                 .map(|to| {
-                    let state = match node.transports.get(&to.transport) {
+                    let state = match node.runtime.transports.get(&to.transport) {
                         Some(TransportHandle::Loopback(t)) => format!(
                             "closes asked {}",
                             t.closed().iter().filter(|a| **a == to.addr).count()
@@ -544,8 +544,8 @@ fn read(
                 .map(|t| {
                     (
                         t.as_u32(),
-                        node.supervisor.nostr_rendezvous.is_bootstrap_transport(&t),
-                        node.transports.contains_key(&t),
+                        node.runtime.transports.adopted().contains(&t),
+                        node.runtime.transports.contains_key(&t),
                     )
                 })
                 .collect();
@@ -564,8 +564,10 @@ fn read(
             let addr = fips_core::identity::Ipv6Address::from_node_addr(peer);
             format!(
                 "{:?}; seeded by {:?}",
-                node.path_mtu_lookup.get(&addr),
-                node.path_mtu_seeded_by.get(&addr).map(TransportId::as_u32)
+                node.path_mtu_lookup_entry(&addr),
+                node.path_mtus
+                    .seeded_by(&addr)
+                    .map(|transport| transport.as_u32())
             )
         }
         Row::FilterSend => {
@@ -614,9 +616,9 @@ fn read(
         Row::IdentityCache => {
             let mut entries: Vec<_> = node
                 .identity_cache
-                .iter()
-                .filter(|(_, e)| e.0 == *peer)
-                .map(|(_, e)| e.2)
+                .values()
+                .filter(|e| e.0 == *peer)
+                .map(|e| e.2)
                 .collect();
             entries.sort_unstable();
             format!("{entries:?}")
@@ -624,9 +626,9 @@ fn read(
         Row::LookupBackoff => format!(
             "{:?}",
             (
-                node.lookup.backoff.failure_count(peer),
-                node.lookup
-                    .backoff
+                node.lookups.backoff().failure_count(peer),
+                node.lookups
+                    .backoff()
                     .entries
                     .get(peer)
                     .map(|e| e.suppress_until),
@@ -764,7 +766,7 @@ fn sockets(_held: Option<&ActivePeer>) -> Reading {
 async fn ble_mark(node: &Node, pairs: &[PathRef]) -> Reading {
     let mut marks = Vec::new();
     for to in pairs {
-        if let Some(TransportHandle::Ble(t)) = node.transports.get(&to.transport)
+        if let Some(TransportHandle::Ble(t)) = node.runtime.transports.get(&to.transport)
             && let Some(mark) = t.is_verified(&to.addr).await
         {
             marks.push(format!("{}: {mark}", named(to)));
@@ -969,7 +971,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             // connection the peering needs.
             if let Some(addr) = node.get_peer(peer).and_then(|p| p.current_addr().cloned())
                 && let Some(t @ TransportHandle::Loopback(_)) =
-                    node.transports.get(&spare.transport)
+                    node.runtime.transports.get(&spare.transport)
             {
                 t.close_connection(&addr).await;
             }
@@ -979,7 +981,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
                 .get_peer(peer)
                 .map(ActivePeer::npub)
                 .unwrap_or_default();
-            node.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+            node.runtime.transports.adopted_mut().insert(
                 spare.transport,
                 npub,
                 *peer,
@@ -993,9 +995,8 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         }
         Row::PathMtu => {
             let addr = fips_core::identity::Ipv6Address::from_node_addr(peer);
-            node.path_mtu_lookup
-                .insert_unkeyed(addr, crate::node::path_mtu::PathMtuEntry::held(1111));
-            node.path_mtu_seeded_by.insert(addr, spare.transport);
+            node.path_mtu_lookup_insert(addr, 1111);
+            node.path_mtus.plant_seed(addr, spare.transport);
         }
         Row::FilterSend => {
             node.bloom_state.record_update_sent(*peer, 4242);
@@ -1037,15 +1038,20 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             node.peering.reconciler.retry_pending.insert(*peer, retry);
         }
         Row::IdentityCache => {
-            node.identity_cache.touch(&peer.prefix(), now_ms() + 4242);
+            // A peer not promoted yet has no entry to mark, and gets none.
+            let (cache, prefix) = (&mut node.identity_cache, peer.prefix());
+            let _ = cache.resolve(&prefix, now_ms() + 4242, usize::MAX, |_| None);
         }
         Row::LookupBackoff => {
             // The default configuration disables the backoff, which then
             // holds nothing; it is enabled here so the row has state.
-            if !node.lookup.backoff.is_enabled() {
-                node.lookup.backoff = fips_core::proto::lookup::LookupBackoff::with_params(1, 60);
+            if !node.lookups.backoff().is_enabled() {
+                *node.lookups.backoff_mut() =
+                    fips_core::proto::lookup::LookupBackoff::with_params(1, 60);
             }
-            node.lookup.backoff.record_failure(peer, Node::route_now());
+            node.lookups
+                .backoff_mut()
+                .record_failure(peer, Node::route_now());
         }
         Row::PathConnects => node.paths.wait(*peer, spare),
         Row::PathCloses => {
@@ -1149,7 +1155,7 @@ async fn dirty_mark(node: &mut Node, peer: &NodeAddr) {
         return;
     };
     if let (Some(t), Some(addr)) = (p.transport_id(), p.current_addr())
-        && let Some(TransportHandle::Ble(ble)) = node.transports.get(&t)
+        && let Some(TransportHandle::Ble(ble)) = node.runtime.transports.get(&t)
     {
         ble.clear_verified(addr, peer, false).await;
     }
@@ -1525,7 +1531,7 @@ type BleOf = crate::transport::ble::BleTransport<crate::transport::ble::io::Mock
 /// The BLE transport of `tn`'s first transport.
 #[cfg(ble_available)]
 fn ble_of(tn: &TestNode) -> &BleOf {
-    match tn.node.transports.get(&tn.transport_id) {
+    match tn.node.runtime.transports.get(&tn.transport_id) {
         Some(TransportHandle::Ble(t)) => t,
         _ => panic!("precondition: the node's first transport is BLE"),
     }
@@ -1635,6 +1641,7 @@ pub(super) async fn ble_paths() -> BlePaths {
         let lo = LoopbackTransport::new(t2, addr, LOOPBACK_REGISTRY.clone());
         nodes[i]
             .node
+            .runtime
             .transports
             .insert(t2, TransportHandle::Loopback(lo));
     }

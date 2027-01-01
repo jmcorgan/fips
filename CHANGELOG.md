@@ -116,6 +116,23 @@ with v0.6.x or earlier peers.
 
 ### Added
 
+#### Health
+
+- A node now notices when a transport stops listening while it runs, because
+  the task that takes its packets or connections has ended. It logs
+  `Transport stopped listening: its task ended` once, with the transport, and
+  reports `degraded`, or the new state `faulted` when no other transport is
+  left. Before, it went on reporting `running`. A `faulted` node takes no new
+  session, but still sends. It keeps a session over a TCP, Tor or Bluetooth
+  connection, and one with a UDP peer that has a connected socket of its own,
+  as on Linux and macOS; it hears nothing more on any other, as over Ethernet,
+  and drops that peer after `node.link_dead_timeout_secs`. It can be stopped as
+  usual, and a restart clears the state. A transport that waits for its
+  interface is not counted. `faulted` is a new value of `state` in
+  `fipsctl show status`, and `NodeState::Faulted` a new variant for a program
+  that embeds the node, so a `match` that lists every state needs an arm for
+  it.
+
 #### Control tools
 
 - The receive-path `RejectReason` classification (shipped in 0.4.0) is
@@ -123,6 +140,61 @@ with v0.6.x or earlier peers.
   (msg1/msg2/msg3) and the rekey-initiator outbound sites on `next`.
 
 ### Changed
+
+#### Library surface and internals
+
+- **Source-breaking for consumers of the library crate**:
+  `fips::nostr::classify_datagram` is gone. A UDP transport with no
+  classifier already discards the punch packets of a NAT traversal, so a
+  caller that gave that function to `UdpTransport::set_classifier` needs
+  nothing in its place. A classifier of your own still decides alone, and can
+  test for those packets with `fips::is_punch_packet`.
+
+- **Source-breaking for consumers of the library crate**: the node keeps the
+  record of the UDP sockets it takes over from NAT traversals privately, and
+  no longer in the Nostr driver. `fips::nostr::BootstrapPeer` and
+  `fips::nostr::MismatchEvidence` are gone, and so are these methods of
+  `fips::nostr::RendezvousDriver`: `is_bootstrap_transport`,
+  `bootstrap_transport_npub`, `bootstrap_peer`, `insert_bootstrap_transport`,
+  `mismatch_evidence`, `note_linked_bootstraps`, `unused_bootstraps` and
+  `remove_bootstrap_transport`. Nothing replaces them.
+  `Node::adopt_established_traversal` is unchanged.
+
+- **Source-breaking for consumers of the library crate**: what `Node::stats`
+  returns no longer has the field `session`. The node's sessions keep those
+  counts themselves, and the library has nothing in its place. They are still
+  in the `session` object of the control socket's `show_metrics`, which
+  `fipsctl stats metrics` prints. The embedder migration guide,
+  [docs/how-to/migrate-an-embedder-to-v0.7.md](docs/how-to/migrate-an-embedder-to-v0.7.md),
+  says so too.
+
+- **Changed for consumers of the library crate**: sending on a TCP, Tor or Nym
+  transport no longer opens a connection. `TransportHandle::send`, and
+  `send_async` on `TcpTransport`, `TorTransport` and `NymTransport`, answer
+  `TransportError::NotConnected` at once when there is no connection to the
+  address. Before, they dialled it and held the caller until the dial ended.
+  Call `connect` first and wait until `connection_state` answers `Connected`;
+  the embedder migration guide,
+  [docs/how-to/migrate-an-embedder-to-v0.7.md](docs/how-to/migrate-an-embedder-to-v0.7.md),
+  shows how. The daemon already worked this way, so a node behaves as before.
+
+- **Changed for consumers of the library crate**: a TCP, Tor or Nym connection
+  counts as open from the moment it opens. A send uses it then, a frame from
+  the far end is delivered and `close_connection` closes it, without a call to
+  `connection_state` first. A
+  connection that nobody asks about with `connection_state` or sends on is
+  closed after 30 s, or after the connect timeout if that is longer (by default
+  120 s on Tor and 300 s on Nym), by the next call to the transport, and a
+  failure nobody asks about is forgotten then. A send on a connection that is
+  being torn down answers `NotConnected`. The embedder migration guide has the
+  details.
+
+- **Source-breaking for consumers of the library crate**: `TcpStats` and
+  `TorStats` no longer have `record_pool_inbound_added`,
+  `record_pool_inbound_removed`, `record_pool_outbound_added` and
+  `record_pool_outbound_removed`, nor has their `pool` the four methods behind
+  them. The transports set these counts from the connections they hold. Reading
+  them is unchanged.
 
 #### Identity and config
 
@@ -581,6 +653,31 @@ with v0.6.x or earlier peers.
   of its `max_inbound_connections` slots (256 by default) with few
   connections open, and then refused every new inbound TCP connection until
   it was restarted.
+
+- A TCP, Tor or Nym connection that has just opened is no longer thrown away
+  when the node is busy. Before, the node could close it unused and go on as
+  if it were open, or log `no connection attempt found`, and the peer was
+  reached only by a later attempt.
+
+- A TCP connection that opens after the node has given up on it is no longer
+  kept for good. It is closed after 30 s, or after
+  `transports.tcp.connect_timeout_ms` if that is longer, the next time the
+  node uses the transport. Before, it stayed until the daemon was stopped, and
+  the node's next attempt at that address took it for a new connection
+  although the peer had closed it long since, so that attempt was lost. A
+  connection that the peer closes before the node has used it, as one does
+  with no place left for another, is now logged at once, as
+  `Transport connect failed` with
+  `reason=connection closed before it was used: remote-closed`, and the
+  retry starts from there. Before, the node waited for a handshake on it.
+
+- The same now holds for a Tor or Nym connection. One that opens after the node
+  has given up on it is closed after `transports.tor.connect_timeout_ms` or
+  `transports.nym.connect_timeout_ms` (120 s and 300 s by default, never less
+  than 30 s), the next time the node uses the transport. Before, it stayed until
+  the daemon was stopped and stood in for the node's next attempt at that
+  address. A connection the far end closes before the node has used it is logged
+  at once as `Transport connect failed`.
 
 - The Bluetooth transport no longer stops accepting inbound links after one
   failed accept, which lasted until the next restart. It logs the failure
