@@ -1,6 +1,7 @@
 //! Unit tests for `Sessions` (`../mod.rs`): who may open a session. What the node does by it, and in which order a
 //! setup meets the bounds, is tested on nodes in `node/tests/`.
 
+mod handshake;
 mod reports;
 mod signals;
 

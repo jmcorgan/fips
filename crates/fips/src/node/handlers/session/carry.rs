@@ -2,12 +2,13 @@
 //! lines about it. What is asked for is decided by `Sessions`
 //! (`crate::node::session`).
 
+use crate::Identity;
 use crate::cache::CoordCache;
 use crate::node::effects::NodeEffect;
 use crate::node::handlers::mmp::format_throughput;
 use crate::node::session::effect::{
-    Ask, Call, Metrics, Sent, SessionAnswer, SessionAsked, SessionEffect, SessionNote, SessionView,
-    Unmade, WarmupFor, What,
+    Ask, Call, Frame, Metrics, Sent, SessionAnswer, SessionAsked, SessionEffect, SessionNote,
+    SessionView, SetupCame, Unmade, WarmupFor, What,
 };
 use crate::node::session::{SessionEvent, Sessions};
 use crate::node::unsent::Unsent;
@@ -16,24 +17,35 @@ use crate::node::{Node, NodeError};
 use crate::proto::link::SessionDatagram;
 use crate::proto::stp::{TreeCoordinate, TreeState};
 use fips_core::identity::{NodeAddr, PeerIdentity};
+use fips_core::proto::rekey::Role;
 use fips_core::utils::verdict::{Cause, Verdict};
+use secp256k1::Parity;
 
 use super::send::seal_error;
 
 /// The view the sessions decide by. It borrows the parts of the node it reads,
 /// not the whole node, so the sessions can be changed beside it.
-pub(super) struct View<'a> {
+pub(in crate::node) struct View<'a> {
+    identity: &'a Identity,
     coord_cache: &'a CoordCache,
     tree_state: &'a TreeState,
 }
 
 impl SessionView for View<'_> {
+    fn addr(&self) -> NodeAddr {
+        *self.identity.node_addr()
+    }
+
     fn coords(&self) -> &TreeCoordinate {
         self.tree_state.my_coords()
     }
 
     fn cached(&self, dest: &NodeAddr) -> Option<TreeCoordinate> {
         self.coord_cache.get(dest, Node::route_now()).cloned()
+    }
+
+    fn announced(&self, peer: &NodeAddr) -> Option<TreeCoordinate> {
+        self.tree_state.peer_coords(peer).cloned()
     }
 }
 
@@ -43,8 +55,10 @@ impl Node {
     fn session_parts(&mut self) -> (&mut Sessions, View<'_>, Call<'_>) {
         let call = Call {
             node: &self.context.config.node,
+            keys: &self.context.keys,
         };
         let view = View {
+            identity: &self.context.identity,
             coord_cache: &self.coord_cache,
             tree_state: &self.tree_state,
         };
@@ -53,8 +67,8 @@ impl Node {
 
     /// Tell the sessions of `event`, and carry out what they ask for.
     pub(in crate::node) async fn tell_sessions(&mut self, event: SessionEvent) {
-        let (sessions, _, call) = self.session_parts();
-        let effects = sessions.handle(event, &call);
+        let (sessions, view, call) = self.session_parts();
+        let effects = sessions.handle(event, &call, &view);
         self.run_sessions(effects).await;
     }
 
@@ -70,10 +84,22 @@ impl Node {
     pub(in crate::node) async fn carry_session(&mut self, effect: SessionEffect) -> SessionAnswer {
         match effect {
             SessionEffect::Step(_) => {}
+            SessionEffect::Setup(_) => return SessionAnswer::Now(self.setup_now()),
+            // Asked when the queue comes to it, since it marks the cached place
+            // of the destination as used.
+            SessionEffect::Poll { dest, .. } => {
+                return SessionAnswer::Reachable(self.find_next_hop(&dest).is_some());
+            }
             SessionEffect::Send(ask) => return self.send_asked(ask).await,
+            SessionEffect::Close { dest, why, opening } => self.end_session(&dest, why, opening),
+            SessionEffect::StateCoords { dest, coords } => self.write_stated(&dest, coords),
+            SessionEffect::KeyProven(dest, key) => {
+                self.register_identity(dest, key.public_key(Parity::Even));
+            }
             SessionEffect::Lookup(dest) => {
                 self.maybe_initiate_lookup(&dest).await;
             }
+            SessionEffect::Up { dest, role, .. } => self.session_up(&dest, role).await,
             SessionEffect::Note(note) => self.log_session(note),
         }
         SessionAnswer::Done
@@ -85,29 +111,43 @@ impl Node {
         asked: SessionAsked,
         answer: SessionAnswer,
     ) -> Vec<NodeEffect> {
-        let (sessions, _, call) = self.session_parts();
-        let effects = sessions.handle(SessionEvent::Answer(asked, answer), &call);
+        let (sessions, view, call) = self.session_parts();
+        let effects = sessions.handle(SessionEvent::Answer(asked, answer), &call, &view);
         effects.into_iter().map(NodeEffect::Session).collect()
     }
 
-    /// Have the message `ask` asks for made, and send it.
+    /// Send what is held for the session to `dest`, which is up, a host's packets
+    /// before the native API's datagrams, and then say that it is. `role` is
+    /// which side of its first handshake this node was.
+    async fn session_up(&mut self, dest: &NodeAddr, role: Role) {
+        self.flush_pending_packets(dest).await;
+        self.flush_pending_native(dest).await;
+        let src = self.peer_display_name(dest);
+        match role {
+            Role::Initiator => info!(src = %src, "Session established (initiator, XK)"),
+            Role::Responder => info!(src = %src, "Session established (responder, XK)"),
+        }
+    }
+
+    /// Have the message `ask` asks for made, send it, log the line every send of
+    /// its kind has, and say what came of it.
     async fn send_asked(&mut self, ask: Ask) -> SessionAnswer {
         let now = Self::session_now();
         let (sessions, view, _) = self.session_parts();
         let (sent, came) = match sessions.build(ask, now, &view) {
             Ok(message) => {
-                let unsent = message.sent.frame.map(|frame| Unsent::Session {
-                    dest: message.sent.dest,
-                    tag: frame.tag,
-                    counter: frame.counter,
-                });
-                let came = self
-                    .originate(&message.sent.dest, message.payload, unsent)
-                    .await;
+                let dest = message.sent.dest;
+                let unsent = message.sent.frame.map(|frame| unsent(dest, frame));
+                let came = self.originate(&dest, message.payload, unsent).await;
                 (message.sent, came)
             }
             Err(Unmade::Nothing(line)) => {
                 line.into_iter().for_each(|line| self.log_session(line));
+                return SessionAnswer::Done;
+            }
+            Err(Unmade::Lost { dest, frame, line }) => {
+                self.runtime.unsent.push(unsent(dest, frame));
+                self.log_session(line);
                 return SessionAnswer::Done;
             }
             Err(Unmade::Unsealed(sent, why)) => {
@@ -150,6 +190,8 @@ impl Node {
             // Its line goes by how many failed before it, which the sessions
             // know.
             (What::Report(_), _) => {}
+            (What::Handshake { kind, .. }, came) => self.log_handshake_sent(dest, kind, came),
+            (What::Prompt, came) => self.log_prompt_sent(dest, came),
             (What::Warmup(_), Ok(())) => {
                 debug!(dest = %self.peer_display_name(dest), "Sent standalone CoordsWarmup");
             }
@@ -169,6 +211,34 @@ impl Node {
     fn log_session(&self, note: SessionNote) {
         let name = |addr: &NodeAddr| self.peer_display_name(addr);
         match note {
+            SessionNote::SetupRefused {
+                src,
+                link_peer,
+                max,
+                why,
+            } => self.log_setup_refused(&src, &link_peer, max, why),
+            SessionNote::SetupCame(src, came) => self.log_setup(&src, came),
+            SessionNote::AckUnknown(src) => {
+                debug!(src = %name(&src), "SessionAck for unknown session");
+            }
+            SessionNote::Msg3Unknown(src) => {
+                debug!(src = %name(&src), "SessionMsg3 for unknown session");
+            }
+            SessionNote::PendingReplaced(src) => warn!(
+                src = %name(&src),
+                "FSP rekey: newly completed session replaced one still awaiting cutover"
+            ),
+            SessionNote::NoCandidate(src) => debug!(
+                src = %name(&src),
+                reason = "no-candidate",
+                "SessionMsg3 but session holds no candidate"
+            ),
+            SessionNote::NoneCompleted(src) => debug!(
+                src = %name(&src),
+                reason = "no-candidate-matched",
+                "Failed to process Noise XK msg3 against any candidate, keeping them"
+            ),
+            SessionNote::Rekey(dest, note) => self.log_session_rekey(&dest, note),
             SessionNote::Metrics(metrics) => self.log_session_metrics(&metrics),
             SessionNote::ReportFailed(dest, msg_type, error) => debug!(
                 dest = %name(&dest),
@@ -201,6 +271,34 @@ impl Node {
         }
     }
 
+    /// Log what the setup that names `src` came to.
+    fn log_setup(&self, src: &NodeAddr, came: SetupCame) {
+        let src = self.peer_display_name(src);
+        match came {
+            SetupCame::Opened => {
+                debug!(src = %src, "SessionSetup opened a session, SessionAck sent, awaiting msg3");
+            }
+            SetupCame::NotOpened(out) => {
+                debug!(src = %src, out = %out, "SessionSetup refused, no session opened");
+            }
+            SetupCame::Held => {
+                debug!(src = %src, "SessionSetup held, SessionAck sent, awaiting msg3");
+            }
+            SetupCame::Outranked => debug!(
+                src = %src,
+                reason = "tie-break-won",
+                "Simultaneous session initiation: our setup is young and the smaller, refusing theirs"
+            ),
+            SetupCame::RekeyAnswered => {
+                debug!(src = %src, "FSP rekey: answered the peer's setup, awaiting msg3");
+            }
+            SetupCame::RekeyRefused => debug!(
+                src = %src,
+                "FSP setup refused: our own completed handshake waits for the peer"
+            ),
+        }
+    }
+
     /// Log what a session measures. It is named by its alias, or else by its
     /// key, and not by the host map, as a link is in its own such line.
     fn log_session_metrics(&self, metrics: &Metrics) {
@@ -224,5 +322,15 @@ impl Node {
             rx_pkts = metrics.received,
             "MMP session metrics"
         );
+    }
+}
+
+/// What is recorded of a message to `dest`, sealed as `frame`, that never left:
+/// its counter, so that the peer's report of it is not read as loss.
+fn unsent(dest: NodeAddr, frame: Frame) -> Unsent {
+    Unsent::Session {
+        dest,
+        tag: frame.tag,
+        counter: frame.counter,
     }
 }

@@ -902,6 +902,8 @@ faults! {
     /// A coordinate warmup that could not be sent is not taken off the
     /// session's budget.
     FailedWarmupUnspent,
+    /// A session whose first setup could not be sent stays in the table.
+    FailedSetupKeepsSession,
     /// A flush of held IPv6 datagrams goes on past the piece that was refused.
     HeldPiecesGoOn,
     /// A flush behind an answered lookup whose send fails looks for the route

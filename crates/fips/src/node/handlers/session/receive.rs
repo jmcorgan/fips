@@ -192,7 +192,8 @@ impl Node {
         };
 
         if let Some(rest_out) = rest_out {
-            self.run_session_outputs(src_addr, rest_out, false).await;
+            let effects = self.sessions.outputs(*src_addr, rest_out, false, None);
+            self.run_sessions(effects).await;
         }
         if delivered.is_some() {
             self.note_session(src_addr, link_peer, true);

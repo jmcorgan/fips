@@ -3,8 +3,8 @@
 End-to-end (FSP) session state for the node: one `SessionEntry` per remote
 endpoint, from the first message of its handshake to its removal, holding
 the session's rekey machine (`fips_core::proto::rekey::Rekey` on the
-profile `FspProfile`). The machine runs the first handshake: the shell
-opens it with `SessionEntry::opened` when this node wants a session, with
+profile `FspProfile`). The machine runs the first handshake: it is
+opened with `SessionEntry::opened` when this node wants a session, with
 `SessionEntry::answering` for the first setup naming an address, and with
 `SessionEntry::open` (the machine's `Open`) on a session the peer's setups
 opened, which starts this node's own attempt at once beside them. Every
@@ -44,14 +44,14 @@ its rekey setup once. The setup is admitted against the table that poll
 leaves, so a session the poll ends is charged anew. A start instant that
 has come starts this node's own rekey before the setup is judged, the
 order a shell polling at the machine's next wake produces.
-The machine resends an unanswered rekey setup on its ladder, which the
-executor wraps afresh with the destination's coordinates of the moment. It
+The machine resends an unanswered rekey setup on its ladder, which
+`Sessions::build` wraps afresh with the destination's coordinates of the moment. It
 starts a rekey after 30 s in which this node sent data and heard nothing
 from the peer under the current keys, and a completion whose peer startup
 epoch changed is a restart: the old keys are retired rather than drained,
 an initiator cuts over at its msg3 and resends it until the peer is heard,
-and the executor counts and logs the restart (`peer_restarted`) and keeps
-the session. The entry keeps no handshake or rekey state of its own.
+and the restart is counted (`peer_restarted`) and logged and the session
+kept. The entry keeps no handshake or rekey state of its own.
 
 - `effect.rs`: what the sessions ask the node for through its work queue
   (`SessionEffect`), what they are told of it (`SessionAnswer`), and the lines
@@ -77,9 +77,9 @@ the session. The entry keeps no handshake or rekey state of its own.
   established, an opened and an answering session. `key()` gives the peer's
   key as far as this node knows it: proven by a completion, or else the key it
   opened the session toward.
-  The handlers that send and receive session messages, and the executor
-  of the machine's outputs (`run_session_outputs` in
-  `handlers/rekey.rs`), live under `crates/fips/src/node/handlers/`, not here.
+  What the machine's outputs ask for is in `table/`, and the handlers that
+  carry it out, and send and receive session messages, live under
+  `crates/fips/src/node/handlers/`.
 - `tests/`: unit tests, with a README of their own.
   The scan that keeps the deployed session rekey shell out of this
   directory, and out of the rest of fips-mesh, is

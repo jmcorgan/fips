@@ -10,6 +10,7 @@ use super::spanning_tree::{cleanup_nodes, populate_all_coord_caches, run_tree_te
 use super::*;
 use crate::ipv6tun::link::PeerKey;
 use crate::native::registry::FlowKey;
+use crate::node::session::effect::{Ask, SessionAnswer, SessionEffect, Setup};
 use crate::node::session::session_at;
 use crate::node::unsent::Unsent;
 use crate::testutil::{capture_logs_acting, capture_logs_scoped};
@@ -140,6 +141,27 @@ async fn each_side_says_once_that_a_session_is_up_and_neither_again_when_it_is_r
     cleanup_nodes(&mut nodes).await;
 }
 
+/// The budget of its link peer refills with time, on a clock of its own, so a
+/// setup that waited for a poll is charged when it is taken.
+#[tokio::test]
+async fn a_setup_that_waited_for_a_poll_is_charged_at_the_time_of_the_budgets_clock() {
+    let mut node = make_node();
+    node.setup_clock = Some(|| session_at(77_000));
+    let stranger = make_node_addr(0xAA);
+    let setup = Setup {
+        src: stranger,
+        link_peer: stranger,
+        msg1: vec![0; 33],
+        coords: crate::proto::stp::TreeCoordinate::root(stranger),
+        now: session_at(5_000),
+    };
+    let answer = node.carry_session(SessionEffect::Setup(Box::new(setup)));
+    let SessionAnswer::Now(charged_at) = answer.await else {
+        panic!("defect: it is not answered with a time");
+    };
+    assert_eq!(charged_at, session_at(77_000), "defect: another clock");
+}
+
 /// A prompt is sealed before its coordinates are looked for, so its counter is
 /// used, and the peer would report it as lost.
 #[tokio::test]
@@ -167,8 +189,8 @@ async fn a_prompt_with_no_coordinates_to_go_by_records_its_counter_as_one_that_n
 /// Have the session to `dest` send a prompt under its epoch `tag`, as its
 /// machine asks for one.
 async fn prompt(node: &mut Node, dest: &NodeAddr, tag: fips_core::proto::rekey::EpochTag) {
-    let out = vec![fips_core::proto::rekey::Output::Prompt { tag }];
-    node.run_session_outputs(dest, out, false).await;
+    let ask = Ask::Prompt { dest: *dest, tag };
+    node.run_sessions(vec![SessionEffect::Send(ask)]).await;
 }
 
 /// The host is answered, and the path MTU given up, by the time the line says

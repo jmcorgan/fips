@@ -7,7 +7,7 @@ use super::*;
 use crate::noise::HandshakeState;
 use crate::proto::fsp::wire::{FSP_FLAG_K, build_fsp_header};
 use fips_core::noise::NoiseSession;
-use fips_core::proto::rekey::{Config, MAX_AFTER, Slot, TagSource};
+use fips_core::proto::rekey::{Config, MAX_AFTER, Output, Slot, TagSource};
 use secp256k1::{Keypair, Secp256k1, SecretKey};
 
 /// The DataPacket message type, for frames sealed through the entry.
@@ -107,7 +107,7 @@ fn own_rekey(entry: &mut SessionEntry, now: SessionInstant, done: SessionInstant
     peer.set_local_epoch(TEST_PEER_EPOCH);
     peer.read_xk_message_1(&msg1).unwrap();
     let ack = peer.write_xk_message_2().unwrap();
-    let msg3 = sent(entry.step_reply(&ack, coords(), done, &local())).expect("msg3 is sent");
+    let msg3 = sent(entry.step_reply(&ack, coords(), done, &local()).out).expect("msg3 is sent");
     peer.read_xk_message_3(&msg3).unwrap();
     peer.into_session().unwrap()
 }
@@ -350,7 +350,7 @@ impl JitterSource for FixedJitter {
 /// frame's bytes, the machine's state digest and the epoch the MMP follows.
 fn stepped(
     entry: &SessionEntry,
-    outputs: Vec<SessionOutput>,
+    outputs: Vec<Output<FspProfile<OsEntropy>>>,
     frame: &[u8],
 ) -> (String, Vec<u8>, String, Option<EpochTag>) {
     (

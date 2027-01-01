@@ -3,27 +3,47 @@
 //! All of it is plain data. `handlers/session/carry.rs` carries each effect
 //! out, and has the text of the lines.
 
+use super::table::Refused;
+use super::{SessionInstant, session_params};
 use crate::config::NodeConfig;
 use crate::node::work::Effect;
 use crate::proto::stp::TreeCoordinate;
 use fips_core::identity::NodeAddr;
-use fips_core::proto::rekey::EpochTag;
+use fips_core::proto::rekey::{
+    Abandon, EpochTag, EvidenceKind, MsgKind, NodeKeys, Params, Reason, Role, Teardown,
+};
 use fips_core::utils::verdict::{Cause, Verdict};
+use secp256k1::XOnlyPublicKey;
 
-/// What of the node's own every event is given.
+/// What of the node's own every event that steps a session is given.
 pub(in crate::node) struct Call<'a> {
     /// The node's settings.
     pub(in crate::node) node: &'a NodeConfig,
+    /// The node's key pair and startup epoch.
+    pub(in crate::node) keys: &'a NodeKeys,
+}
+
+impl Call<'_> {
+    /// The parameters of a new session's machine. They are made only when a
+    /// session is opened: settings that do not fit have a line, the first time.
+    pub(super) fn params(&self) -> Params {
+        session_params(self.node)
+    }
 }
 
 /// What the sessions read of the rest of the node. Reading it changes nothing.
 pub(in crate::node) trait SessionView {
+    /// This node's address.
+    fn addr(&self) -> NodeAddr;
     /// This node's place in the tree.
     fn coords(&self) -> &TreeCoordinate;
     /// The place of `dest` in the tree as the node has it cached, with nothing
     /// in its stead on a miss: where it goes on the wire as the destination's
     /// own, every receiver files it under the destination's address.
     fn cached(&self, dest: &NodeAddr) -> Option<TreeCoordinate>;
+    /// The place of `peer` in the tree as it announces it itself, if it is a
+    /// peer that does.
+    fn announced(&self, peer: &NodeAddr) -> Option<TreeCoordinate>;
 }
 
 /// What the sessions count in counters the node keeps, beside their own.
@@ -90,10 +110,56 @@ impl Disbelief {
 pub(in crate::node) enum SessionEffect {
     /// Nothing: the sessions go on with this step when the queue reaches it.
     Step(SessionStep),
+    /// Say whether there is a next hop toward `dest` now: the answer polls its
+    /// session's machine, at `now`.
+    Poll {
+        /// The destination.
+        dest: NodeAddr,
+        /// The time the machine is polled at.
+        now: SessionInstant,
+    },
+    /// Say what time it is for the budget of setups: this one, which waited for
+    /// a poll that was overdue, is taken when the queue reaches it.
+    Setup(Box<Setup>),
     /// Send the message this asks for, which `Sessions::build` makes.
     Send(Ask),
+    /// End the session to `dest`, whose machine is done with it, with the path
+    /// MTU it learned, and answer what is held for it.
+    ///
+    /// The table drops it when the queue comes to this, since what is asked
+    /// for before still goes by it, a line's name for `dest` included.
+    Close {
+        /// The destination.
+        dest: NodeAddr,
+        /// Why.
+        why: Teardown,
+        /// Whether its first handshake was still open.
+        opening: bool,
+    },
+    /// Keep the place in the tree that `dest` states of itself, in a message
+    /// that its session has authenticated.
+    StateCoords {
+        /// The destination.
+        dest: NodeAddr,
+        /// Its place.
+        coords: TreeCoordinate,
+    },
+    /// Keep this key, which a handshake has proven to be that address's.
+    KeyProven(NodeAddr, XOnlyPublicKey),
     /// Look this destination up, if nothing holds that back.
     Lookup(NodeAddr),
+    /// The session to `dest` is up: its first handshake has completed, and what
+    /// that asks for comes before this. What is held for it can be sent, and
+    /// whoever waits for it be told. There is one for each session, and none for
+    /// a rekey.
+    Up {
+        /// The destination.
+        dest: NodeAddr,
+        /// The key it has proven.
+        key: XOnlyPublicKey,
+        /// Which side of the handshake this node was.
+        role: Role,
+    },
     /// Log this.
     Note(SessionNote),
 }
@@ -104,7 +170,18 @@ impl Effect for SessionEffect {
     fn asker(&self) -> SessionAsked {
         match self {
             Self::Step(step) => SessionAsked::Step(*step),
-            Self::Send(_) | Self::Lookup(_) | Self::Note(_) => SessionAsked::Nothing,
+            Self::Poll { dest, now } => SessionAsked::Poll {
+                dest: *dest,
+                now: *now,
+            },
+            Self::Setup(setup) => SessionAsked::Setup(setup.clone()),
+            Self::Send(_)
+            | Self::Close { .. }
+            | Self::StateCoords { .. }
+            | Self::KeyProven(..)
+            | Self::Lookup(_)
+            | Self::Up { .. }
+            | Self::Note(_) => SessionAsked::Nothing,
         }
     }
 }
@@ -135,21 +212,73 @@ pub(in crate::node) enum SessionAsked {
     Nothing,
     /// The step the sessions go on with.
     Step(SessionStep),
+    /// The destination whose machine is polled, and the time.
+    Poll {
+        /// The destination.
+        dest: NodeAddr,
+        /// The time.
+        now: SessionInstant,
+    },
+    /// The setup that is taken now.
+    Setup(Box<Setup>),
 }
 
 /// What came of an effect.
 pub(in crate::node) enum SessionAnswer {
     /// It is done, or there was nothing to do.
     Done,
+    /// Whether there is a next hop toward the destination asked about.
+    Reachable(bool),
+    /// The time that the budget of a setup's link peer goes by.
+    Now(SessionInstant),
     /// This message was sent, or could not be.
     Sent(Sent, Verdict),
 }
 
+/// A setup as it came, whose handshake message has the right length.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::node) struct Setup {
+    /// The node it names as its sender. Nothing proves that.
+    pub(in crate::node) src: NodeAddr,
+    /// The peer it came from.
+    pub(in crate::node) link_peer: NodeAddr,
+    /// Its handshake message.
+    pub(in crate::node) msg1: Vec<u8>,
+    /// The place in the tree its sender states of itself.
+    pub(in crate::node) coords: TreeCoordinate,
+    /// When it came.
+    pub(in crate::node) now: SessionInstant,
+}
+
 /// A message that is to be sent. It is made when the queue reaches it and not
-/// before, so that it has the counter, the time and the measurements of the
-/// moment it leaves, after the sends before it.
+/// before, so that it has the counter, the coordinates and the measurements of
+/// the moment it leaves, after the sends before it.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::node) enum Ask {
+    /// A message of a session's handshake.
+    Handshake {
+        /// Whom it goes to.
+        dest: NodeAddr,
+        /// The Noise message.
+        msg: Vec<u8>,
+        /// Which one it is.
+        kind: MsgKind,
+        /// Whether it is of the session's first handshake.
+        opening: bool,
+        /// Whether it is the first setup of a session just opened for it, which
+        /// ends if this is refused.
+        first: bool,
+        /// The place in the tree stated in the setup that an ack answers.
+        answering: Option<TreeCoordinate>,
+    },
+    /// A warmup that a session's machine asks for, under this epoch, for the
+    /// peer to hear it by.
+    Prompt {
+        /// Whom it goes to.
+        dest: NodeAddr,
+        /// The epoch.
+        tag: EpochTag,
+    },
     /// A report of what a session measures, due at a tick that began at
     /// `now_ms`.
     Report {
@@ -204,6 +333,16 @@ pub(in crate::node) struct Message {
 pub(in crate::node) enum Unmade {
     /// There is nothing to send, and nobody waits to hear. A line may say why.
     Nothing(Option<SessionNote>),
+    /// It was sealed as `frame` for `dest`, and there is nothing to send it by.
+    /// Its counter never leaves.
+    Lost {
+        /// Whom it was for.
+        dest: NodeAddr,
+        /// What it was sealed as.
+        frame: Frame,
+        /// The line that says why.
+        line: SessionNote,
+    },
     /// This one could not be sealed, which its owner takes for a failed send.
     Unsealed(Sent, super::SealFailure),
 }
@@ -223,6 +362,16 @@ pub(in crate::node) struct Sent {
 /// was not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum What {
+    /// A message of a handshake.
+    Handshake {
+        /// Which one.
+        kind: MsgKind,
+        /// Whether its session was just opened for it, see
+        /// [`Ask::Handshake`].
+        first: bool,
+    },
+    /// A prompt.
+    Prompt,
     /// A report, by its message type.
     Report(u8),
     /// The coordinates, sent for this.
@@ -240,11 +389,39 @@ pub(in crate::node) struct Frame {
     pub(in crate::node) timestamp: u32,
     /// The length of what was sealed, with its tag.
     pub(in crate::node) len: usize,
+    /// Whether the session measures that epoch.
+    pub(in crate::node) measured: bool,
 }
 
 /// A line for the log.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::node) enum SessionNote {
+    /// A setup was refused before any session's machine was given it.
+    SetupRefused {
+        /// The node it names.
+        src: NodeAddr,
+        /// The peer it came from.
+        link_peer: NodeAddr,
+        /// How many sessions there may be.
+        max: usize,
+        /// Why.
+        why: Refused,
+    },
+    /// The setup that names this address as its sender came to this.
+    SetupCame(NodeAddr, SetupCame),
+    /// An ack came from this address, to which there is no session.
+    AckUnknown(NodeAddr),
+    /// A msg3 came from this address, to which there is no session.
+    Msg3Unknown(NodeAddr),
+    /// The msg3 of this peer completed a rekey, in place of one of this node's
+    /// own that waited for it.
+    PendingReplaced(NodeAddr),
+    /// The session to this address holds no setup that its msg3 could complete.
+    NoCandidate(NodeAddr),
+    /// The msg3 from this address completes none of the setups its session holds.
+    NoneCompleted(NodeAddr),
+    /// The machine of the session to this address did this.
+    Rekey(NodeAddr, RekeyNote),
     /// What the session measures, once each interval.
     Metrics(Box<Metrics>),
     /// A report to this destination, of this message type, was not sent.
@@ -265,6 +442,74 @@ pub(in crate::node) enum SessionNote {
     /// This many of the next data packets to the destination carry the
     /// coordinates, for this signal.
     Refilled(Signal, NodeAddr, u8),
+}
+
+/// What an admitted setup came to.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::node) enum SetupCame {
+    /// It opened a session and is answered.
+    Opened,
+    /// The new session's machine refused it, by these outputs, so none is
+    /// opened.
+    NotOpened(String),
+    /// A session being opened holds it beside others, and answers it.
+    Held,
+    /// This node's own attempt came first and goes on.
+    Outranked,
+    /// The peer rekeys, and is answered.
+    RekeyAnswered,
+    /// This node's own completed rekey waits for the peer.
+    RekeyRefused,
+}
+
+/// What a session's machine did, for the line about it.
+///
+/// `handlers/rekey.rs` has the text of each, and logs it under the name of that
+/// module, by which operators and the rekey and interop suites find it.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::node) enum RekeyNote {
+    /// It moved to the keys of this epoch.
+    Moved {
+        /// The epoch.
+        tag: EpochTag,
+        /// Which side of its handshake this node was.
+        role: Role,
+        /// What justified it.
+        evidence: EvidenceKind,
+    },
+    /// It erased the keys of this epoch.
+    Retired(EpochTag),
+    /// It took this epoch back out of use, having heard the peer under the one
+    /// before.
+    Reverted(EpochTag),
+    /// It gave up its own attempt, or an epoch it held.
+    Abandoned {
+        /// Why.
+        why: Abandon,
+        /// Whether that was of the first handshake.
+        opening: bool,
+    },
+    /// The setup it had answered was not completed in time.
+    CandidateExpired {
+        /// Whether that was of the first handshake.
+        opening: bool,
+    },
+    /// A msg3 proved another key than the address it came from belongs to.
+    AddrMismatch,
+    /// A msg3 proved another key than the peer's.
+    KeyMismatch,
+    /// It refused what it was given, for this reason.
+    Refused(Reason),
+    /// The peer has restarted, with this startup epoch.
+    PeerRestarted([u8; 8]),
+    /// It asked for an ack to no setup.
+    AckOfNothing,
+    /// It asked for this message, which only a link's handshake has.
+    NotASessions(MsgKind),
+    /// Its prompt could not be sealed, for this reason.
+    PromptUnsealed(String),
+    /// Its prompt has no coordinates to go by.
+    PromptUnplaced,
 }
 
 /// What a session measures, for its periodic line.

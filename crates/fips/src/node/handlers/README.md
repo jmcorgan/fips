@@ -70,22 +70,22 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   the node's clocks, received data, the handshakes, reports, the routing
   signals, admission, opening, sending, and the packets held while a session
   opens. Every file logs under `fips::node::handlers::session`.
-- `rekey.rs`: the executors of the link and session rekey machines:
-  `link_params` and `session_params` map the configuration onto the machines'
-  parameters; `poll_link_rekeys` and `poll_session_rekeys` poll them on the
-  tick; `step_link` and `link_frame` step a link's machine with the node's
-  cached keys and open buffer, `link_frame` answering a frame in steady state
-  as its delivery alone, and `sync_epoch` holds the settlement core at the
-  epoch the machine judges the peer by after either; `run_link_step` (which
-  returns at once for an empty step), `run_link_outputs`,
-  `run_session_outputs` and `send_rekey_message` carry out what they ask for;
-  `poll_overdue` polls a session whose deadline has passed before a setup is
-  stepped into it. `link_silence_ms` is the longest silence the node tolerates
-  on a link, and stream transports' inbound idle timeout is set from it, but
-  never below 64 s (`inbound_idle_timeout`).
-  `REKEY_HANDSHAKE` (30 s) caps a link rekey attempt whatever the configured
-  handshake timeout says, because a peer holding a pending rekey assumes an
-  unanswered attempt is given up within it.
+- `rekey.rs`: the polls of the link and session rekey machines, and the
+  executor of the links': `link_params` maps the configuration onto the
+  parameters of a link's; `poll_link_rekeys` and `poll_session_rekeys` poll
+  them on the tick; `step_link` and `link_frame` step a link's machine with
+  the node's cached keys and open buffer, `link_frame` answering a frame in
+  steady state as its delivery alone, and `sync_epoch` holds the settlement
+  core at the epoch the machine judges the peer by after either;
+  `run_link_step` (which returns at once for an empty step) and
+  `run_link_outputs` carry out what a link's asks for. What a session's asks
+  for is carried out in `session/`, and the lines about it are here
+  (`log_session_rekey`). `link_silence_ms` is the longest silence the node
+  tolerates on a link, and stream transports' inbound idle timeout is set from
+  it, but never below 64 s (`inbound_idle_timeout`). `REKEY_HANDSHAKE` (30 s)
+  caps a link rekey attempt whatever the configured handshake timeout says,
+  because a peer holding a pending rekey assumes an unanswered attempt is
+  given up within it.
 - `mmp.rs`: SenderReport and ReceiverReport handling, periodic report
   generation and operator logs, heartbeats, and the removal of a peer
   whose link is dead or whose bundle has no path left

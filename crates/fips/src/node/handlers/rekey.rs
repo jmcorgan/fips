@@ -6,29 +6,26 @@
 //! returns there or from a msg1, msg2 or frame are carried out here.
 //!
 //! Each session's rekey machine runs its first handshake and decides its own
-//! rekeys: it is polled on the tick, and the outputs it returns there or
-//! from a session handshake message or frame are carried out here.
+//! rekeys: it is polled on the tick here. `Sessions` (`crate::node::session`)
+//! makes effects of its outputs, and what they log is worded here.
 
 use crate::identity::OsEntropy;
 use crate::node::diag::{self, OrNone};
-use crate::node::reject::SessionReject;
-use crate::node::session::{SessionInstant, SessionOutput, SessionOutputs};
+use crate::node::session::effect::RekeyNote;
+use crate::node::session::{SessionEvent, SessionInstant};
 use crate::node::settle::exec::Run;
 use crate::node::settle::table::{Cell, Row, Transition, cell};
 use crate::node::unsent::Unsent;
-use crate::node::{Node, TICK};
+use crate::node::{Node, NodeError, TICK};
 use crate::peer::{LinkOutput, LinkOutputs, LinkProfile, PeerClock, UdpSlot, peer_now};
-use crate::proto::fsp::{SessionAck, SessionMsg3, SessionSetup};
-use crate::proto::link::SessionDatagram;
 use crate::proto::settle::input::Input as In;
 use crate::proto::settle::join::{Event, Step, join};
 use crate::proto::settle::output::{Denial, Output as Decided};
-use crate::proto::stp::{TreeCoordinate, coords_wire_size, encode_coords};
 use crate::transport::tcp::INBOUND_IDLE_TIMEOUT;
 use fips_core::identity::NodeAddr;
 use fips_core::proto::rekey::{
     Abandon, Config, DEPLOYED_SESSION_FLOOR, EpochTag, FrameHint, Framed, Input, MAX_AFTER,
-    MsgKind, NodeKeys, Params, Purpose, Reason, RecordStore, RecvCopy, Role, Route, Slot,
+    MsgKind, Params, Purpose, Reason, RecordStore, RecvCopy, Role, Route, Slot, Teardown,
     msg1_span,
 };
 use fips_core::utils::index::SessionIndex;
@@ -813,420 +810,146 @@ impl Node {
     /// all expired, its rekey msg3 resends with their probes, its keepalives
     /// and prompt repeats, and the cutover, revert and drain end it reports.
     pub(in crate::node) async fn poll_session_rekeys(&mut self, now: SessionInstant) {
-        if self.sessions.is_empty() {
-            return;
-        }
-        let local = self.session_node_keys();
-        for addr in self.sessions.dests() {
-            self.poll_session(&addr, now, &local).await;
-        }
+        self.tell_sessions(SessionEvent::Polls { now }).await;
     }
 
-    /// Poll `addr`'s session rekey machine at `now` if one of its deadlines
-    /// or start instants has already come, before a SessionSetup is admitted
-    /// and stepped into it. The 1 s tick can process a deadline up to a
-    /// second late, and a setup judged in that second meets a state the
-    /// deadline has ended: the smaller node, its completed rekey past its
-    /// confirmation deadline or its final msg3 rung, would refuse the setup
-    /// to keep a completed handshake the deadline gives up. A deployed peer
-    /// sends its rekey setup once, so the refusal costs the rotation it
-    /// starts. A start instant that has come starts this node's own rekey
-    /// before the setup is judged, as a shell polling at the machine's next
-    /// wake would have done before the setup arrived; the poll is all of the
-    /// machine's due work or none of it, so it cannot take the deadlines
-    /// alone.
-    pub(in crate::node) async fn poll_overdue(&mut self, addr: &NodeAddr, now: SessionInstant) {
-        if self.sessions.get(addr).is_some_and(|e| e.wake_due(now)) {
-            let local = self.session_node_keys();
-            self.poll_session(addr, now, &local).await;
+    /// End the session to `dest`, whose machine closed it for `why`, with its
+    /// first handshake still open when `opening`. Nothing will send what is
+    /// held behind it, so each packet is answered with no route, as at a lookup
+    /// that ends unanswered.
+    pub(in crate::node) fn end_session(&mut self, dest: &NodeAddr, why: Teardown, opening: bool) {
+        let name = self.peer_display_name(dest);
+        self.close_session(dest);
+        self.release_held_tun(dest);
+        if opening {
+            info!(dest = %name, ?why, "Session handshake timed out, removing");
+        } else {
+            info!(dest = %name, ?why, "FSP session closed by its rekey machine");
         }
     }
 
-    /// Poll `addr`'s session rekey machine at `now` and carry out what it
-    /// asks for, telling it first whether a next hop toward the peer exists.
-    async fn poll_session(&mut self, addr: &NodeAddr, now: SessionInstant, local: &NodeKeys) {
-        let reachable = self.find_next_hop(addr).is_some();
-        let Some(entry) = self.sessions.get_mut(addr) else {
-            return;
-        };
-        let opening = !entry.is_established();
-        let out = entry.poll_rekey(now, reachable, local);
-        self.run_session_outputs(addr, out, opening).await;
-    }
-
-    /// Carry out the outputs of `addr`'s session rekey machine, front to
-    /// back; `opening` says the session's first handshake was still open
-    /// when the call that produced them began. A send the transport refuses
-    /// is loss: the machine is never told, and its deadlines bound what the
-    /// loss costs.
-    pub(in crate::node) async fn run_session_outputs(
-        &mut self,
-        addr: &NodeAddr,
-        out: SessionOutputs,
-        opening: bool,
-    ) {
-        self.run_session_outputs_answering(addr, out, opening, None)
-            .await;
-    }
-
-    /// Carry out the outputs of `addr`'s session rekey machine as
-    /// [`Node::run_session_outputs`] does, where a SessionAck answers a
-    /// setup that carried the initiator's coordinates `answering`.
-    pub(in crate::node) async fn run_session_outputs_answering(
-        &mut self,
-        addr: &NodeAddr,
-        out: SessionOutputs,
-        opening: bool,
-        answering: Option<&TreeCoordinate>,
-    ) {
-        for output in out {
-            self.run_session_output(addr, output, opening, answering)
-                .await;
-        }
-    }
-
-    /// Carry out one output of `addr`'s session rekey machine, from a call
-    /// that began with the first handshake open when `opening`; a
-    /// SessionAck carries `answering` as the initiator's coordinates.
-    async fn run_session_output(
-        &mut self,
-        addr: &NodeAddr,
-        output: SessionOutput,
-        opening: bool,
-        answering: Option<&TreeCoordinate>,
-    ) {
-        use fips_core::proto::rekey::{Abandon, EvidenceKind, Output, Reason, Role};
-        match output {
-            Output::Send { msg, kind, .. } => {
-                if opening
-                    && kind == MsgKind::Setup
-                    && let Some(entry) = self.sessions.get_mut(addr)
-                {
-                    entry.note_setup_sent();
-                }
-                // A send the transport refuses is loss, which the
-                // machine's resends and deadlines recover.
-                let _ = self.send_rekey_message(addr, msg, kind, answering).await;
-            }
-            Output::Prompt { tag } => self.send_session_prompt(addr, tag).await,
-            // The handler that completed the first handshake logs the
-            // session's establishment, after the packets held for it go.
-            Output::Installed {
-                evidence: EvidenceKind::First,
-                ..
-            } => {}
-            Output::Installed {
+    /// Log what the rekey machine of the session to `dest` did. The wording is
+    /// the one operators' log searches go by, and the rekey and interop suites
+    /// count cutovers by it.
+    pub(in crate::node) fn log_session_rekey(&self, dest: &NodeAddr, note: RekeyNote) {
+        let peer = self.peer_display_name(dest);
+        match note {
+            RekeyNote::Moved {
                 tag,
                 role,
                 evidence,
-            } => {
-                // The wording is the one operators' log searches and the
-                // rekey and interop suites count cutovers by.
-                let peer = self.peer_display_name(addr);
-                match role {
-                    Role::Initiator => debug!(
-                        %peer,
-                        epoch = tag.get(),
-                        ?evidence,
-                        "FSP rekey cutover complete (initiator), new session keys current"
-                    ),
-                    Role::Responder => debug!(
-                        %peer,
-                        epoch = tag.get(),
-                        ?evidence,
-                        "FSP rekey cutover complete (responder), new session keys current"
-                    ),
-                }
-            }
-            Output::Retired { tag } => {
-                trace!(
-                    peer = %self.peer_display_name(addr),
+            } => match role {
+                Role::Initiator => debug!(
+                    %peer,
                     epoch = tag.get(),
-                    "FSP session keys erased"
-                );
-            }
-            Output::Reverted { tag } => {
-                info!(
-                    peer = %self.peer_display_name(addr),
+                    ?evidence,
+                    "FSP rekey cutover complete (initiator), new session keys current"
+                ),
+                Role::Responder => debug!(
+                    %peer,
                     epoch = tag.get(),
-                    "FSP peer heard under the previous keys after an assumed cutover, new keys back to waiting"
-                );
+                    ?evidence,
+                    "FSP rekey cutover complete (responder), new session keys current"
+                ),
+            },
+            RekeyNote::Retired(tag) => {
+                trace!(%peer, epoch = tag.get(), "FSP session keys erased");
             }
-            Output::Abandoned(Abandon::Unanswered) if opening => {
-                debug!(
-                    peer = %self.peer_display_name(addr),
+            RekeyNote::Reverted(tag) => info!(
+                %peer,
+                epoch = tag.get(),
+                "FSP peer heard under the previous keys after an assumed cutover, new keys back to waiting"
+            ),
+            RekeyNote::Abandoned { why, opening } => match (why, opening) {
+                (Abandon::Unanswered, true) => debug!(
+                    %peer,
                     "Session setup got no answer within the handshake timeout"
-                );
-            }
-            Output::Abandoned(Abandon::Yielded) if opening => {
-                debug!(
-                    peer = %self.peer_display_name(addr),
+                ),
+                (Abandon::Yielded, true) => debug!(
+                    %peer,
                     "Simultaneous session initiation: our attempt gave way to the peer's completed one"
-                );
-            }
-            Output::Abandoned(Abandon::Unanswered) => {
-                self.sessions.stats_mut().rekey_unanswered += 1;
-                info!(
-                    peer = %self.peer_display_name(addr),
+                ),
+                (Abandon::Unanswered, false) => info!(
+                    %peer,
                     "FSP rekey we initiated got no answer within the handshake timeout, session retained"
-                );
-            }
-            Output::Abandoned(Abandon::Yielded) => {
-                self.sessions
-                    .stats_mut()
-                    .record_reject(SessionReject::RekeyYielded);
-                debug!(
-                    peer = %self.peer_display_name(addr),
+                ),
+                (Abandon::Yielded, false) => debug!(
+                    %peer,
                     "FSP rekey we initiated yielded to the peer's completed rekey"
-                );
+                ),
+                (why, _) => debug!(%peer, ?why, "FSP rekey given up"),
+            },
+            RekeyNote::CandidateExpired { opening: true } => debug!(
+                %peer,
+                "Session setup answered for the peer expired without msg3"
+            ),
+            RekeyNote::CandidateExpired { opening: false } => info!(
+                %peer,
+                "FSP rekey setup answered for the peer expired without msg3, session retained"
+            ),
+            // A forger reaches this once for each candidate, so it is no
+            // warning.
+            RekeyNote::AddrMismatch => debug!(
+                src = %peer,
+                reason = "addr-mismatch",
+                "SessionMsg3 source address does not match the authenticated static key, dropping its candidate"
+            ),
+            RekeyNote::KeyMismatch => warn!(
+                %peer,
+                "FSP rekey: initiator static key differs from the established peer key"
+            ),
+            RekeyNote::Refused(reason) => {
+                trace!(%peer, ?reason, "FSP rekey input changed nothing");
             }
-            Output::Abandoned(why) => {
-                debug!(
-                    peer = %self.peer_display_name(addr),
-                    ?why,
-                    "FSP rekey given up"
-                );
+            RekeyNote::PeerRestarted(epoch) => info!(
+                %peer,
+                epoch = %hex::encode(epoch),
+                "FSP peer restarted, session rekeyed under its new startup epoch"
+            ),
+            RekeyNote::AckOfNothing => {
+                debug!(%peer, "FSP SessionAck with no setup to answer, dropping");
             }
-            Output::Reject(Reason::CandidateExpired) if opening => {
-                debug!(
-                    peer = %self.peer_display_name(addr),
-                    "Session setup answered for the peer expired without msg3"
-                );
+            RekeyNote::NotASessions(kind) => debug!(
+                %peer,
+                ?kind,
+                "FSP session machine asked for a link handshake message, dropping"
+            ),
+            RekeyNote::PromptUnsealed(error) => {
+                debug!(%peer, %error, "FSP rekey prompt not sealed");
             }
-            Output::Reject(Reason::KeyMismatch) if opening => {
-                // A session the peer's setups opened is bonded to the address
-                // they claimed: a msg3 authenticating a key that address is
-                // not derived from proves only that its candidate was forged,
-                // and only it goes. A forger reaches this once per candidate,
-                // so it logs at debug.
-                self.sessions
-                    .stats_mut()
-                    .record_reject(SessionReject::AddrMismatch);
-                debug!(
-                    src = %self.peer_display_name(addr),
-                    reason = "addr-mismatch",
-                    "SessionMsg3 source address does not match the authenticated static key, dropping its candidate"
-                );
-            }
-            Output::Reject(Reason::CandidateExpired) => {
-                self.sessions.stats_mut().rekey_expired += 1;
-                info!(
-                    peer = %self.peer_display_name(addr),
-                    "FSP rekey setup answered for the peer expired without msg3, session retained"
-                );
-            }
-            Output::Reject(reason) => {
-                if let Some(counted) = session_reject(reason, opening) {
-                    self.sessions.stats_mut().record_reject(counted);
-                }
-                if reason == Reason::KeyMismatch {
-                    warn!(
-                        peer = %self.peer_display_name(addr),
-                        "FSP rekey: initiator static key differs from the established peer key"
-                    );
-                }
-                trace!(
-                    peer = %self.peer_display_name(addr),
-                    ?reason,
-                    "FSP rekey input changed nothing"
-                );
-            }
-            // The rekey that reported the restart has already repaired the
-            // session: the old keys are retired and the session MMP is
-            // per epoch, so only the count and the log are left to do.
-            Output::PeerRestarted { epoch, .. } => {
-                self.sessions.stats_mut().peer_restarted += 1;
-                info!(
-                    peer = %self.peer_display_name(addr),
-                    epoch = %hex::encode(epoch),
-                    "FSP peer restarted, session rekeyed under its new startup epoch"
-                );
-            }
-            // The session's setup ran out, or its machine closed it, so
-            // nothing will send what is held behind it: answer each packet
-            // with no route, as a lookup timeout does.
-            Output::Teardown(why) => {
-                let name = self.peer_display_name(addr);
-                self.close_session(addr);
-                self.release_held_tun(addr);
-                if opening {
-                    info!(dest = %name, ?why, "Session handshake timed out, removing");
-                } else {
-                    info!(dest = %name, ?why, "FSP session closed by its rekey machine");
-                }
-            }
-            // A session cutover carries nothing other layers resend, a
-            // frame's delivery is the receive path's, and a session machine
-            // holds no index, worker copy or link-setup msg1.
-            Output::Rekeyed { .. }
-            | Output::Deliver { .. }
-            | Output::Bind { .. }
-            | Output::Unbind { .. }
-            | Output::Delegate { .. }
-            | Output::Revoke { .. }
-            | Output::Release(_)
-            | Output::ReplaceRequested { .. }
-            | Output::RedialRequested { .. } => {}
+            RekeyNote::PromptUnplaced => debug!(
+                %peer,
+                "FSP rekey prompt has no destination coordinates, counted as lost"
+            ),
         }
     }
 
-    /// Send the session handshake message `msg` the rekey machine of `addr`
-    /// asked for, wrapped in its session message with the coordinates of
-    /// now: a SessionSetup toward the coordinates cached for `addr` (a direct
-    /// peer's announced ones on a miss, as the dial does), a SessionAck
-    /// toward the setup's own coordinates `answering`, a SessionMsg3 bare.
-    /// Returns whether it left, for the one caller that keeps a session
-    /// only if its first setup did.
-    pub(in crate::node) async fn send_rekey_message(
-        &mut self,
-        addr: &NodeAddr,
-        msg: Vec<u8>,
+    /// Log that the message `kind` of the handshake with `dest` was sent, or
+    /// was not.
+    pub(in crate::node) fn log_handshake_sent(
+        &self,
+        dest: &NodeAddr,
         kind: MsgKind,
-        answering: Option<&TreeCoordinate>,
-    ) -> Result<(), crate::node::NodeError> {
-        let our_coords = self.tree_state.my_coords().clone();
-        let payload = match kind {
-            MsgKind::Msg3 => SessionMsg3::new(msg).encode(),
-            MsgKind::Setup => {
-                // The wire needs non-empty destination coordinates, and on a
-                // cache miss our own would be filed under the destination's
-                // address by every node on the path. Routing never refreshes
-                // a direct peer's cache entry, so fall back to the
-                // coordinates a direct peer announced. Only a destination
-                // that is neither cached nor an announced direct peer gets
-                // ours, as a first setup always has; the destination answers
-                // with its own.
-                let dest_coords = self
-                    .cached_dest_coords(addr)
-                    .or_else(|| self.tree_state.peer_coords(addr).cloned())
-                    .unwrap_or_else(|| our_coords.clone());
-                SessionSetup::new(our_coords, dest_coords)
-                    .with_handshake(msg)
-                    .encode()
-            }
-            MsgKind::Ack => {
-                let Some(dest_coords) = answering.cloned() else {
-                    debug!(
-                        peer = %self.peer_display_name(addr),
-                        "FSP SessionAck with no setup to answer, dropping"
-                    );
-                    return Ok(());
-                };
-                SessionAck::new(our_coords, dest_coords)
-                    .with_handshake(msg)
-                    .encode()
-            }
-            MsgKind::Msg1 | MsgKind::Msg2 => {
-                debug!(
-                    peer = %self.peer_display_name(addr),
-                    ?kind,
-                    "FSP session machine asked for a link handshake message, dropping"
-                );
-                return Ok(());
-            }
-        };
-        let my_addr = *self.node_addr();
-        let mut datagram = SessionDatagram::new(my_addr, *addr, payload)
-            .with_ttl(self.config().node.session.default_ttl);
-        let sent = self.send_session_datagram(&mut datagram).await;
-        match &sent {
-            Ok(()) => {
-                trace!(peer = %self.peer_display_name(addr), ?kind, "Sent FSP handshake message")
-            }
-            Err(e) => debug!(
-                peer = %self.peer_display_name(addr),
+        came: &Result<(), NodeError>,
+    ) {
+        let peer = self.peer_display_name(dest);
+        match came {
+            Ok(()) => trace!(%peer, ?kind, "Sent FSP handshake message"),
+            Err(error) => debug!(
+                %peer,
                 ?kind,
-                error = %e,
+                %error,
                 "FSP handshake message not sent, counted as lost"
             ),
         }
-        sent
     }
 
-    /// Seal and send the prompt the rekey machine of `addr` asked for under
-    /// the epoch `tag`: a CoordsWarmup, carrying the destination's cached
-    /// coordinates, or else the ones the peer's own handshake message
-    /// carried, or else the ones a direct peer announced.
-    async fn send_session_prompt(&mut self, addr: &NodeAddr, tag: EpochTag) {
-        let now = Self::session_now();
-        let Some(entry) = self.sessions.get_mut(addr) else {
-            return;
-        };
-        let prompt = match entry.seal_prompt(now, tag) {
-            Ok(prompt) => prompt,
-            Err(e) => {
-                debug!(
-                    peer = %self.peer_display_name(addr),
-                    error = ?e,
-                    "FSP rekey prompt not sealed"
-                );
-                return;
-            }
-        };
-        // A prompt that does not leave records its counter, so the peer's
-        // report does not read it as path loss.
-        let unsent = Unsent::Session {
-            dest: *addr,
-            tag,
-            counter: prompt.counter,
-        };
-        let dest_coords = self
-            .cached_dest_coords(addr)
-            .or_else(|| prompt.route.clone())
-            .or_else(|| self.tree_state.peer_coords(addr).cloned());
-        let Some(dest_coords) = dest_coords else {
-            self.runtime.unsent.push(unsent);
-            debug!(
-                peer = %self.peer_display_name(addr),
-                "FSP rekey prompt has no destination coordinates, counted as lost"
-            );
-            return;
-        };
-        let my_coords = self.tree_state.my_coords().clone();
-        let coords_size = coords_wire_size(&my_coords) + coords_wire_size(&dest_coords);
-        let mut fsp_payload =
-            Vec::with_capacity(prompt.header.len() + coords_size + prompt.ciphertext.len());
-        fsp_payload.extend_from_slice(&prompt.header);
-        encode_coords(&my_coords, &mut fsp_payload);
-        encode_coords(&dest_coords, &mut fsp_payload);
-        fsp_payload.extend_from_slice(&prompt.ciphertext);
-        let my_addr = *self.node_addr();
-        let mut datagram = SessionDatagram::new(my_addr, *addr, fsp_payload)
-            .with_ttl(self.config().node.session.default_ttl);
-        if let Err(e) = self
-            .send_session_datagram_or_record(&mut datagram, unsent)
-            .await
-        {
-            debug!(
-                peer = %self.peer_display_name(addr),
-                error = %e,
-                "FSP rekey prompt not sent, counted as lost"
-            );
-            return;
+    /// Log that a prompt to `dest` was sent, or was not.
+    pub(in crate::node) fn log_prompt_sent(&self, dest: &NodeAddr, came: &Result<(), NodeError>) {
+        let peer = self.peer_display_name(dest);
+        match came {
+            Ok(()) => trace!(%peer, "Sent FSP rekey prompt"),
+            Err(error) => debug!(%peer, %error, "FSP rekey prompt not sent, counted as lost"),
         }
-        if prompt.measured
-            && let Some(entry) = self.sessions.get_mut(addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            mmp.sender
-                .record_sent(prompt.counter, prompt.timestamp, prompt.ciphertext.len());
-        }
-        trace!(peer = %self.peer_display_name(addr), "Sent FSP rekey prompt");
-    }
-}
-
-/// The session reject counter a machine refusal is counted under, for the
-/// refusals one input alone can produce, from a call that began with the
-/// first handshake open when `opening`. A tie-break refusal is counted by
-/// the handler that knows which message met it, and the first handshake's
-/// refusals of setups count nothing, as its candidates' expiries do not.
-fn session_reject(reason: fips_core::proto::rekey::Reason, opening: bool) -> Option<SessionReject> {
-    use fips_core::proto::rekey::Reason;
-    match reason {
-        Reason::CandidatesFull if !opening => Some(SessionReject::RekeyHeld),
-        Reason::ReplyUnauthenticated => Some(SessionReject::AckHandshakeFailed),
-        Reason::UnknownAttempt | Reason::LateReply => Some(SessionReject::BadState),
-        Reason::KeyMismatch if !opening => Some(SessionReject::RekeyKeyMismatch),
-        _ => None,
     }
 }

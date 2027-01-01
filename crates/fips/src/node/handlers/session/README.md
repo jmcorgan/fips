@@ -16,8 +16,8 @@ session opens. The module is `node::handlers::session`.
   (`../../session/`), as is what a session reports and when. A session's
   handshakes, keys and epochs are held by its
   rekey machine (`fips_core::proto::rekey`), which its `SessionEntry`
-  (`../../session/`) owns. The outputs of a step are carried out in
-  `../rekey.rs`.
+  (`../../session/`) owns. What the outputs of a step ask for is carried out in
+  `carry.rs`.
   What is held for a destination, and for how long, is held and decided by
   `TunHold`.
 - **What it sends through.** `send_session_datagram` routes and hands the
@@ -32,10 +32,11 @@ session opens. The module is `node::handlers::session`.
   macros the other files use.
 - `receive.rs`: `handle_encrypted_session_msg`, from a frame's header through
   its decryption to the handler of its message type.
-- `handshake.rs`: SessionSetup, SessionAck and SessionMsg3 as they arrive.
+- `handshake.rs`: SessionSetup, SessionAck and SessionMsg3 as they arrive, down
+  to the size of their handshake message.
 - `carry.rs`: the sessions told of an event (`tell_sessions`), what they ask for
   through the work queue (`SessionEffect`), carried out, and the text of its
-  lines.
+  lines. A session that is up has what is held for it sent here (`session_up`).
 - `reports.rs`: the reports that fall due, those that arrive, and the path MTU a
   peer reports. What each changes is decided by `Sessions`.
 - `signals.rs`: CoordsRequired, PathBroken and MtuExceeded as they arrive, which
@@ -43,8 +44,9 @@ session opens. The module is `node::handlers::session`.
   also changes the coordinate cache and the path MTUs, so its steps are here.
 - `admit.rs`: the lines for a session or a setup the table refuses. Who may
   open one is decided by `Sessions`.
-- `open.rs`: `initiate_session`, an attempt beside a peer's setups, and the
-  retry once a lookup has found the route.
+- `open.rs`: `initiate_session`, which has `Sessions` open one if there is a next
+  hop and says why there is none; an attempt beside a peer's setups; and the retry
+  once a lookup has found the route.
 - `send.rs`: application data, piggybacked coordinates and warmups, on a worker
   or in line; the shim port (256) the IPv6 adapter uses; session messages; and
   the datagram each goes out in.

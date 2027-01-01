@@ -5,6 +5,7 @@
 //! open or end one is decided in one place.
 
 mod event;
+mod handshake;
 mod reports;
 mod send;
 mod signals;
@@ -25,6 +26,7 @@ use fips_core::node::rate_limit::Msg1Class;
 use fips_core::proto::fsp::rekey::FspProfile;
 use fips_core::proto::rekey::{EpochTag, Framed, NodeKeys};
 use fips_core::time::Instant;
+use fips_core::utils::verdict::Cause;
 use secp256k1::XOnlyPublicKey;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -102,6 +104,9 @@ pub(in crate::node) struct Sessions {
     /// Each destination that a report of the tick now being carried out was
     /// for, and whether one was sent to it.
     reported: BTreeMap<NodeAddr, bool>,
+    /// Why the first setup of the session opened last was refused, until
+    /// [`Self::opened`] says so to whoever wanted it.
+    unopened: Option<Cause>,
     /// What the sessions count.
     stats: SessionStats,
 }
@@ -116,6 +121,7 @@ impl Sessions {
             replies: RoutingErrorRateLimiter::with_interval_ms(reply_interval_ms),
             open_buf: Vec::new(),
             reported: BTreeMap::new(),
+            unopened: None,
             stats: SessionStats::default(),
         }
     }
@@ -130,11 +136,6 @@ impl Sessions {
     /// How many there are, in whatever state.
     pub(in crate::node) fn len(&self) -> usize {
         self.table.len()
-    }
-
-    /// Whether there is none.
-    pub(in crate::node) fn is_empty(&self) -> bool {
-        self.table.is_empty()
     }
 
     /// Whether there is one to `dest`, in whatever state.
@@ -254,7 +255,7 @@ impl Sessions {
     ///    being set up as one more candidate, which only the entry's machine
     ///    can say. A copy of a held setup, one the machine would refuse and
     ///    one that replaces an evicted candidate take no place.
-    pub(in crate::node) fn admit_setup(
+    fn admit_setup(
         &mut self,
         src: &NodeAddr,
         link_peer: &NodeAddr,
@@ -399,25 +400,30 @@ impl Sessions {
         self.table.get_mut(dest)
     }
 
-    /// Hold `entry` as the session to `dest`, in place of one there was.
-    pub(in crate::node) fn insert(&mut self, dest: NodeAddr, entry: SessionEntry) {
-        self.table.insert(dest, entry);
-    }
-
     /// The counts, for a handler that counts what it decides.
     pub(in crate::node) fn stats_mut(&mut self) -> &mut SessionStats {
         &mut self.stats
-    }
-
-    /// Take the one to `dest` out as if it had never been.
-    pub(in crate::node) fn remove(&mut self, dest: &NodeAddr) -> Option<SessionEntry> {
-        self.table.remove(dest)
     }
 }
 
 /// The map's own ways in, for a test that plants or reads what no event gives.
 #[cfg(test)]
 impl Sessions {
+    /// Hold `entry` as the session to `dest`, in place of one there was.
+    pub(in crate::node) fn insert(&mut self, dest: NodeAddr, entry: SessionEntry) {
+        self.table.insert(dest, entry);
+    }
+
+    /// Take the one to `dest` out as if it had never been.
+    pub(in crate::node) fn remove(&mut self, dest: &NodeAddr) -> Option<SessionEntry> {
+        self.table.remove(dest)
+    }
+
+    /// Whether there is none.
+    pub(in crate::node) fn is_empty(&self) -> bool {
+        self.table.is_empty()
+    }
+
     /// Every session.
     pub(in crate::node) fn values(&self) -> impl Iterator<Item = &SessionEntry> {
         self.table.values()

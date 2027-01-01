@@ -24,8 +24,8 @@ use fips_core::noise::aead::AeadKey;
 use fips_core::noise::{MAX_MESSAGE_SIZE, NoiseError, TAG_SIZE};
 use fips_core::proto::fsp::rekey::FspProfile;
 use fips_core::proto::rekey::{
-    CycleView, EpochTag, FrameHint, Framed, Identity, Input, NodeKeys, Output, Outputs, Params,
-    PeerKey, Profile, Rekey, Role, SealRefusal, Sealed, Slot,
+    CycleView, EpochTag, FrameHint, Framed, Identity, Input, NodeKeys, Outputs, Params, PeerKey,
+    Profile, Rekey, Role, SealRefusal, Sealed, Slot,
 };
 use fips_core::time::Instant;
 use secp256k1::{PublicKey, XOnlyPublicKey};
@@ -50,8 +50,11 @@ pub(crate) type SessionRekey = Rekey<FspProfile<OsEntropy>, SessionClock>;
 /// What one call to a session's rekey machine asks the shell to do.
 pub(crate) type SessionOutputs = Outputs<FspProfile<OsEntropy>>;
 
-/// One thing a session's rekey machine asks the shell to do.
-pub(crate) type SessionOutput = Output<FspProfile<OsEntropy>>;
+/// What an ack came to.
+pub(crate) struct Replied {
+    /// What the machine asks for.
+    pub(crate) out: SessionOutputs,
+}
 
 /// The startup epoch a test session built by `SessionEntry::keyed` or
 /// `keyed_as` records for its peer. A rekey the test's peer writes under
@@ -801,8 +804,9 @@ impl SessionEntry {
         route: TreeCoordinate,
         now: SessionInstant,
         local: &NodeKeys,
-    ) -> SessionOutputs {
-        self.step(now, Input::Reply { bytes, route }, local)
+    ) -> Replied {
+        let out = self.step(now, Input::Reply { bytes, route }, local);
+        Replied { out }
     }
 
     /// Take a SessionMsg3's Noise msg3 `bytes` through the machine at `now`,

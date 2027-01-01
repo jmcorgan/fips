@@ -45,14 +45,18 @@ mod signals;
 mod tests;
 
 use crate::node::Node;
-use crate::node::session::{SessionClock, SessionInstant, session_params};
+#[cfg(test)]
+use crate::node::session::session_params;
+use crate::node::session::{SessionClock, SessionInstant};
 use crate::proto::fsp::wire::{
     FSP_COMMON_PREFIX_SIZE, FSP_PHASE_ESTABLISHED, FSP_PHASE_MSG1, FSP_PHASE_MSG2, FSP_PHASE_MSG3,
     FspCommonPrefix, check_prefix,
 };
 use crate::proto::routing::RoutingSignalType;
 use fips_core::identity::NodeAddr;
-use fips_core::proto::rekey::{NodeKeys, Params};
+use fips_core::proto::rekey::NodeKeys;
+#[cfg(test)]
+use fips_core::proto::rekey::Params;
 use fips_core::time::Clock as _;
 
 impl Node {
@@ -203,6 +207,7 @@ impl Node {
     }
 
     /// The parameters of this node's session rekey machines.
+    #[cfg(test)]
     pub(in crate::node) fn session_params(&self) -> Params {
         session_params(&self.config().node)
     }

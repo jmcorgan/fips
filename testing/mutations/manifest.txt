@@ -955,6 +955,10 @@ NativeFlushGoesOn	red	fips-mesh	node::tests::held_native::a_native_flush_whose_f
 NativeFlushGoesOn	pass	fips-mesh	node::tests::native_mtu::a_held_native_datagram_over_the_path_known_at_the_flush_is_dropped_and_counted_and_the_rest_is_sent
 IdlePurgeAnswersHeld	red	fips-mesh	node::tests::held_tun::an_idle_purge_drops_held_packets_unanswered_and_their_age_goes_at_the_next_tick	an idle purge answers nothing
 FailedWarmupUnspent	red	fips-mesh	node::tests::session::a_warmup_that_cannot_be_sent_still_uses_one_of_the_budget_and_the_data_goes_after_it	the failed warmup uses one of the budget
+FailedSetupKeepsSession	red	fips-mesh	node::tests::session::a_key_stays_known_after_a_first_setup_that_could_not_be_sent_and_no_session_is_left
+FailedSetupKeepsSession	red	fips-mesh	node::tests::held_tun::each_packet_to_a_destination_whose_first_setup_cannot_be_sent_tries_one_again
+FailedSetupKeepsSession	red	fips-mesh	node::session::table::tests::handshake::a_session_is_opened_only_if_its_first_setup_leaves_and_the_reason_it_did_not_is_told_once
+FailedSetupKeepsSession	pass	fips-mesh	node::session::table::tests::handshake::a_refused_setup_beside_the_peers_and_one_sent_again_leave_the_session
 HeldPiecesGoOn	red	fips-mesh	node::tests::held_tun::a_held_packet_whose_second_piece_cannot_be_sent_is_held_whole_and_first_and_nothing_follows
 HeldPiecesGoOn	red	fips-core	node::hold::tun::tests::a_refused_piece_leaves_its_whole_datagram_first_and_nothing_behind_it_is_sent
 HeldPiecesGoOn	pass	fips-mesh	node::tests::held_tun::a_held_packet_the_path_cannot_carry_is_answered_and_the_one_behind_it_is_sent

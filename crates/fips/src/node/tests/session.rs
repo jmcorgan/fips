@@ -7901,7 +7901,7 @@ async fn a_key_stays_known_after_a_first_setup_that_could_not_be_sent_and_no_ses
     let opened = nodes[0].node.initiate_session(node1_addr, key).await;
 
     assert!(
-        matches!(opened, Err(NodeError::SendFailed { .. })),
+        opened.is_err(),
         "precondition: the setup could not be sent, got {opened:?}"
     );
     assert!(

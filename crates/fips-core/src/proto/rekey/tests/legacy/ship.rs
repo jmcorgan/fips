@@ -11,14 +11,15 @@
 //! link's MMP receiver and the machine's last frame does.
 //!
 //! [`ShipFsp`] is the machine on `FspXk` at the session defaults, behind
-//! fips-mesh's session shell as it stands: every setup, ack, msg3 and
-//! frame of a session, from its first handshake on, goes through `step`,
-//! the machine starts its own rekeys, and the shell executes the outputs as
-//! `run_session_outputs` in `crates/fips/src/node/handlers/rekey.rs` does. The shell polls the machine on its
-//! 1 s tick, as `poll_session_rekeys` does, and not at the machine's next
-//! wake, except that a setup is stepped only after a poll whenever a
-//! deadline or start instant of the machine has come, as `poll_overdue`
-//! does (the new node's `recv` makes that poll).
+//! fips-mesh's session shell as it stands: every setup, ack, msg3 and frame
+//! of a session, from its first handshake on, goes through `step`, the
+//! machine starts its own rekeys, and the shell executes the outputs as
+//! `Sessions::outputs` in `crates/fips/src/node/session/table/handshake.rs`
+//! does. The shell polls the machine on its 1 s tick, as
+//! `poll_session_rekeys` does, and not at the machine's next wake, except
+//! that a setup is stepped only after a poll whenever a deadline or start
+//! instant of the machine has come, as `Sessions::setup_came` does (the new
+//! node's `recv` makes that poll).
 //!
 //! The shell opens the machine for a first handshake as fips-mesh's
 //! session handlers do: `opening_outbound` when the node wants the

@@ -161,6 +161,10 @@ const SESSIONS: &[(&str, Held)] = &[
         "reported",
         Exempt("what came of one tick's reports; it is empty between ticks"),
     ),
+    (
+        "unopened",
+        Exempt("why one session could not be opened, until whoever wanted it is told"),
+    ),
     ("stats", Exempt(COUNTS)),
 ];
 

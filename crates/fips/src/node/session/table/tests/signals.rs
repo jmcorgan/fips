@@ -1,10 +1,11 @@
 //! Which routing signals are believed, and what one that is changes
 //! (`../signals.rs`).
 
+use super::handshake::end;
 use super::*;
-use crate::config::{NodeConfig, SessionMmpConfig};
+use crate::config::SessionMmpConfig;
 use crate::node::session::effect::{
-    Ask, Call, Disbelief, SessionAnswer, SessionAsked, SessionCount, SessionEffect, SessionNote,
+    Ask, Disbelief, SessionAnswer, SessionAsked, SessionCount, SessionEffect, SessionNote,
     SessionStep, Signal, WarmupFor,
 };
 use crate::node::session::{Estimate, Exceeded};
@@ -127,17 +128,15 @@ fn a_transit_that_cannot_place_a_destination_leads_to_a_warmup_a_lookup_if_its_k
 /// the packets that carry the coordinates again are as many as the node is set to.
 #[test]
 fn the_way_in_answers_each_signal_as_itself_and_goes_by_the_nodes_number_of_packets() {
-    let mut node = NodeConfig::default();
-    let packets = node.session.coords_warmup_packets + 2;
-    node.session.coords_warmup_packets = packets;
-    let mut s = sessions(1);
-    let (dest, now) = (up(&mut s), session_at(0));
-    let mut tell = |event| s.handle(event, &Call { node: &node });
+    let mut a = end();
+    let packets = a.node.session.coords_warmup_packets + 2;
+    a.node.session.coords_warmup_packets = packets;
+    let (dest, now) = (up(&mut a.s), session_at(0));
     let (coords, broken) = (Signal::CoordsRequired, Signal::PathBroken);
-    let effects = tell(SessionEvent::PathBroken { dest, now });
+    let effects = a.tell(SessionEvent::PathBroken { dest, now });
     assert_eq!(effects, [warmup(dest, broken)]);
 
-    let effects = tell(SessionEvent::CoordsRequired {
+    let effects = a.tell(SessionEvent::CoordsRequired {
         dest,
         key_known: true,
         now: session_after(now, 1000),
@@ -153,9 +152,9 @@ fn the_way_in_answers_each_signal_as_itself_and_goes_by_the_nodes_number_of_pack
 
     let line = |signal| SessionEffect::Note(SessionNote::Refilled(signal, dest, packets));
     let reached = SessionEvent::Answer(SessionAsked::Step(refill(coords)), SessionAnswer::Done);
-    assert_eq!(tell(reached), [line(coords)]);
+    assert_eq!(a.tell(reached), [line(coords)]);
     let last = SessionEvent::Step(refill(broken));
-    assert_eq!(tell(last), [line(broken)]);
+    assert_eq!(a.tell(last), [line(broken)]);
 }
 
 /// Each decrease needs a frame of its own that was larger.

@@ -233,8 +233,8 @@ impl Node {
     /// the address it is filed under is wrong, but refusing it here would also
     /// refuse a write honest nodes make: a sender whose own cache missed, and
     /// who has no announcement from the destination as a direct peer, puts
-    /// its *own* coordinates in `SessionSetup.dest_coords` (the executor's
-    /// `send_rekey_message`). What that costs a transit node on first contact is
+    /// its *own* coordinates in `SessionSetup.dest_coords`
+    /// (`Sessions::build`). What that costs a transit node on first contact is
     /// not established, so this counts and does not refuse. It is **not** a
     /// security check either way — an attacker satisfies it by naming the
     /// victim as its own child, which is the forgery worth making.

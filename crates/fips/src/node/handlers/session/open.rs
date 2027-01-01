@@ -1,10 +1,10 @@
 //! Opening a session from this end, now or once a lookup has found the route.
 
-use crate::node::session::{SessionEntry, Toward};
+use crate::node::session::{SessionEvent, Toward};
 use crate::node::{Node, NodeError};
 use fips_core::identity::NodeAddr;
 use fips_core::node::hold::tun::After;
-use fips_core::proto::rekey::Output;
+use fips_core::utils::verdict::Cause;
 use secp256k1::PublicKey;
 
 impl Node {
@@ -26,54 +26,28 @@ impl Node {
         &mut self,
         dest_addr: NodeAddr,
         dest_pubkey: PublicKey,
-    ) -> Result<(), NodeError> {
+    ) -> Result<(), Cause> {
         match self.sessions.toward(&dest_addr) {
             Toward::Established { .. } | Toward::Opening { initiating: true } => return Ok(()),
             Toward::Opening { initiating: false } | Toward::Absent => {}
         }
         if self.find_next_hop(&dest_addr).is_none() {
-            return Err(NodeError::SendFailed {
+            return Err(Cause::new(NodeError::SendFailed {
                 node_addr: dest_addr,
                 reason: "no route to destination".into(),
-            });
+            }));
         }
 
         // Register destination identity for TUN → session routing
         self.register_identity(dest_addr, dest_pubkey);
 
-        let now = Self::session_now();
-        let local = self.session_node_keys();
-        if let Some(entry) = self.sessions.get_mut(&dest_addr) {
-            let out = entry.open(&dest_pubkey, now, &local);
-            self.run_session_outputs(&dest_addr, out, true).await;
-        } else {
-            let (entry, out) = SessionEntry::opened(
-                dest_addr,
-                &dest_pubkey,
-                self.session_params(),
-                &local,
-                *self.node_addr(),
-                now,
-            );
-            self.sessions.insert(dest_addr, entry);
-            // A session is kept only if its first setup left: one that never
-            // did is not opened, as when no route is known, so the caller
-            // can ask discovery and a retransmit tries again.
-            for output in out {
-                if let Output::Send { msg, kind, .. } = output {
-                    if let Some(entry) = self.sessions.get_mut(&dest_addr) {
-                        entry.note_setup_sent();
-                    }
-                    if let Err(e) = self.send_rekey_message(&dest_addr, msg, kind, None).await {
-                        self.sessions.remove(&dest_addr);
-                        return Err(e);
-                    }
-                } else {
-                    self.run_session_outputs(&dest_addr, vec![output], true)
-                        .await;
-                }
-            }
-        }
+        let open = SessionEvent::Open {
+            dest: dest_addr,
+            key: dest_pubkey,
+            now: Self::session_now(),
+        };
+        self.tell_sessions(open).await;
+        self.sessions.opened()?;
         debug!(dest = %self.peer_display_name(&dest_addr), "Session initiation started");
         Ok(())
     }
