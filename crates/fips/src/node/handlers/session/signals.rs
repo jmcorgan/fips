@@ -4,7 +4,7 @@
 use crate::node::Node;
 use crate::node::reject::{RejectReason, SessionReject};
 use crate::proto::fsp::FspAction;
-use crate::proto::fsp::quorum::QuorumVerdict;
+use crate::proto::fsp::quorum::Broken;
 use crate::proto::probe::LookupOutcomeKind;
 use crate::proto::routing::{CoordsRequired, MtuExceeded, PathBroken};
 use fips_core::identity::NodeAddr;
@@ -154,10 +154,8 @@ impl Node {
             debug!(dest = %msg.dest_addr,
                 "Skipping discovery after CoordsRequired: no cached identity for target");
         }
-        for action in actions {
-            if let FspAction::InitiateLookup { dest } = action {
-                self.maybe_initiate_lookup(&dest).await;
-            }
+        for FspAction::InitiateLookup { dest } in actions {
+            self.maybe_initiate_lookup(&dest).await;
         }
 
         // Reset coords warmup counter so the next N packets also include
@@ -251,44 +249,32 @@ impl Node {
                 "PathBroken response rate-limited, skipping standalone CoordsWarmup");
         }
 
-        // Only a live verified entry has anything for the quorum to protect,
-        // so only a report against one is recorded; that also bounds the
-        // quorum's keys by the destinations this node has looked up. The vote
-        // is the link the report arrived over, so a sender on one link counts
-        // once however many reporters it names.
+        // The vote is the link the report arrived over, so a sender on one
+        // link counts once however many reporters it names.
+        let dest = msg.dest_addr;
         let now = Self::route_now();
         let verified = self
             .coord_cache
-            .get_entry(&msg.dest_addr)
+            .get_entry(&dest)
             .is_some_and(|e| e.is_verified(now));
-        let quorum = if verified {
-            self.broken_quorum.record(msg.dest_addr, *link_peer, now)
-        } else {
-            QuorumVerdict::Below { distinct: 0 }
-        };
-        let actions = self.fsp.plan_path_broken(msg.dest_addr, verified, quorum);
-        for action in actions {
-            match action {
-                FspAction::InvalidateCoords { addr } => {
-                    self.coord_cache.remove(&addr);
-                }
-                FspAction::DemoteCoords { addr } => {
-                    self.coord_cache.demote(&addr);
-                    self.metrics().errors.broken_demoted.inc();
-                    debug!(dest = %addr,
-                        "PathBroken quorum reached; demoted verified coordinates to a hint");
-                }
-                FspAction::InitiateLookup { dest } => {
-                    self.cache_session_identity(&dest);
-                    self.maybe_initiate_lookup(&dest).await;
-                }
+        let broken = self.broken_quorum.broken(dest, *link_peer, verified, now);
+        match broken {
+            Broken::Forget => {
+                self.coord_cache.remove(&dest);
             }
+            Broken::Demote => {
+                self.coord_cache.demote(&dest);
+                self.metrics().errors.broken_demoted.inc();
+                debug!(dest = %dest,
+                    "PathBroken quorum reached; demoted verified coordinates to a hint");
+            }
+            Broken::Keep { .. } => {}
         }
-        if let QuorumVerdict::Below { distinct } = quorum
-            && verified
-        {
+        self.cache_session_identity(&dest);
+        self.maybe_initiate_lookup(&dest).await;
+        if let Broken::Keep { distinct } = broken {
             self.metrics().errors.broken_below_quorum.inc();
-            debug!(dest = %msg.dest_addr, distinct,
+            debug!(dest = %dest, distinct,
                 "PathBroken below quorum; keeping verified coordinates pending the lookup");
         }
 

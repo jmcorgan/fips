@@ -1,8 +1,8 @@
 # crates/fips-core/src/proto/fsp
 
 The FIPS Session Protocol: end-to-end sessions between two nodes over
-any number of hops. This module holds the session wire codec, two
-stateless decisions about a destination's coordinates, and in `rekey/`
+any number of hops. This module holds the session wire codec, what a
+routing signal does to a destination's coordinates, and in `rekey/`
 the session's profile of the shared rekey machine. The fips-mesh crate's
 `node::session` keeps the session table, and each session's first
 handshake and keys live in a rekey machine on that profile; outside
@@ -17,17 +17,18 @@ handshake and keys live in a rekey machine on that profile; outside
   crate's semver promise. `wire` and its re-exports, `SessionFlags`
   among them, are documented.
 - `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: what to do on
-  a `CoordsRequired` and on a `PathBroken`, and nothing else. The path MTU
+  a `CoordsRequired`, and nothing else. The path MTU
   of a destination is `node::path_mtus`'s, and the bounded queue of what
   waits for its session is `node::hold`'s. Marking a delivered IPv6 packet
   Congestion Experienced is the IPv6 adapter's, in fips-mesh's
   `ipv6tun::inbound`. The first handshake, with its resends and the
   decision between crossing handshakes, and every rekey, with its handshake
   messages, cutovers and drains, are the rekey machine's.
-- `quorum.rs`: `LinkQuorum<I>`, the distinct-link count that must report
-  a broken path before verified coordinates are demoted, inside a window
-  measured on instants of the caller's monotonic clock (the same instant
-  type as the coordinate cache), and `QUORUM_LINKS`, that link count.
+- `quorum.rs`: `LinkQuorum<I>`, which decides what a `PathBroken` does to
+  the cached coordinates of its destination (`broken`, a `Broken`): unverified
+  ones go, and verified ones are demoted once `QUORUM_LINKS` distinct links
+  have reported inside a window measured on instants of the caller's
+  monotonic clock (the same instant type as the coordinate cache).
 - `rekey/`: the session's profile of the shared rekey machine
   (`proto::rekey`) over Noise XK. Hidden from the docs; fips-mesh's
   session table holds one machine per session, from its first handshake.

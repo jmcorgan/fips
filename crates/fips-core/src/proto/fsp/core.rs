@@ -1,11 +1,10 @@
 //! Sans-IO FSP session decision core.
 //!
 //! Pure, runtime-agnostic decisions for the FSP end-to-end session lifecycle:
-//! the two coordinate reactions, to a `CoordsRequired` and to a `PathBroken`.
-//! The async session handlers in `node::handlers::session` pass in the facts
-//! these decisions read, call them, and drive the returned effects: the cache
-//! writes, lookups, metrics and logging. No I/O, no clock, no crypto, no
-//! metrics, no logging here.
+//! the coordinate reaction to a `CoordsRequired`. The async session handlers in
+//! `node::handlers::session` pass in the fact it reads, call it, and drive the
+//! returned effect, a lookup. No I/O, no clock, no crypto, no metrics, no
+//! logging here.
 //!
 //! A session's handshakes, keys and epochs are held by its rekey machine
 //! (`proto::rekey` on the profile in `fsp::rekey`), which `SessionEntry` owns
@@ -13,7 +12,6 @@
 //! cutover and drain; this core carries no `proto -> noise` and no
 //! `proto -> node` dependency.
 
-use super::quorum::QuorumVerdict;
 use crate::identity::NodeAddr;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -41,24 +39,12 @@ impl Fsp {
     }
 }
 
-/// A coordinate-cache or discovery effect the async shell performs on the
-/// core's behalf.
-///
-/// A variant exists only while a decision here emits it, since an
-/// unconstructed variant would trip `clippy::dead_code`. Rekey, cutover and
-/// drain effects are the session rekey machine's outputs, not variants here.
+/// A discovery effect the async shell performs on the core's behalf.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FspAction {
-    /// Invalidate the shared cached coordinates for `addr`
-    /// (`coord_cache.remove`).
-    InvalidateCoords { addr: NodeAddr },
-    /// Mark the shared cached coordinates for `addr` as an unverified hint,
-    /// keeping the value (`coord_cache.demote`). The entry goes on routing,
-    /// but no longer refuses a hint that replaces it.
-    DemoteCoords { addr: NodeAddr },
-    /// Trigger discovery toward `dest` (`maybe_initiate_lookup`). The
-    /// `CoordsRequired` decision emits it only when the target's identity is
-    /// cached; the `PathBroken` decision emits it always.
+    /// Trigger discovery toward `dest` (`maybe_initiate_lookup`), which the
+    /// `CoordsRequired` decision asks for only when the target's identity is
+    /// cached.
     InitiateLookup { dest: NodeAddr },
 }
 
@@ -76,37 +62,6 @@ impl Fsp {
             vec![FspAction::InitiateLookup { dest }]
         } else {
             Vec::new()
-        }
-    }
-
-    /// Decide the reaction to an admitted `PathBroken` signal for `dest`.
-    ///
-    /// The signal is unauthenticated, so it may not discard coordinates a
-    /// lookup verified on its own say-so. `verified` is whether the cached
-    /// entry for `dest` is verified and still within its verification window;
-    /// `quorum` is what this report did to the destination's link quorum
-    /// (ignored when the entry is not verified).
-    ///
-    /// - Not verified: remove the entry, as a hint can be replaced by any warm
-    ///   anyway, then look it up.
-    /// - Verified, quorum reached: demote the entry to a hint, keeping the
-    ///   value, then look it up.
-    /// - Verified, below quorum: leave the entry alone and look it up. A
-    ///   successful lookup replaces the value whatever it was.
-    ///
-    /// The lookup is emitted in every case. The warmup send, path-MTU release
-    /// and warmup-counter reset stay shell-side.
-    pub fn plan_path_broken(
-        &self,
-        dest: NodeAddr,
-        verified: bool,
-        quorum: QuorumVerdict,
-    ) -> Vec<FspAction> {
-        let lookup = FspAction::InitiateLookup { dest };
-        match (verified, quorum) {
-            (false, _) => vec![FspAction::InvalidateCoords { addr: dest }, lookup],
-            (true, QuorumVerdict::Reached) => vec![FspAction::DemoteCoords { addr: dest }, lookup],
-            (true, QuorumVerdict::Below { .. }) => vec![lookup],
         }
     }
 }
