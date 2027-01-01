@@ -98,26 +98,6 @@ impl TorStats {
         self.control_errors.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Increment the inbound pool count (called on accept).
-    pub fn record_pool_inbound_added(&self) {
-        self.pool.record_inbound_added();
-    }
-
-    /// Decrement the inbound pool count (called on inbound receive-loop exit).
-    pub fn record_pool_inbound_removed(&self) {
-        self.pool.record_inbound_removed();
-    }
-
-    /// Increment the outbound pool count (called on SOCKS5-connect promote).
-    pub fn record_pool_outbound_added(&self) {
-        self.pool.record_outbound_added();
-    }
-
-    /// Decrement the outbound pool count (called on outbound receive-loop exit).
-    pub fn record_pool_outbound_removed(&self) {
-        self.pool.record_outbound_removed();
-    }
-
     /// Load the current inbound pool count.
     pub fn pool_inbound_count(&self) -> u64 {
         self.pool.inbound_count()

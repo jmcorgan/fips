@@ -76,6 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being torn down answers `NotConnected`. The embedder migration guide has the
   details.
 
+- **Source-breaking for consumers of the library crate**: `TcpStats` and
+  `TorStats` no longer have `record_pool_inbound_added`,
+  `record_pool_inbound_removed`, `record_pool_outbound_added` and
+  `record_pool_outbound_removed`, nor has their `pool` the four methods behind
+  them. The transports set these counts from the connections they hold. Reading
+  them is unchanged.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a

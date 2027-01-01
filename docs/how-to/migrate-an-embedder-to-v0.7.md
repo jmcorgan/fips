@@ -92,6 +92,24 @@ ask `connection_state` once, or send, within that time.
 **Recorded in** the CHANGELOG's Unreleased section: the Library surface
 entry on when a TCP, Tor or Nym connection counts as open.
 
+## The methods that changed the pool counts are gone
+
+**What changed.** `TcpStats` and `TorStats`, in `fips::transport::tcp::stats` and
+`fips::transport::tor::stats`, no longer have `record_pool_inbound_added`,
+`record_pool_inbound_removed`, `record_pool_outbound_added` and
+`record_pool_outbound_removed`. Their public field `pool` has lost
+`record_inbound_added`, `record_inbound_removed`, `record_outbound_added` and
+`record_outbound_removed`. The transport sets both counts from the connections it
+holds, after each change, so a count made from outside would be wrong until the
+next one.
+
+**What to do.** Remove the calls. The counts are read as before: with
+`pool_inbound_count`, `pool.inbound_count` and `pool.outbound_count`, or as
+`pool_inbound` and `pool_outbound` in the snapshot.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Library surface
+entry on `TcpStats` and `TorStats`.
+
 ## `fips::nostr::classify_datagram` is gone
 
 **What changed.** The library no longer exports this function, which told a

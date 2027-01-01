@@ -22,26 +22,6 @@ impl PoolCounters {
         Self::default()
     }
 
-    /// Increment the inbound pool count (called on accept).
-    pub fn record_inbound_added(&self) {
-        self.inbound.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// Decrement the inbound pool count (called on inbound receive-loop exit).
-    pub fn record_inbound_removed(&self) {
-        self.inbound.fetch_sub(1, Ordering::Relaxed);
-    }
-
-    /// Increment the outbound pool count (called on promote).
-    pub fn record_outbound_added(&self) {
-        self.outbound.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// Decrement the outbound pool count (called on outbound receive-loop exit).
-    pub fn record_outbound_removed(&self) {
-        self.outbound.fetch_sub(1, Ordering::Relaxed);
-    }
-
     /// Set both counts to what the pool holds.
     pub(crate) fn set(&self, inbound: u64, outbound: u64) {
         self.inbound.store(inbound, Ordering::Relaxed);
