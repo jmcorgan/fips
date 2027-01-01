@@ -25,7 +25,8 @@ tests of a module in the parent directory, declared from that module with
   `ble.rs`, `ble_address.rs`, `ble_lifecycle.rs`, `ble_queue.rs` and
   `claim_dials.rs` on `cfg(ble_available)` (set by `build.rs` where a BLE
   backend exists), `claim_slots.rs` and `tun_warning.rs` on Linux, `status.rs`,
-  `link_bench.rs`, `refused_start.rs` and `second_start.rs` on Unix, and
+  `link_bench.rs`, `refused_start.rs`, `second_start.rs` and
+  `session_packets.rs` on Unix, and
   `instr_capture.rs` on the `profiling` feature.
 - **nextest groups.** `.config/nextest.toml` runs three groups one test at
   a time. `node-synthetic` holds the modules that open a real socket (a
@@ -226,7 +227,11 @@ it holds the node to. In outline:
   received setups), `session_handshake_size.rs` (a handshake message of the
   wrong size dropped before the session table is asked), `session_steps.rs`
   (what a step does first, where that is what it is for, and when a session says
-  that it is up),
+  that it is up), `session_packets.rs`
+  (what a data message allocates each way, and what one sent from the hold does,
+  that a frame moves its session to new
+  keys before it is delivered, the size a session's own message is known by, and
+  the counters a message that cannot leave spends and records),
   `session_idle_floor.rs` (an idle session held for at
   least 90 s, whatever is configured), `nested_signal.rs` (no routing signal
   answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host packets

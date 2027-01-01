@@ -1011,6 +1011,15 @@ impl SessionEntry {
         }
     }
 
+    /// Leave the session no counter to seal another message on. Only the tests
+    /// of a send to a worker need it, which run on Unix.
+    #[cfg(all(test, unix))]
+    pub(crate) fn spend_counters(&mut self) {
+        if let Some(keys) = self.keys_mut() {
+            keys.spend_counters();
+        }
+    }
+
     /// The pending new session (completed rekey, not yet cut over).
     #[cfg(test)]
     pub(crate) fn pending_new_session(&self) -> Option<&fips_core::noise::NoiseSession> {

@@ -8544,7 +8544,7 @@ fn cut_over(node: &TestNode, peer: &NodeAddr) -> bool {
 
 /// Discard every packet queued at `node` without processing it, as a lossy
 /// link would, and return how many were dropped.
-fn drop_queued(node: &mut TestNode) -> usize {
+pub(super) fn drop_queued(node: &mut TestNode) -> usize {
     std::iter::from_fn(|| node.packet_rx.try_recv().ok()).count()
 }
 
