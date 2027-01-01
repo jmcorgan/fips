@@ -311,7 +311,7 @@ async fn test_response_coord_substitution_detected() {
 
 /// Build a signed LookupResponse body for `target_identity` over
 /// `request_id`, ready to hand to `handle_lookup_response`.
-fn signed_response_body(
+pub(super) fn signed_response_body(
     target_identity: &Identity,
     request_id: u64,
     coords: &TreeCoordinate,
@@ -3551,7 +3551,7 @@ async fn a_failed_session_retry_after_a_lookup_answer_leaves_packets_held_behind
 
 /// A response for `request_id` naming `target` whose proof `forger` signed
 /// with its own key, so the target's key cannot verify it.
-fn forged_response(forger: &Identity, request_id: u64, target: &NodeAddr) -> Vec<u8> {
+pub(super) fn forged_response(forger: &Identity, request_id: u64, target: &NodeAddr) -> Vec<u8> {
     forged_response_under(forger, request_id, target, forger.node_addr())
 }
 
@@ -3628,7 +3628,7 @@ async fn lookup_raced_by_a_forger(
 
 /// Make `peer`'s filter as `node` holds it claim `claimed` as well as what
 /// the peer actually reaches, as an attacker's FilterAnnounce can.
-fn claim_in_filter(node: &mut Node, peer: &NodeAddr, claimed: &NodeAddr) {
+pub(super) fn claim_in_filter(node: &mut Node, peer: &NodeAddr, claimed: &NodeAddr) {
     let mut reaches = vec![*claimed];
     reaches.push(*peer);
     set_peer_filter(node, peer, &reaches, 1_000);

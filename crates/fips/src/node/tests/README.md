@@ -207,7 +207,12 @@ it holds the node to. In outline:
   `coord_forgery.rs`,
   `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs`, `lookup_floors.rs`
   (a request remembered for at least 10 s and a retry refused for at most
-  2 s, whatever is configured) and
+  2 s, whatever is configured), `lookup_sends.rs` (a copy of a request that
+  cannot be sent among several, two retries in one tick, a retry and a lookup
+  given up in one tick, a first attempt and a retry nobody was asked for, and
+  when the lines about a full lookup table come),
+  `lookup_answers.rs` (what an accepted answer changes beyond the route: the
+  open session's coordinate warmup and the key cache) and
   `route_clock.rs` (the routing tables and pending native flows against
   steps of the wall clock, and the Unix-millisecond times the control
   socket shows for them).
@@ -226,7 +231,8 @@ it holds the node to. In outline:
 - **Transports at node level:** `tcp.rs`, `ble.rs`, `ble_address.rs`
   (which radio and which link address a configured BLE peer address
   resolves to) and `ble_lifecycle.rs`.
-- **Diagnostics:** `probe.rs`.
+- **Diagnostics:** `probe.rs` (probes of a direct peer, and of a target two
+  hops away that only a lookup finds).
 - **Measurements:** `link_bench.rs` (the instructions and time one frame
   costs the node's loop to send, receive and forward, inline and with crypto
   workers; an ignored test run by hand in a release build, whose module doc
