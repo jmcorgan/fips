@@ -382,6 +382,54 @@ async fn test_api_disconnect_notifies_peer() {
     cleanup_nodes(&mut nodes).await;
 }
 
+/// A Disconnect from a peer this node reconnects to schedules one reconnect, at
+/// the first delay. The handler notes the loss, and the removal it hands on must
+/// not note it again: each further note doubles the delay.
+#[tokio::test]
+async fn a_peers_disconnect_is_noted_once_for_the_reconnect() {
+    let mut nodes = run_tree_test(2, &[(0, 1)], false).await;
+    let from = *nodes[0].node.node_addr();
+    let to = *nodes[1].node.node_addr();
+    let npub = nodes[1].node.npub();
+    nodes[0].node.replace_context(|ctx| {
+        let mut cfg = (*ctx.config).clone();
+        cfg.peers
+            .push(crate::config::PeerConfig::new(npub, "udp", "127.0.0.1:9"));
+        ctx.config = std::sync::Arc::new(cfg);
+    });
+    assert!(
+        nodes[0].node.get_peer(&to).is_some(),
+        "precondition: the peer is held"
+    );
+    let pending = |node: &Node| {
+        let state = node.peering.reconciler.retry_pending.get(&to)?;
+        Some((state.reconnect, state.retry_count))
+    };
+    assert!(
+        pending(&nodes[0].node).is_none(),
+        "precondition: no reconnect is scheduled"
+    );
+
+    let message = Disconnect::new(DisconnectReason::Shutdown).encode();
+    nodes[1]
+        .node
+        .send_encrypted_link_message(&from, &message)
+        .await
+        .expect("the Disconnect is sent");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    process_available_packets(&mut nodes).await;
+
+    let held = nodes[0].node.get_peer(&to).is_some();
+    let scheduled = pending(&nodes[0].node);
+    cleanup_nodes(&mut nodes).await;
+    assert!(!held, "the peer is removed");
+    assert_eq!(
+        scheduled,
+        Some((true, 0)),
+        "a reconnect is scheduled and the loss is noted once"
+    );
+}
+
 /// Verify that different disconnect reasons are handled correctly.
 ///
 /// Sends each reason code and verifies the peer is removed regardless.
