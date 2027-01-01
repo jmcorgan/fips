@@ -1,0 +1,602 @@
+//! Closing a connection, a writer that fails, and the line each close logs.
+
+use super::test_common::{
+    capped_deaf_listener, conn_for, field, lines_with, make_config, make_outbound_config,
+    msg1_frame, msg2_frame, park_tcp_writer, read_to_eof, wait_connect_finished,
+};
+use super::*;
+use crate::testutil::wait_until;
+use crate::transport::framing::build_msg1_frame;
+use crate::transport::packet_channel;
+use tokio::time::timeout;
+
+#[tokio::test]
+async fn test_close_connection() {
+    let (tx1, _rx1) = packet_channel(100);
+    let (tx2, _rx2) = packet_channel(100);
+
+    let mut t1 = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx1);
+    let mut t2 = TcpTransport::new(TransportId::new(2), None, make_config(), tx2);
+
+    t1.start_async().await.unwrap();
+    t2.start_async().await.unwrap();
+
+    let addr2 = t2.local_addr().unwrap();
+    let remote = TransportAddr::from_string(&addr2.to_string());
+
+    // Build valid msg1 frame to establish connection
+    let mut msg1 = vec![0xAA; 114];
+    msg1[0] = 0x01;
+    msg1[1] = 0x00;
+    msg1[2..4].copy_from_slice(&110u16.to_le_bytes());
+
+    t1.send_async(&remote, &msg1).await.unwrap();
+
+    // Connection should exist
+    {
+        let pool = t1.pool.lock().await;
+        assert!(conn_for(&pool, &remote).is_some());
+    }
+
+    // Close it
+    t1.close_connection_async(&remote).await;
+
+    // Connection should be gone
+    {
+        let pool = t1.pool.lock().await;
+        assert!(conn_for(&pool, &remote).is_none());
+    }
+
+    t1.stop_async().await.unwrap();
+    t2.stop_async().await.unwrap();
+}
+
+#[tokio::test]
+async fn test_connection_drop_and_reconnect() {
+    let (tx1, _rx1) = packet_channel(100);
+    let (tx2, mut rx2) = packet_channel(100);
+
+    let mut t1 = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx1);
+    let mut t2 = TcpTransport::new(TransportId::new(2), None, make_config(), tx2);
+
+    t1.start_async().await.unwrap();
+    t2.start_async().await.unwrap();
+
+    let addr2 = t2.local_addr().unwrap();
+    let remote = TransportAddr::from_string(&addr2.to_string());
+
+    // Build valid msg1 frame
+    let mut msg1 = vec![0xAA; 114];
+    msg1[0] = 0x01;
+    msg1[1] = 0x00;
+    msg1[2..4].copy_from_slice(&110u16.to_le_bytes());
+
+    // First send establishes connection
+    t1.send_async(&remote, &msg1).await.unwrap();
+    let _ = timeout(Duration::from_secs(1), rx2.recv()).await;
+
+    // Force-close the connection
+    t1.close_connection_async(&remote).await;
+
+    // Second send should reconnect (connect-on-send)
+    t1.send_async(&remote, &msg1).await.unwrap();
+
+    let packet = timeout(Duration::from_secs(2), rx2.recv())
+        .await
+        .expect("timeout")
+        .expect("channel closed");
+    assert_eq!(packet.data, msg1);
+
+    t1.stop_async().await.unwrap();
+    t2.stop_async().await.unwrap();
+}
+
+/// A writer whose write fails must not remove a newer connection that has
+/// taken its address in the pool.
+///
+/// The successor is marked by its MTU. The peer resets the connection, and
+/// frames are pushed until the writer's write fails, since the first write
+/// after a reset can still succeed.
+#[tokio::test]
+async fn tcp_writer_error_leaves_a_newer_connection_at_the_same_address() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listen = listener.local_addr().unwrap();
+    let client = TcpStream::connect(listen).await.unwrap();
+    let (server, _) = listener.accept().await.unwrap();
+    socket2::SockRef::from(&server)
+        .set_linger(Some(Duration::ZERO))
+        .unwrap();
+    drop(server);
+    let (_read_half, write_half) = client.into_split();
+    let remote = TransportAddr::from_string(&listen.to_string());
+
+    let pool: ConnectionPool = Arc::new(Mutex::new(HashMap::new()));
+    let stats = Arc::new(TcpStats::new());
+    pool.lock().await.insert(
+        PoolKey::outbound(remote.clone()),
+        TcpConnection {
+            send_tx: mpsc::channel(1).0,
+            path_tx: mpsc::channel(1).0,
+            send_task: tokio::spawn(async {}),
+            recv_task: tokio::spawn(async {}),
+            mtu: 1234,
+            established_at: Instant::now(),
+            direction: Direction::Outbound,
+            id: next_conn_id(),
+        },
+    );
+
+    let (send_tx, send_rx) = mpsc::channel(pool::SEND_QUEUE_DEPTH);
+    let (_path_tx, path_rx) = mpsc::channel(pool::PATH_QUEUE_DEPTH);
+    let writer = tokio::spawn(tcp_send_loop(
+        write_half,
+        path_rx,
+        send_rx,
+        TransportId::new(1),
+        PoolKey::outbound(remote.clone()),
+        next_conn_id(),
+        pool.clone(),
+        stats.clone(),
+        Arc::default(),
+    ));
+
+    let frame = build_msg1_frame();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !writer.is_finished() && Instant::now() < deadline {
+        let _ = send_tx.try_send(frame.clone());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(writer.is_finished(), "the writer never hit a write error");
+    assert_eq!(
+        stats.snapshot().send_errors,
+        1,
+        "the writer's error path must have run"
+    );
+
+    assert_eq!(
+        conn_for(&*pool.lock().await, &remote).map(|c| c.mtu),
+        Some(1234),
+        "a failed writer removed the newer connection at its address"
+    );
+}
+
+/// Two live inbound connections can share one remote address when they
+/// reach a wildcard listener on different local addresses. Each gets its
+/// own pool entry, and closing the older one leaves the newer one's entry
+/// and its connection alone.
+///
+/// The pool is keyed by four-tuple, so the two no longer share a key. That
+/// closes the gap this test previously recorded: the second accept used to
+/// replace the first entry without stopping its tasks while counting a
+/// second inbound slot, so the inbound counter ended one above the pool
+/// once both connections closed. The counter gates accepts, so repeating
+/// that locked the listener out until the daemon restarted.
+///
+/// Break-check: with `PoolKey::inbound` ignoring its local address, the
+/// pool holds one entry rather than two and the inbound counter does not
+/// return to zero.
+///
+/// Linux only: it needs `127.0.0.2` on the loopback interface and Linux
+/// `SO_REUSEADDR` semantics to bind two client sockets to one port.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn closing_the_older_of_two_inbound_connections_sharing_a_remote_address_keeps_the_newer_entry()
+ {
+    use socket2::{Domain, Socket, Type};
+    use tokio::io::AsyncReadExt;
+
+    let (tx, mut rx) = packet_channel(100);
+    let config = TcpConfig {
+        bind_addr: Some("0.0.0.0:0".to_string()),
+        mtu: Some(1400),
+        ..Default::default()
+    };
+    let mut transport = TcpTransport::new(TransportId::new(1), None, config, tx);
+    transport.start_async().await.unwrap();
+    let port = transport.local_addr().unwrap().port();
+
+    let client = |local: SocketAddr| {
+        let sock = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        sock.set_reuse_address(true).unwrap();
+        sock.bind(&local.into()).unwrap();
+        sock
+    };
+    let into_tokio = |sock: Socket| {
+        let std_stream: std::net::TcpStream = sock.into();
+        std_stream.set_nonblocking(true).unwrap();
+        TcpStream::from_std(std_stream).unwrap()
+    };
+    let sock_a = client("127.0.0.1:0".parse().unwrap());
+    let source = sock_a.local_addr().unwrap().as_socket().unwrap();
+    let sock_b = client(source);
+    let remote = TransportAddr::from_string(&source.to_string());
+    let frame = build_msg1_frame();
+
+    // Admit A before B dials, so B's entry is the one left in the pool.
+    let target_a: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    sock_a.connect(&target_a.into()).unwrap();
+    let mut a = into_tokio(sock_a);
+    a.write_all(&frame).await.unwrap();
+    let first = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("timeout waiting for A's frame")
+        .expect("packet channel closed");
+    assert_eq!(first.remote_addr, remote);
+    assert_eq!(transport.stats().snapshot().connections_accepted, 1);
+
+    let target_b: SocketAddr = format!("127.0.0.2:{port}").parse().unwrap();
+    sock_b.connect(&target_b.into()).unwrap();
+    let mut b = into_tokio(sock_b);
+    b.write_all(&frame).await.unwrap();
+    let second = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("timeout waiting for B's frame")
+        .expect("packet channel closed");
+    assert_eq!(
+        second.remote_addr, remote,
+        "B must arrive with the same remote address as A"
+    );
+    assert_eq!(transport.stats().snapshot().connections_accepted, 2);
+    assert!(
+        wait_until(
+            || transport.stats().pool_inbound_count() == 2,
+            Duration::from_secs(2)
+        )
+        .await,
+        "both connections should hold an inbound slot"
+    );
+    {
+        let pool = transport.pool.lock().await;
+        assert_eq!(
+            pool.len(),
+            2,
+            "two live connections must not share one pool entry"
+        );
+        let mut locals: Vec<_> = pool
+            .keys()
+            .map(|key| key.local.expect("an inbound key carries a local address"))
+            .collect();
+        locals.sort();
+        assert_eq!(
+            locals,
+            vec![
+                SocketAddr::from(([127, 0, 0, 1], port)),
+                SocketAddr::from(([127, 0, 0, 2], port)),
+            ],
+            "the two entries should be the two four-tuples"
+        );
+        assert!(conn_for(&pool, &remote).is_some());
+    }
+
+    drop(a);
+    assert!(
+        wait_until(
+            || transport.stats().snapshot().recv_errors == 1,
+            Duration::from_secs(2)
+        )
+        .await,
+        "A's receive loop should have read EOF"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let send_tx = conn_for(&*transport.pool.lock().await, &remote)
+        .map(|c| c.send_tx.clone())
+        .expect("closing the older connection removed the newer connection's entry");
+    send_tx.try_send(frame.clone()).unwrap();
+    drop(send_tx);
+    let mut buf = vec![0u8; frame.len()];
+    timeout(Duration::from_secs(2), b.read_exact(&mut buf))
+        .await
+        .expect("the surviving entry is not B's live connection")
+        .unwrap();
+    assert_eq!(buf, frame);
+
+    drop(b);
+    assert!(
+        wait_until(
+            || transport.stats().snapshot().recv_errors == 2,
+            Duration::from_secs(2)
+        )
+        .await,
+        "B's receive loop should have read EOF"
+    );
+    assert!(
+        wait_until(
+            || transport
+                .pool
+                .try_lock()
+                .map(|p| p.is_empty())
+                .unwrap_or(false),
+            Duration::from_secs(2)
+        )
+        .await,
+        "B's teardown should remove its own entry"
+    );
+
+    transport.stop_async().await.unwrap();
+}
+
+/// A deliberate close must return at once even when the writer cannot
+/// finish, because the peer has stopped reading. Draining happens after
+/// the close returns, never inside it.
+#[tokio::test]
+async fn close_does_not_wait_for_a_writer_parked_on_a_deaf_peer() {
+    let (tx1, _rx1) = packet_channel(100);
+    let mut t1 = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx1);
+    t1.start_async().await.unwrap();
+    let listener = capped_deaf_listener();
+    let remote = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+    let frame = vec![0xAB; 1400];
+
+    park_tcp_writer(&t1, &remote, &frame).await;
+    let (_peer, _) = listener.accept().await.unwrap();
+
+    assert!(
+        timeout(
+            Duration::from_millis(200),
+            t1.close_connection_async(&remote)
+        )
+        .await
+        .is_ok(),
+        "close waited on a writer that cannot finish"
+    );
+
+    t1.stop_async().await.unwrap();
+}
+
+/// No frame a deliberate close left queued may reach the peer after the
+/// transport has stopped.
+///
+/// The writer is parked on a peer that does not read, with a full queue,
+/// and the connection is closed and the transport stopped before the peer
+/// reads anything. A writer left draining delivers every frame it had
+/// queued once the peer reads; a stopped one delivers fewer, since the
+/// queue alone holds more frames than the kernel buffers leave unread.
+#[tokio::test]
+async fn no_queued_frame_reaches_the_peer_after_the_transport_stops() {
+    let (tx1, _rx1) = packet_channel(100);
+    let mut t1 = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx1);
+    t1.start_async().await.unwrap();
+    let listener = capped_deaf_listener();
+    let remote = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+    let frame = vec![0xAB; 1400];
+
+    let queued = park_tcp_writer(&t1, &remote, &frame).await;
+    let (mut peer, _) = listener.accept().await.unwrap();
+
+    t1.close_connection_async(&remote).await;
+    t1.stop_async().await.unwrap();
+
+    let read = read_to_eof(&mut peer, Duration::from_secs(10))
+        .await
+        .expect("the connection was never closed toward the peer");
+    assert!(read > 0, "the kernel buffers held written frames");
+    assert!(
+        read < queued * frame.len(),
+        "the writer kept writing after the transport stopped: \
+         read={read} queued_bytes={}",
+        queued * frame.len()
+    );
+}
+
+/// Wait for the close line of the connection whose remote address is
+/// `remote`, or panic listing what was captured.
+async fn close_line(logs: &crate::testutil::LogCapture, remote: &str) -> String {
+    let find = || {
+        lines_with(logs, "Closed TCP connection")
+            .into_iter()
+            .find(|l| crate::testutil::log_field(l, "remote_addr") == Some(remote))
+    };
+    wait_until(|| find().is_some(), Duration::from_secs(3)).await;
+    find().unwrap_or_else(|| panic!("no close line for {remote} in {:#?}", logs.lines()))
+}
+
+#[tokio::test]
+async fn a_silent_inbound_connection_logs_its_close_at_the_first_frame_deadline() {
+    let (tx, _rx) = packet_channel(100);
+    let mut transport = TcpTransport::new(TransportId::new(1), None, make_config(), tx);
+    transport.set_first_frame_timeout(Duration::from_millis(100));
+    transport.start_async().await.unwrap();
+    let listen = transport.local_addr().unwrap();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    let client = TcpStream::connect(listen).await.unwrap();
+    let remote = client.local_addr().unwrap().to_string();
+    let line = close_line(&logs, &remote).await;
+    drop(guard);
+    assert!(line.starts_with("DEBUG"), "{line}");
+    assert_eq!(field(&line, "reason"), "first-frame", "{line}");
+    assert_eq!(field(&line, "frames"), "0", "{line}");
+    assert_eq!(field(&line, "msg2_sent"), "false", "{line}");
+    assert_eq!(field(&line, "direction"), "Inbound", "{line}");
+    assert_eq!(field(&line, "transport_id"), "transport:1", "{line}");
+    assert_eq!(field(&line, "lifetime_s"), "0", "{line}");
+
+    drop(client);
+    transport.stop_async().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_that_falls_silent_after_a_frame_logs_an_idle_close() {
+    let (tx, _rx) = packet_channel(100);
+    let mut transport = TcpTransport::new(TransportId::new(1), None, make_config(), tx);
+    transport.set_inbound_idle_timeout(Duration::from_millis(100));
+    transport.start_async().await.unwrap();
+    let listen = transport.local_addr().unwrap();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    let mut client = TcpStream::connect(listen).await.unwrap();
+    client.write_all(&msg1_frame()).await.unwrap();
+    let remote = client.local_addr().unwrap().to_string();
+    let line = close_line(&logs, &remote).await;
+    drop(guard);
+    assert_eq!(field(&line, "reason"), "idle", "{line}");
+    assert_eq!(field(&line, "frames"), "1", "{line}");
+
+    drop(client);
+    transport.stop_async().await.unwrap();
+}
+
+/// An inbound connection that this node answered with a msg2 says so when
+/// it closes, and one it never answered does not.
+#[tokio::test]
+async fn an_inbound_connection_answered_with_a_msg2_logs_msg2_sent_when_the_remote_closes() {
+    let (tx, mut rx) = packet_channel(100);
+    let mut transport = TcpTransport::new(TransportId::new(1), None, make_config(), tx);
+    transport.start_async().await.unwrap();
+    let listen = transport.local_addr().unwrap();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    let mut answered = TcpStream::connect(listen).await.unwrap();
+    answered.write_all(&msg1_frame()).await.unwrap();
+    let packet = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("timeout waiting for the msg1")
+        .expect("packet channel closed");
+    transport
+        .send_async(&packet.remote_addr, &msg2_frame())
+        .await
+        .unwrap();
+    let mut reply = vec![0u8; msg2_frame().len()];
+    timeout(
+        Duration::from_secs(2),
+        tokio::io::AsyncReadExt::read_exact(&mut answered, &mut reply),
+    )
+    .await
+    .expect("timeout waiting for the msg2")
+    .unwrap();
+    let answered_addr = answered.local_addr().unwrap().to_string();
+    drop(answered);
+
+    let mut unanswered = TcpStream::connect(listen).await.unwrap();
+    unanswered.write_all(&msg1_frame()).await.unwrap();
+    timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("timeout waiting for the second msg1")
+        .expect("packet channel closed");
+    let unanswered_addr = unanswered.local_addr().unwrap().to_string();
+    drop(unanswered);
+
+    let line = close_line(&logs, &answered_addr).await;
+    assert_eq!(field(&line, "reason"), "remote-closed", "{line}");
+    assert_eq!(field(&line, "frames"), "1", "{line}");
+    assert_eq!(field(&line, "msg2_sent"), "true", "{line}");
+    let line = close_line(&logs, &unanswered_addr).await;
+    drop(guard);
+    assert_eq!(field(&line, "reason"), "remote-closed", "{line}");
+    assert_eq!(field(&line, "frames"), "1", "{line}");
+    assert_eq!(field(&line, "msg2_sent"), "false", "{line}");
+
+    transport.stop_async().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_closed_by_the_node_logs_a_local_close() {
+    let (tx, mut rx) = packet_channel(100);
+    let mut transport = TcpTransport::new(TransportId::new(1), None, make_config(), tx);
+    transport.start_async().await.unwrap();
+    let listen = transport.local_addr().unwrap();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    let mut client = TcpStream::connect(listen).await.unwrap();
+    client.write_all(&msg1_frame()).await.unwrap();
+    let packet = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("timeout waiting for the frame")
+        .expect("packet channel closed");
+    transport.close_connection_async(&packet.remote_addr).await;
+    let line = close_line(&logs, &packet.remote_addr.to_string()).await;
+    drop(guard);
+    assert_eq!(field(&line, "reason"), "local", "{line}");
+    assert_eq!(field(&line, "frames"), "1", "{line}");
+
+    drop(client);
+    transport.stop_async().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_sending_a_non_fmp_stream_logs_a_framing_close() {
+    let (tx, _rx) = packet_channel(100);
+    let mut transport = TcpTransport::new(TransportId::new(1), None, make_config(), tx);
+    transport.start_async().await.unwrap();
+    let listen = transport.local_addr().unwrap();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    // The first bytes of a TLS ClientHello: version nibble 1.
+    let mut client = TcpStream::connect(listen).await.unwrap();
+    client
+        .write_all(&[0x16, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0x01])
+        .await
+        .unwrap();
+    let remote = client.local_addr().unwrap().to_string();
+    let line = close_line(&logs, &remote).await;
+    drop(guard);
+    assert_eq!(field(&line, "reason"), "framing", "{line}");
+    assert_eq!(field(&line, "frames"), "0", "{line}");
+
+    drop(client);
+    transport.stop_async().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_whose_node_stopped_receiving_logs_a_channel_closed_close() {
+    let (tx, rx) = packet_channel(100);
+    let mut transport = TcpTransport::new(TransportId::new(1), None, make_config(), tx);
+    transport.start_async().await.unwrap();
+    let listen = transport.local_addr().unwrap();
+    drop(rx);
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    let mut client = TcpStream::connect(listen).await.unwrap();
+    client.write_all(&msg1_frame()).await.unwrap();
+    let remote = client.local_addr().unwrap().to_string();
+    let line = close_line(&logs, &remote).await;
+    drop(guard);
+    assert_eq!(field(&line, "reason"), "channel-closed", "{line}");
+    assert_eq!(field(&line, "frames"), "1", "{line}");
+
+    drop(client);
+    transport.stop_async().await.unwrap();
+}
+
+/// Connections this node dialled log their close too, whether opened by a
+/// send or by a background connect.
+#[tokio::test]
+async fn outbound_connections_log_their_close_with_the_outbound_direction() {
+    let (tx, _rx) = packet_channel(100);
+    let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
+    t.start_async().await.unwrap();
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    // Opened by a send.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let on_send = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+    t.send_async(&on_send, &msg1_frame()).await.unwrap();
+    let (accepted, _) = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(accepted);
+    let line = close_line(&logs, &on_send.to_string()).await;
+    assert_eq!(field(&line, "direction"), "Outbound", "{line}");
+    assert_eq!(field(&line, "reason"), "remote-closed", "{line}");
+    assert_eq!(field(&line, "frames"), "0", "{line}");
+
+    // Opened by a background connect, then promoted by a send.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let background = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+    t.connect_async(&background).await.unwrap();
+    wait_connect_finished(&t, &background).await;
+    t.send_existing(&background, &msg1_frame()).await.unwrap();
+    let (accepted, _) = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(accepted);
+    let line = close_line(&logs, &background.to_string()).await;
+    drop(guard);
+    assert_eq!(field(&line, "direction"), "Outbound", "{line}");
+    assert_eq!(field(&line, "reason"), "remote-closed", "{line}");
+
+    t.stop_async().await.unwrap();
+}

@@ -46,6 +46,35 @@ can reach its private items.
   Declared from `mod.rs` as
   `#[cfg(test)] #[path = "tests/monitoring.rs"] mod monitoring_tests;`.
 
+- `start.rs`, declared from `mod.rs` as `mod start_tests`: starting and stopping
+  in each of the three modes, what makes a start fail, the settings a transport
+  has by default, and the plain facts it gives about itself.
+
+- `addr.rs`, declared from `mod.rs` as `mod addr_tests`: which addresses can be
+  dialled, `.onion`, numeric and by name, and that the address of an advert can be
+  read back.
+
+- `inbound.rs`, declared from `mod.rs` as `mod inbound_tests`: connections an
+  onion service accepts. The first-frame and the idle deadline, a peer address
+  that is used again while the last connection from it is still in the pool, and
+  that no order of accepting and ending leaves a slot taken. A plain socket
+  connects where the Tor daemon would.
+
+- `connect.rs`, declared from `mod.rs` as `mod connect_tests`: the background
+  connect through the mock SOCKS5 proxy in `../../socks5/mock.rs`. How a finished
+  one gets into the pool, and which counter a timeout, a refusal and any other
+  SOCKS failure each go to.
+
+- `send.rs`, declared from `mod.rs` as `mod send_tests`: a frame through the
+  proxy, and `NotConnected`, with nothing dialled, when there is no connection.
+
+- `close.rs`, declared from `mod.rs` as `mod close_tests`: a close, and a receive
+  loop that ends, each take one connection out of the pool and its count, and
+  never a newer one at the same address.
+
+- `common.rs`, declared from `mod.rs` as `mod test_common`: helpers more than one
+  of the files here uses. A helper only one file uses stays in that file.
+
 - `accept.rs`, Unix only: the onion-service accept loop in a process with no
   file descriptor left. It tries again once a second rather than spinning on
   the connections waiting, and accepts once a descriptor is free. The test
@@ -58,8 +87,6 @@ can reach its private items.
   transport is started in `directory` mode with a
   hostname file the test writes. Declared from `mod.rs` as `mod exit_tests`.
 
-`mod.rs` and `control.rs` still carry inline `mod tests` blocks. Those blocks
-predate the rule that unit tests live in this directory; a new test for
-either file belongs here. The modules declared from this directory take
-topic names (`control_tests`, `monitoring_tests`, `accept_tests`, `exit_tests`) so they sit
-beside the inline `tests` module.
+`control.rs` still carries an inline `mod tests` block. That block predates the
+rule that unit tests live in this directory; a new test for it belongs here, in
+`control_tests`.

@@ -54,9 +54,8 @@ depths set here.
     `TCP_MAXSEG` on Linux for the logs only; it bounds nothing.
   - `stuck_writer` (test only) pools a connection whose writer never
     finishes, for the conformance suite's stop rule.
-  - It declares `mss_tests` and `again_tests` (Linux only), `lane_tests`,
-    `accept_tests` (Unix only) and `exit_tests` from `tests/`, and still
-    carries an inline `mod tests` block.
+  - It declares every test module in `tests/`. `mss_tests` and `again_tests`
+    are Linux only and `accept_tests` is Unix only.
 - `pool.rs`: the pool types. `TcpConnection` holds a data queue
   (`SEND_QUEUE_DEPTH`, 64) and a path-message queue (`PATH_QUEUE_DEPTH`,
   8), the two task handles, the logged MTU, when it was established, its
@@ -72,9 +71,9 @@ depths set here.
   per-source reject, timeout and refusal counters, plus `PoolCounters`
   (from `../stats_common.rs`) for the inbound and outbound pool counts,
   and the snapshot `show_transports` reports.
-- `tests/`: the MSS receive-bound tests, the path-lane tests, the accept
-  loop's descriptor-shortage test and the tests of a client that connects
-  again from the same port. Its README names each file.
+- `tests/`: the transport's unit tests, one file for each subject: starting,
+  inbound limits, connecting, sending, receiving, closing, and a few special
+  cases. Its README names each file.
 
 ## Inbound limits
 
@@ -120,4 +119,4 @@ read deadline.
 - Receives are bounded by `framing::RECV_CEILING`, never by the local
   `mtu` or the MSS. The rules every connection-oriented transport keeps
   are tested once for all of them in `../tests/conformance/`.
-- New unit tests go in `tests/`, not in the inline block in `mod.rs`.
+- New unit tests go in the file of their subject in `tests/`.

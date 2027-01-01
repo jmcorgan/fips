@@ -40,11 +40,12 @@ and the base counters. This level holds only what is particular to Nym.
   - `stuck_writer` (test only) pools a connection whose writer never
     finishes, for the conformance suite's stop rule in
     `../tests/conformance/`.
-  - It carries an inline `mod tests` block, which runs the transport
-    against `../socks5/`'s mock proxy.
+  - It declares every test module in `tests/`.
 - `stats.rs`: `NymStats`, which wraps the shared `ProxiedStatsBase` and
   adds nothing, and the flat `NymStatsSnapshot` that `show_transports`
   reports.
+- `tests/`: the transport's unit tests, one file for each subject, run against
+  `../socks5/`'s mock proxy. Its README names each file.
 
 ## Rules for this level
 
@@ -56,5 +57,4 @@ and the base counters. This level holds only what is particular to Nym.
   `../socks5/` for the writer and teardown rules this transport relies on.
 - `nym-socks5-client` must already be running when the transport starts.
   This transport does not launch or manage it.
-- New unit tests for this level go beside it in a `tests/` directory, not
-  in the inline block, which predates that rule.
+- New unit tests go in the file of their subject in `tests/`.

@@ -5,6 +5,34 @@ Each file here is declared from its source file one level up with
 `#[path = "tests/<file>.rs"]`, so it stays a child module of that file and
 can reach its private items.
 
+- `start.rs`, declared from `mod.rs` as `mod start_tests`: starting and
+  stopping, with and without a listener, and the plain facts the transport
+  gives about itself.
+- `inbound.rs`, declared as `mod inbound_tests`: what bounds an accepted
+  connection. The inbound cap and where it comes from; the bound for each
+  source, and what counts as one source; the first-frame deadline and the
+  idle deadline, for a silent peer, one that drips bytes and one that keeps
+  to the deadline; and the counts in the accept line.
+- `connect.rs`, declared as `mod connect_tests`: dialling. The addresses tried
+  in turn, by name and by number, and the error logged when none answers; the
+  background connect, its states and its timeout and refusal counts; and how
+  a send takes a finished one into the pool while `has_connection` leaves it.
+  FreeBSD's package job names
+  `transport::tcp::connect_tests::background_connect_timeout_is_counted` by
+  its full path, to run it apart; it fails when that name matches no test.
+- `send.rs`, declared as `mod send_tests`: a frame each way, on a connection
+  this end opened and on one the peer did; `NotConnected`, with nothing
+  opened, when there is none; and a full queue, which fails the send at once
+  and leaves the connection pooled.
+- `receive.rs`, declared as `mod receive_tests`: how a receive loop ends. It
+  stops its own writer, removes its own pool entry and never a newer
+  connection's at the same address.
+- `close.rs`, declared as `mod close_tests`: a deliberate close and a stop,
+  each with a peer that has stopped reading; a write error; two inbound
+  connections that share a remote address (that test is Linux only); and the
+  direction, reason and `msg2_sent` of the line each close logs.
+- `common.rs`, declared as `mod test_common`: helpers more than one of the six
+  files above uses. A helper only one file uses stays in that file.
 - `mss.rs`: the receive bound on connections whose kernel `TCP_MAXSEG` is
   below the configured `mtu`. It clamps the MSS on a raw socket on the far
   side and checks that a frame above the clamp but within the configured MTU
@@ -54,7 +82,3 @@ The rules every connection-oriented transport keeps, among them the receive
 bound when the two ends are configured with different `mtu` values, are
 checked once for all of them in `crates/fips/src/transport/tests/conformance/`, TCP
 included, rather than here.
-
-`mod.rs` still carries an inline `mod tests` block. That block predates the
-rule that unit tests live in this directory; a new test for `mod.rs` belongs
-here.

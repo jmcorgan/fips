@@ -56,8 +56,8 @@ string fails the start.
     query leaves the connection out of step, the cache is cleared and the
     next round opens and authenticates a new connection.
   - `stuck_writer` (test only) serves the conformance suite's stop rule.
-  - It declares `monitoring_tests`, `accept_tests` (Unix only) and
-    `exit_tests` from `tests/` and still carries an inline `mod tests` block.
+  - It declares every test module in `tests/` but `control_tests`.
+    `accept_tests` is Unix only.
 - `control.rs`: `TorControlClient`, a minimal async client for the Tor
   control protocol over TCP or, on Unix, a Unix socket: `AUTHENTICATE`
   (with `AUTHCHALLENGE` for cookies) and the `GETINFO` queries behind
@@ -71,9 +71,9 @@ string fails the start.
 - `mock_control.rs` (test only): a control port that speaks enough of the
   protocol, `AUTHCHALLENGE` included, for the tests to authenticate and
   query against.
-- `tests/`: the control-client tests, the monitoring-task test, the
-  accept loop's descriptor-shortage test and the test of its end. Its
-  README describes what each checks.
+- `tests/`: the transport's unit tests, one file for each subject, and those of
+  the control client and the monitoring task. Its README describes what each
+  checks.
 
 ## Rules for this level
 
@@ -94,4 +94,5 @@ string fails the start.
   holds a capped slot from accept; outbound connections get none.
 - A send never awaits the wire, and pool teardown is by connection id; see
   `../socks5/`.
-- New unit tests go in `tests/`, not in the inline blocks.
+- New unit tests go in the file of their subject in `tests/`, not in the inline
+  block of `control.rs`.
