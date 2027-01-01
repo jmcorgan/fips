@@ -194,7 +194,10 @@ with v0.6.x or earlier peers.
   `TcpTransport`, `TorTransport`, `NymTransport` and `BleTransport`. The node on
   this line does not ask it. Ask `connection_state` in its place, or
   `connection_state_sync` on one of those four: either answers `Connected` for a
-  connection that is open.
+  connection that is open. On Bluetooth, either can for a moment answer as if an
+  open connection were not there, while the transport is busy with its
+  connections, where `has_connection` waited: ask again before you take one for
+  closed.
 
 - **Source-breaking for consumers of the library crate**: `TcpStats` and
   `TorStats` no longer have `record_pool_inbound_added`,
