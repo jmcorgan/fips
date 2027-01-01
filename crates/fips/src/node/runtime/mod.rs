@@ -39,7 +39,7 @@ use published::Published;
 use seams::Seams;
 use watch::Watch;
 
-pub(in crate::node) use adapter::Adapter;
+pub(in crate::node) use adapter::{Adapter, Fitted};
 pub(in crate::node) use adopted::MismatchEvidence;
 #[cfg(test)]
 pub(in crate::node) use transports::TransportDropState;

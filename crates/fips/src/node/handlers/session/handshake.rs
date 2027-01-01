@@ -87,8 +87,8 @@ impl Node {
         // the duplicate-ack resend. A setup joining such an entry as a new
         // candidate is checked against the half-open share below, once its
         // machine has said it would hold it, so that refusal comes after the
-        // limiter and costs the link peer a token. Same shape as the pending-destination cap
-        // in `queue_pending_packet`. Refuse rather than evict: msg1 is
+        // limiter and costs the link peer a token. Same shape as the bound on
+        // destinations with packets held. Refuse rather than evict: msg1 is
         // unauthenticated here, so evicting would hand a stranger a teardown
         // primitive it does not have.
         if !self.admit_inbound_session(src_addr) {

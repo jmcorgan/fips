@@ -25,7 +25,9 @@ drops it because decrypt workers are turned off, or the node goes.
   the node; the node's end of the link to it and the two receivers of what it
   sends, from the attach until the loop takes them or a stop drops them; and
   what the node last published of its payload limit. `tell` sends the adapter
-  what an owner of the node returned for it. The attach, the detach
+  what an owner of the node returned for it. `fit` and `reclamp` judge a
+  datagram by a path's limit: what it is sent as, and a held TCP SYN's segment
+  size. The attach, the detach
   and the order inside each are in `../handlers/host_link.rs`.
 - `adopted.rs`: `Adopted`, a field of `Transports`: which transports were
   adopted from a NAT traversal, the peer and address each was adopted for, and

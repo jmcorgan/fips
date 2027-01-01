@@ -196,9 +196,9 @@ impl Node {
         if !self.pending_native.contains_key(&key.peer) && self.pending_native.len() >= max_dests {
             return;
         }
-        let per_dest = self.config().node.session.pending_packets_per_dest;
+        let limits = self.hold_limits();
         let queue = self.pending_native.entry(key.peer).or_default();
-        crate::proto::fsp::push_bounded_pending(queue, PendingNative { key, payload }, per_dest);
+        limits.push(queue, PendingNative { key, payload });
     }
 
     /// Whether a native datagram of `len` bytes to `dest` is over

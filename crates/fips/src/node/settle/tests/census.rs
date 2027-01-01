@@ -78,10 +78,7 @@ const NODE: &[(&str, Held)] = &[
     ("peers", Table),
     ("sessions", Facets(&[Facet::Session])),
     ("identity_cache", Facets(&[Facet::Identity])),
-    ("pending_tun_packets", Exempt(HELD)),
-    ("pending_tun_since", Exempt(HELD)),
-    ("routing_hold", Exempt(NODE_WIDE)),
-    ("pending_tun_bound_log", Exempt(LATCH)),
+    ("tun_hold", Exempt(HELD)),
     ("native", Exempt(NODE_WIDE)),
     ("pending_native", Exempt(HELD)),
     ("lookups", Facets(&[Facet::LookupBackoff])),
@@ -522,6 +519,7 @@ fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_plante
 /// fields are listed there, and read against its source by that crate's tests.
 const CORE_OWNERS: &[(&str, &str)] = &[
     ("lookups", "Lookups<I>"),
+    ("tun_hold", "TunHold<I>"),
     ("identity_cache", "IdentityCache"),
     ("path_mtus", "PathMtus<I>"),
 ];

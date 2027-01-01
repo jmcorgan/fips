@@ -39,7 +39,7 @@ fn is_unreachable(packet: &[u8]) -> bool {
 
 /// The packets held for `dest`.
 fn held(node: &Node, dest: &NodeAddr) -> usize {
-    node.pending_tun_packets.get(dest).map_or(0, |q| q.len())
+    node.tun_hold.count(dest).unwrap_or(0)
 }
 
 /// Run the pending lookup for `dest` to its final timeout, as though it had
@@ -386,9 +386,9 @@ async fn a_held_packet_the_path_cannot_carry_is_answered_and_the_one_behind_it_i
 }
 
 /// The packets held for `dest`, as they are held, in order.
-fn held_payloads(node: &Node, dest: &NodeAddr) -> Vec<Vec<u8>> {
-    let held = node.pending_tun_packets.get(dest);
-    let held = held.expect("something is held");
+pub(super) fn held_payloads(node: &Node, dest: &NodeAddr) -> Vec<Vec<u8>> {
+    let mut held = node.tun_hold.iter().filter(|(held, _)| *held == dest);
+    let (_, held) = held.next().expect("something is held");
     held.payloads.iter().cloned().collect()
 }
 
@@ -641,7 +641,7 @@ async fn an_idle_purge_drops_held_packets_unanswered_and_their_age_goes_at_the_n
     }
     let now = crate::time::mono_now();
     node.release_stranded_tun_packets(now);
-    let since = node.pending_tun_since.get(&dest).map(|stamp| stamp.since);
+    let since = node.held_since(&dest);
     assert_eq!(
         (held(&node, &dest), since.is_some()),
         (2, true),
@@ -663,13 +663,13 @@ async fn an_idle_purge_drops_held_packets_unanswered_and_their_age_goes_at_the_n
         "defect: an idle purge answers nothing"
     );
     assert_eq!(
-        node.pending_tun_since.get(&dest).map(|stamp| stamp.since),
+        node.held_since(&dest),
         since,
         "defect: the age is left for the next tick"
     );
     node.release_stranded_tun_packets(now);
     assert!(
-        node.pending_tun_since.is_empty() && drain_tun(&rx).is_empty(),
+        node.tun_hold.ages().len() == 0 && drain_tun(&rx).is_empty(),
         "defect: the tick ends the age, and answers nothing"
     );
 }
@@ -682,7 +682,7 @@ async fn a_packet_whose_send_fails_after_its_lookup_was_answered_is_answered_and
     let (mut node, rx, dest) = routeless_session(true);
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     assert_eq!(
-        (held(&node, &dest), node.pending_tun_since.len()),
+        (held(&node, &dest), node.tun_hold.ages().len()),
         (1, 1),
         "precondition: the packet is held behind a lookup, with an age"
     );
@@ -696,7 +696,7 @@ async fn a_packet_whose_send_fails_after_its_lookup_was_answered_is_answered_and
     assert_eq!(answers.len(), 1, "defect: the packet is answered once");
     assert_no_route(&answers[0]);
     assert_eq!(
-        (held(&node, &dest), node.pending_tun_since.len()),
+        (held(&node, &dest), node.tun_hold.ages().len()),
         (0, 0),
         "defect: neither the packet nor its age is left"
     );

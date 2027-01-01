@@ -3,16 +3,26 @@
 //!
 //! The first send that fails ends the flush and what is behind it is dropped,
 //! whatever the failure changed: what went before it is sent and counted, and
-//! nothing stays held.
+//! nothing stays held. A flush whose event is dropped while a send is out is no
+//! failure. That is asked of a flush of the IPv6 adapter's packets here, where all
+//! of them stay held.
 
-use super::held_tun::session_on_a_failing_path;
+use super::connected_udp::promoted_peer_with_the_far_side_session;
+use super::held_tun::{held_payloads, session_on_a_failing_path};
 use super::paths::{active_of, t2};
 use super::session::{make_warmup_pair, pump_until_quiet, session_with_its_route_lost};
 use super::spanning_tree::{TestNode, cleanup_nodes, plug, unplug};
+use super::udp_dns::{empty, peer, recv, resolver, stop_all};
 use super::*;
+use crate::config::UdpConfig;
+use crate::ipv6tun::link::any_key;
 use crate::native::registry::FlowKey;
 use crate::node::handlers::PendingNative;
+use crate::node::session::{SessionEntry, session_at};
 use crate::testutil::{capture_logs_acting, capture_logs_scoped};
+use crate::transport::udp::UdpTransport;
+use std::task::{Context, Waker};
+use tokio::sync::Notify;
 
 const OVERSIZE: &str = "Native API datagram exceeds the payload limit to its destination, dropping";
 const UNSENT: &str = "Failed to send a queued native datagram";
@@ -186,4 +196,65 @@ async fn a_native_flush_that_fails_for_want_of_a_route_starts_no_lookup() {
         "control: a datagram sent at once looks the route up"
     );
     cleanup_nodes(&mut nodes).await;
+}
+
+/// A node with an established session to a peer whose address is a name. The
+/// first send waits for that address, until the gate is notified. With the
+/// socket the peer reads.
+async fn send_that_waits() -> (Node, NodeAddr, std::sync::Arc<Notify>, std::net::UdpSocket) {
+    let transport = TransportId::new(1);
+    let (mut node, dest, _, _) = promoted_peer_with_the_far_side_session(transport);
+    let (sock, addr, far) = peer();
+    let gate = std::sync::Arc::new(Notify::new());
+    let config = UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        ..Default::default()
+    };
+    let (tx, _rx) = packet_channel(64);
+    let mut udp = UdpTransport::new(transport, None, config, tx);
+    udp.hook_resolver(resolver(Some(gate.clone()), Ok(addr)));
+    udp.start_async().await.expect("the transport starts");
+    let transports = &mut node.runtime.transports;
+    transports.insert(transport, TransportHandle::Udp(udp));
+    let name = TransportAddr::from_string(&format!("peer.invalid:{}", addr.port()));
+    let link_peer = node.get_peer_mut(&dest).expect("the peer");
+    link_peer.set_current_addr(transport, name);
+    let session = super::session::make_noise_session(node.identity(), &far);
+    let mut entry = SessionEntry::keyed(dest, session, session_at(1_000), true);
+    entry.init_mmp(&node.config().node.session_mmp);
+    node.sessions.insert(dest, entry);
+    (node, dest, gate, sock)
+}
+
+/// The event ends while a send waits for the address of the peer's name. The
+/// packet that was out is sent again too, as nobody can say how far it went.
+#[tokio::test]
+async fn packets_whose_flush_is_dropped_at_a_send_all_stay_held_and_go_with_the_next_one() {
+    let (mut node, dest, gate, sock) = send_that_waits().await;
+    for len in [10, 20, 30] {
+        node.test_hold(dest, any_key(), vec![5; len]);
+    }
+    let before = held_payloads(&node, &dest);
+
+    let mut flush = Box::pin(node.flush_pending_packets(&dest));
+    let polled = flush.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(polled.is_pending(), "precondition: the first send waits");
+    drop(flush);
+    assert_eq!(
+        held_payloads(&node, &dest),
+        before,
+        "defect: the packet that was out is lost, or what is behind it"
+    );
+
+    node.flush_pending_packets(&dest).await;
+    assert!(!node.tun_hold.holds(&dest), "defect: some stay held");
+    gate.notify_one();
+    let mut sizes = Vec::new();
+    for _ in 0..3 {
+        sizes.push(recv(&sock).await.0.len());
+    }
+    let more = sizes.windows(2).map(|two| two[1] - two[0]);
+    assert_eq!(more.collect::<Vec<_>>(), [10, 10], "defect: not in order");
+    assert!(empty(&sock), "defect: the dropped send went out too");
+    stop_all(&mut node).await;
 }

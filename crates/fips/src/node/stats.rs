@@ -108,15 +108,12 @@ pub struct SessionStats {
     /// being set up, but unauthenticated half-open setups already hold their
     /// share of the table.
     pub half_open_full: u64,
-    /// A TUN packet to a new destination was dropped because
-    /// `node.session.pending_max_destinations` destinations already have
-    /// packets held. A sustained rate means something is holding the table
-    /// full, and first packets to new destinations are being lost.
-    pub pending_destinations_full: u64,
 }
 
 impl SessionStats {
-    pub fn snapshot(&self) -> SessionStatsSnapshot {
+    /// These counters with `pending_destinations_full`, which the packets held
+    /// for a session count themselves.
+    pub fn snapshot(&self, pending_destinations_full: u64) -> SessionStatsSnapshot {
         SessionStatsSnapshot {
             unknown_session: self.unknown_session,
             bad_state: self.bad_state,
@@ -135,7 +132,7 @@ impl SessionStats {
             setup_rate_limited: self.setup_rate_limited,
             table_full: self.table_full,
             half_open_full: self.half_open_full,
-            pending_destinations_full: self.pending_destinations_full,
+            pending_destinations_full,
         }
     }
 
@@ -153,7 +150,6 @@ impl SessionStats {
             SessionReject::SetupRateLimited => self.setup_rate_limited += 1,
             SessionReject::TableFull => self.table_full += 1,
             SessionReject::HalfOpenFull => self.half_open_full += 1,
-            SessionReject::PendingDestinationsFull => self.pending_destinations_full += 1,
         }
     }
 }
@@ -567,6 +563,10 @@ pub struct SessionStatsSnapshot {
     pub setup_rate_limited: u64,
     pub table_full: u64,
     pub half_open_full: u64,
+    /// A TUN packet to a new destination was dropped because
+    /// `node.session.pending_max_destinations` destinations already have
+    /// packets held. A sustained rate means something is holding the table
+    /// full, and first packets to new destinations are being lost.
     pub pending_destinations_full: u64,
 }
 
@@ -747,7 +747,7 @@ mod tests {
         stats.rekey_armed = 7;
         stats.rekey_expired = 3;
         stats.pending_replaced = 2;
-        let snap = stats.snapshot();
+        let snap = stats.snapshot(0);
         assert_eq!(snap.rekey_tiebreak, 1);
         assert_eq!(snap.rekey_held, 1);
         assert_eq!(snap.rekey_armed, 7);
@@ -761,7 +761,7 @@ mod tests {
         stats.record_reject(SessionReject::AddrMismatch);
         stats.record_reject(SessionReject::RekeyKeyMismatch);
         stats.record_reject(SessionReject::RekeyKeyMismatch);
-        let snap = stats.snapshot();
+        let snap = stats.snapshot(0);
         assert_eq!(snap.addr_mismatch, 1);
         assert_eq!(snap.rekey_key_mismatch, 2);
     }

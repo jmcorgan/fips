@@ -1,10 +1,8 @@
 //! Tests for the pure FSP session decision core.
 
-use crate::proto::fsp::core::{Fsp, FspAction, push_bounded_pending};
+use crate::proto::fsp::core::{Fsp, FspAction};
 use crate::testutil::make_node_addr;
-use alloc::collections::VecDeque;
 use alloc::vec;
-use alloc::vec::Vec;
 
 // ===== coords emit-policy =====
 
@@ -57,15 +55,4 @@ fn plan_path_broken_demotes_a_verified_entry_at_quorum_then_looks_it_up() {
             FspAction::InitiateLookup { dest },
         ]
     );
-}
-
-#[test]
-fn push_bounded_pending_drops_oldest_at_capacity() {
-    let mut q: VecDeque<Vec<u8>> = VecDeque::new();
-    push_bounded_pending(&mut q, vec![1], 2);
-    push_bounded_pending(&mut q, vec![2], 2);
-    push_bounded_pending(&mut q, vec![3], 2); // drops [1]
-    assert_eq!(q.len(), 2);
-    assert_eq!(q.front(), Some(&vec![2]));
-    assert_eq!(q.back(), Some(&vec![3]));
 }

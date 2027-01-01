@@ -2173,9 +2173,9 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
         baseline_initiated + 3,
         "the final-timeout step must NOT make a request"
     );
-    // Queued packet was drained from pending_tun_packets.
+    // Queued packet was drained from the hold.
     assert!(
-        !node.pending_tun_packets.contains_key(&target_addr),
+        !node.tun_hold.holds(&target_addr),
         "queued packets for the unreachable target must be drained"
     );
 
@@ -2973,7 +2973,7 @@ async fn inside_the_hold_a_bloom_miss_packet_is_held_and_the_tick_releases_it_wi
     );
     assert_no_route(&answers[0]);
     assert_eq!(node.pending_tun_destinations(), 0);
-    assert!(node.pending_tun_since.is_empty());
+    assert!(node.tun_hold.ages().len() == 0);
 }
 
 #[tokio::test]
@@ -3011,7 +3011,7 @@ async fn a_packet_answered_after_the_hold_also_answers_the_packets_held_for_its_
     for answer in &answers {
         assert_no_route(answer);
     }
-    assert!(node.pending_tun_since.is_empty(), "no stamp may be left");
+    assert!(node.tun_hold.ages().len() == 0, "no stamp may be left");
 }
 
 #[tokio::test]
@@ -3103,7 +3103,7 @@ async fn a_held_destination_older_than_the_lookup_schedule_plus_handshake_timeou
         initiated + 1,
         "precondition: a lookup was sent"
     );
-    let stamp = node.pending_tun_since[&dest].since;
+    let stamp = node.held_since(&dest).unwrap();
     let max_age = node.pending_tun_max_age();
     let second = std::time::Duration::from_secs(1);
 
@@ -3132,7 +3132,7 @@ async fn a_destination_first_held_inside_the_hold_whose_lookup_starts_later_is_a
     assert!(node.routing_hold_active(crate::time::mono_now()));
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     node.backdate_held_for_test(&dest, backdate);
-    let first = node.pending_tun_since[&dest].since;
+    let first = node.held_since(&dest).unwrap();
     set_peer_filter(&mut node, &peer, &[dest], 2);
     let initiated = node.metrics().lookup.req_initiated.get();
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
@@ -3141,7 +3141,7 @@ async fn a_destination_first_held_inside_the_hold_whose_lookup_starts_later_is_a
         initiated + 1,
         "precondition: the retransmit sent a lookup"
     );
-    let stamp = node.pending_tun_since[&dest].since;
+    let stamp = node.held_since(&dest).unwrap();
     assert!(
         stamp >= first + backdate - second,
         "the lookup start must restamp the destination"
@@ -3157,7 +3157,7 @@ async fn a_destination_first_held_inside_the_hold_whose_lookup_starts_later_is_a
     assert!(node.routing_hold_active(crate::time::mono_now()));
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     node.backdate_held_for_test(&dest, backdate);
-    let first = node.pending_tun_since[&dest].since;
+    let first = node.held_since(&dest).unwrap();
     node.lookups
         .in_flight_mut()
         .insert(dest, crate::proto::lookup::PendingLookup::new(route_now()));
@@ -3168,7 +3168,7 @@ async fn a_destination_first_held_inside_the_hold_whose_lookup_starts_later_is_a
         deduplicated + 1,
         "precondition: the retransmit rode the pending lookup"
     );
-    let stamp = node.pending_tun_since[&dest].since;
+    let stamp = node.held_since(&dest).unwrap();
     assert!(
         stamp >= first + backdate - second,
         "riding another caller's lookup must restamp the destination"
@@ -3247,14 +3247,14 @@ async fn a_stale_first_held_stamp_left_by_a_removal_site_that_does_not_clear_it_
         "precondition: the final timeout removed the queue"
     );
     assert_eq!(
-        node.pending_tun_since.len(),
+        node.tun_hold.ages().len(),
         1,
         "precondition: the final timeout left the stamp"
     );
 
     node.check_timeouts().await;
     assert!(
-        node.pending_tun_since.is_empty(),
+        node.tun_hold.ages().len() == 0,
         "the tick must drop a stamp whose queue is gone"
     );
 }
@@ -3270,7 +3270,7 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
     leave_hold(&mut node);
     let cap = node.config().node.session.pending_max_destinations;
     let deduplicated = node.metrics().lookup.req_deduplicated.get();
-    let refusals = node.stats().session.pending_destinations_full;
+    let refusals = node.tun_hold.refused();
 
     let mut held = Vec::with_capacity(cap);
     for _ in 0..cap {
@@ -3293,18 +3293,25 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
         drain_tun(&rx).is_empty(),
         "a refused packet is not answered"
     );
-    assert!(!node.pending_tun_packets.contains_key(&late), "nor held");
+    assert!(!node.tun_hold.holds(&late), "nor held");
     assert_eq!(
         node.metrics().lookup.req_deduplicated.get(),
         deduplicated + cap as u64 + 1,
         "control: every packet reached the held table behind its lookup"
     );
     assert_eq!(
-        node.stats().session.pending_destinations_full,
+        node.tun_hold.refused(),
         refusals + 1,
         "the refusal must be counted"
     );
-    assert_eq!(node.pending_tun_since.len(), cap, "no stamp for a refusal");
+    node.record_stats_history();
+    let shown = node.runtime.published.stats().load();
+    assert_eq!(
+        shown.session.pending_destinations_full,
+        node.tun_hold.refused(),
+        "defect: the published session counters leave it out"
+    );
+    assert_eq!(node.tun_hold.ages().len(), cap, "no stamp for a refusal");
 
     // One destination's lookup ends; the tick releases it.
     node.lookups.in_flight_mut().remove(&held[0]);
@@ -3321,7 +3328,7 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
     node.handle_tun_outbound(tun_packet(&node, &late)).await;
     assert!(drain_tun(&rx).is_empty());
     assert!(
-        node.pending_tun_packets.contains_key(&late),
+        node.tun_hold.holds(&late),
         "the retransmit is held once a slot frees"
     );
 }
@@ -3415,14 +3422,14 @@ async fn retransmits_riding_a_lookup_frozen_by_a_backward_clock_step_do_not_keep
     // it sees is exactly the steps backdated since, however long the runner
     // takes between the send and the release.
     let step = node.pending_tun_max_age() - std::time::Duration::from_secs(1);
-    let mut stamped = Some(node.pending_tun_since[&dest].since);
+    let mut stamped = Some(node.held_since(&dest).unwrap());
     let mut rounds = Vec::new();
     for _ in 0..6 {
         node.backdate_held_for_test(&dest, step);
         node.handle_tun_outbound(tun_packet(&node, &dest)).await;
-        let at = *stamped.get_or_insert_with(|| node.pending_tun_since[&dest].since);
+        let at = *stamped.get_or_insert_with(|| node.held_since(&dest).unwrap());
         node.release_stranded_tun_packets(at);
-        if !node.pending_tun_since.contains_key(&dest) {
+        if node.held_since(&dest).is_none() {
             stamped = None;
         }
         node.check_pending_lookups(route_now()).await;

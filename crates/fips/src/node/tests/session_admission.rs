@@ -290,8 +290,7 @@ async fn a_lookup_answer_opens_the_session_a_held_packet_waits_for_while_the_hal
     let dest = *nodes[3].node.node_addr();
     send_ipv6(&mut nodes, 1, 3).await;
     assert!(
-        nodes[1].node.pending_tun_packets.contains_key(&dest)
-            && !nodes[1].node.sessions.contains_key(&dest),
+        nodes[1].node.tun_hold.holds(&dest) && !nodes[1].node.sessions.contains_key(&dest),
         "precondition: the packet waits for a lookup, with no session open"
     );
 

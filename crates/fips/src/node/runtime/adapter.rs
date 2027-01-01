@@ -11,7 +11,8 @@ use tokio::sync::mpsc;
 
 use super::{Kept, or_idle};
 use crate::ipv6tun::lifecycle::Handles;
-use crate::ipv6tun::link::{Datagram, DatagramRx, FromMesh, HostLink, Learned, LearnedRx};
+use crate::ipv6tun::link::{Datagram, DatagramRx, FromMesh, HostLink, Learned, LearnedRx, PeerKey};
+use crate::ipv6tun::outbound;
 use crate::node::handlers::host_link::NodeMtuFeed;
 
 /// The IPv6 adapter's handles and the node's side of the link to it.
@@ -53,6 +54,17 @@ pub(in crate::node) struct Taken {
     /// The keys the adapter's DNS responder learned; idle as the datagrams
     /// are.
     pub(in crate::node) learned: Kept<Learned>,
+}
+
+/// How a datagram fits the path to its destination.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::node) enum Fitted {
+    /// As it is.
+    Whole,
+    /// As these pieces, in order.
+    Pieces(Vec<Vec<u8>>),
+    /// It does not, and the host is to be told the limit.
+    TooBig,
 }
 
 impl From<KeyNews> for FromMesh {
@@ -159,6 +171,33 @@ impl Adapter {
                 payload_limit: limit,
             });
         }
+    }
+
+    /// How `payload`, a datagram of ours to `peer`, fits a path that carries
+    /// payloads of at most `limit` bytes: whole, or as IPv6 fragments when
+    /// `outbound::split` splits it. It stays with the caller, who holds it whole
+    /// again if a piece cannot be sent.
+    pub(in crate::node) fn fit(&self, peer: &PeerKey, payload: &[u8], limit: u16) -> Fitted {
+        if payload.len() <= usize::from(limit) {
+            return Fitted::Whole;
+        }
+        let from = self.ipv6tun.our_addr();
+        outbound::split(payload, peer, from, limit, rand::random())
+            .map_or(Fitted::TooBig, Fitted::Pieces)
+    }
+
+    /// Clamp a TCP SYN in `payload`, a datagram of ours to `peer` that was held,
+    /// again: to the smaller of `ceiling` and the path to `peer`, whose payload
+    /// limit is `path_limit` when one is known. Returns the MSS written, or
+    /// `None` when the payload is not a SYN or already fits.
+    pub(in crate::node) fn reclamp(
+        &self,
+        peer: &PeerKey,
+        payload: &mut Vec<u8>,
+        ceiling: u16,
+        path_limit: Option<u16>,
+    ) -> Option<u16> {
+        outbound::reclamp(payload, peer, self.ipv6tun.our_addr(), ceiling, path_limit)
     }
 
     /// Whether the node holds its end of the link.

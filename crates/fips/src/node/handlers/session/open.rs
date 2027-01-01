@@ -1,9 +1,9 @@
 //! Opening a session from this end, now or once a lookup has found the route.
 
-use super::hold::Restamp;
 use crate::node::session::SessionEntry;
 use crate::node::{Node, NodeError};
 use fips_core::identity::NodeAddr;
+use fips_core::node::hold::tun::After;
 use fips_core::proto::rekey::Output;
 use secp256k1::PublicKey;
 
@@ -138,16 +138,7 @@ impl Node {
             .get(&dest_addr)
             .is_some_and(|existing| existing.is_established())
         {
-            if let Some(unsent) = self.send_held(&dest_addr).await {
-                self.pending_tun_since.remove(&dest_addr);
-                debug!(
-                    dest = %self.peer_display_name(&dest_addr),
-                    released = unsent.len(),
-                    reason = "send-failed-after-lookup",
-                    "Held TUN packets still unsent after discovery, answering no route"
-                );
-                self.refuse(unsent.no_route());
-            }
+            self.flush_held(&dest_addr, After::Lookup).await;
             return;
         }
 
@@ -175,7 +166,8 @@ impl Node {
 
         match self.initiate_session(dest_addr, dest_pubkey).await {
             Ok(()) => {
-                self.restamp_held(&dest_addr, Restamp::SessionStarted);
+                let now = crate::time::mono_now().into();
+                self.tun_hold.session_started(&dest_addr, now);
                 debug!(dest = %self.peer_display_name(&dest_addr), "Session initiated after discovery");
             }
             Err(e) => {

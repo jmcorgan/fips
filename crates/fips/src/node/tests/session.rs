@@ -3556,7 +3556,7 @@ async fn hold_a_bloom_miss_for_c_and_backdate_it(
     assert_eq!(nodes[0].node.pending_tun_total_packets(), 1);
     assert!(nodes[0].node.get_session(&c).is_none());
     nodes[0].node.backdate_held_for_test(&c, by);
-    nodes[0].node.pending_tun_since[&c].since
+    nodes[0].node.held_since(&c).unwrap()
 }
 
 #[tokio::test]
@@ -3592,7 +3592,7 @@ async fn a_destination_held_inside_the_hold_whose_session_starts_on_a_retransmit
         "precondition: no lookup was sent, so only the session start can restamp"
     );
 
-    let stamp = nodes[0].node.pending_tun_since[&c].since;
+    let stamp = nodes[0].node.held_since(&c).unwrap();
     assert!(
         stamp >= first + backdate - second,
         "the session start must restamp the destination"
@@ -3631,7 +3631,7 @@ async fn a_destination_held_inside_the_hold_whose_session_starts_after_its_looku
         "precondition: the retry started a session"
     );
 
-    let stamp = nodes[0].node.pending_tun_since[&c].since;
+    let stamp = nodes[0].node.held_since(&c).unwrap();
     assert!(
         stamp >= first + backdate - second,
         "the session start must restamp the destination"
@@ -3829,7 +3829,7 @@ fn test_purge_idle_sessions_cleans_pending_packets() {
         crate::ipv6tun::link::PeerKey::from_xonly(&remote.pubkey()),
         vec![1, 2, 3],
     );
-    assert!(node.pending_tun_packets.contains_key(&remote_addr));
+    assert!(node.tun_hold.holds(&remote_addr));
 
     // Purge after idle timeout
     let now_ms = 1000 + 92_000;
@@ -3837,7 +3837,7 @@ fn test_purge_idle_sessions_cleans_pending_packets() {
 
     assert_eq!(node.session_count(), 0);
     assert!(
-        !node.pending_tun_packets.contains_key(&remote_addr),
+        !node.tun_hold.holds(&remote_addr),
         "Pending packets should be cleaned up with idle session"
     );
 }
@@ -12594,10 +12594,11 @@ async fn a_1280_byte_packet_held_behind_discovery_is_fragmented_when_the_session
     nodes[0].node.handle_tun_outbound(udp.clone()).await;
     let held: Vec<Vec<u8>> = nodes[0]
         .node
-        .pending_tun_packets
-        .get(&c_addr)
-        .map(|q| q.payloads.iter().cloned().collect())
-        .unwrap_or_default();
+        .tun_hold
+        .iter()
+        .filter(|(dest, _)| **dest == c_addr)
+        .flat_map(|(_, held)| held.payloads.iter().cloned())
+        .collect();
     assert_eq!(
         held,
         vec![crate::ipv6tun::ipv6_shim::compress_ipv6(&udp).unwrap()],

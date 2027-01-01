@@ -22,6 +22,37 @@ fn linked() -> (Adapter, MeshLink) {
     (adapter, mesh)
 }
 
+/// A datagram fits whole up to the limit itself. Over it, one that rebuilds to
+/// an IPv6 packet of ours is cut to pieces that each fit, and any other is too
+/// big. A drawn identification is in each piece, so the pieces are compared by
+/// their sizes.
+#[test]
+fn a_datagram_fits_whole_or_in_pieces_or_not_at_all() {
+    let (adapter, peer) = (adapter(), any_key());
+    let mut packet = vec![0u8; 640];
+    packet[0] = 0x60;
+    packet[4..6].copy_from_slice(&600u16.to_be_bytes());
+    packet[6..8].copy_from_slice(&[17, 64]);
+    packet[8..24].copy_from_slice(&adapter.ipv6tun().our_addr().octets());
+    packet[24..40].copy_from_slice(peer.address().as_bytes());
+    let payload = crate::ipv6tun::ipv6_shim::compress_ipv6(&packet).expect("an IPv6 packet");
+    let len = u16::try_from(payload.len()).expect("it is short");
+
+    assert_eq!(adapter.fit(&peer, &payload, len), Fitted::Whole);
+    let Fitted::Pieces(pieces) = adapter.fit(&peer, &payload, len - 1) else {
+        panic!("defect: a packet over the limit is not cut");
+    };
+    assert!(
+        pieces.len() > 1 && pieces.iter().all(|piece| piece.len() < usize::from(len)),
+        "defect: a piece is over the limit"
+    );
+    assert_eq!(
+        adapter.fit(&peer, &[1; 200], 199),
+        Fitted::TooBig,
+        "defect: what is no packet of ours is cut"
+    );
+}
+
 #[test]
 fn an_attach_leaves_both_receivers_to_be_taken_once_and_the_link_open() {
     let mut fresh = adapter();

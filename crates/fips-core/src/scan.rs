@@ -26,9 +26,10 @@ pub struct Owner {
     /// Its type, as the struct is declared.
     pub name: &'static str,
     /// The type of its effects, as fips-mesh's work queue names it, or `None`
-    /// if it asks for nothing through the queue. Such an owner returns what
-    /// there is to tell another part, and whoever called it tells it at once:
-    /// telling is not waited for and has no answer.
+    /// if it asks for nothing through the queue. What such an owner returns is
+    /// carried out at once by whoever called it. It is something to tell another
+    /// part, which is not waited for and has no answer, or, on the path of a
+    /// packet, a flush whose sends are each answered by a call to the owner.
     pub effects: Option<&'static str>,
     /// Every field of it, with what holds the field.
     pub fields: &'static [(&'static str, Held)],
@@ -44,6 +45,7 @@ pub enum Held {
     Exempt(&'static str),
 }
 
+const HELD: Held = Held::Exempt("held for the destination's next session, which a removal keeps");
 const BUDGET: Held =
     Held::Exempt("a rate budget that refills on its own clock; no change to a peer clears it");
 const LATCH: Held = Held::Exempt("a node-wide log latch");
@@ -72,6 +74,22 @@ pub const OWNERS: &[Owner] = &[
             ("sign_limiter", BUDGET),
             ("backoff_bound_log", LATCH),
             ("forward_bound_log", LATCH),
+        ],
+    },
+    Owner {
+        dir: "node/hold",
+        file: "tun.rs",
+        name: "TunHold<I>",
+        effects: None,
+        fields: &[
+            ("queues", HELD),
+            ("ages", HELD),
+            (
+                "routing",
+                Held::Exempt("since when the node has had any peer, not which"),
+            ),
+            ("bound_log", LATCH),
+            ("refused", Held::Exempt("a node-wide count of refusals")),
         ],
     },
     Owner {

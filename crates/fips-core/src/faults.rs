@@ -894,6 +894,14 @@ faults! {
     /// A tick observes every probe before it acts on any, so a probe does
     /// not see what the one stepped before it did.
     ProbesObservedFirst,
+    /// The purge of an idle session answers the host's packets held for its
+    /// destination, as the end of a lookup does.
+    IdlePurgeAnswersHeld,
+    /// A flush of held IPv6 datagrams goes on past the piece that was refused.
+    HeldPiecesGoOn,
+    /// A flush behind an answered lookup whose send fails looks for the route
+    /// again, as one behind an established session does.
+    AnsweredFlushSeeks,
 }
 
 impl Fault {

@@ -46,6 +46,9 @@ a user of the `fips` library names as `fips_core::...` or
   destinations by and what the IPv6 adapter is told of them;
 - the path MTU of each destination (`node::path_mtus`), generic over the
   instant type: which of the values the node learns stays, and when it goes;
+- what the node holds for a destination until its session opens
+  (`node::hold`), generic over the instant type: how much, for how long, and
+  whether the host is answered;
 - the rate limiters (`node::rate_limit`) and the stats history
   (`node::stats_history`), generic over `time::Clock`, with crate-private
   aliases over fips-mesh's `HostClock` in its `node::rate_limit` and

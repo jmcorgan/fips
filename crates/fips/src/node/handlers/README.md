@@ -156,15 +156,14 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   resends (`drive_peer_timers`), the drop of adopted NAT traversal
   transports nothing is on, the release of TUN packets nothing is
   still working to deliver, the idle session purge, and the expiry of
-  path MTU entries nothing else releases. Its `stranded_tests` module is
-  inline.
+  path MTU entries nothing else releases.
 
 The tests for these handlers are in `../tests/`, largely one file per
 subject (`handshake.rs`, `session.rs`, `lookup_echo.rs`, `discovery.rs`,
 `host_link.rs`, `probe.rs`, `path_*.rs`, `rekey_*.rs`, `roam_*.rs`,
 `heartbeat.rs`, `netmon.rs` and others), and those of `session/`'s own files
-in `session/tests/`. Two files still carry a small inline test module:
-`mmp.rs` and `timeout.rs`.
+in `session/tests/`. One file still carries a small inline test module:
+`mmp.rs`.
 
 ## Rules for this level
 

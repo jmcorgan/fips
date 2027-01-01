@@ -229,7 +229,8 @@ it holds the node to. In outline:
   held behind a lost route or a session in setup, their release, what is left
   of it when a send fails, and their end with an idle session),
   `held_native.rs` (what a flush of held native datagrams does when one of its
-  sends fails) and `native_mtu.rs` (the native API's payload bound against a
+  sends fails, and what one of the host's packets does when its event is dropped
+  while a send is out) and `native_mtu.rs` (the native API's payload bound against a
   session's path MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,

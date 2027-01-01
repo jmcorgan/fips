@@ -43,8 +43,6 @@ mod signals;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::node) use hold::{HeldStamp, HeldTun, RoutingHold};
-
 use crate::node::Node;
 use crate::node::session::{SessionClock, SessionInstant, session_params};
 use crate::proto::fsp::wire::{

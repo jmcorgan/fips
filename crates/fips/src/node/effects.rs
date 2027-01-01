@@ -10,6 +10,7 @@ use super::probes::{ProbeAnswer, ProbeEffect};
 use super::work::{Effect, Plain, Shell, Work};
 use crate::proto::lookup;
 use crate::time::HostInstant;
+use fips_core::node::hold::tun::{Flush, Left};
 use fips_core::node::identities::KeyNews;
 use fips_core::node::path_mtus::Publish;
 
@@ -45,12 +46,15 @@ pub(in crate::node) enum Answer {
     Probe(ProbeAnswer),
 }
 
-// What an owner has the adapter told is carried in place, not through the
-// queue, and is plain data all the same.
+// What an owner has the adapter told, and a flush of the IPv6 adapter's
+// datagrams, are carried out in place, not through the queue, and are plain data
+// all the same.
 const _: () = {
     const fn plain<T: Plain>() {}
     plain::<KeyNews>();
     plain::<Publish>();
+    plain::<Flush>();
+    plain::<Left>();
 };
 
 impl Effect for NodeEffect {

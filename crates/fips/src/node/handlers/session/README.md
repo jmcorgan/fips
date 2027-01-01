@@ -16,6 +16,8 @@ session opens. The module is `node::handlers::session`.
   rekey machine (`fips_core::proto::rekey`), which its `SessionEntry`
   (`../../session/`) owns. The outputs of a step are carried out in
   `../rekey.rs`.
+  What is held for a destination, and for how long, is held and decided by
+  `TunHold`.
 - **What it sends through.** `send_session_datagram` routes and hands the
   datagram to the link (`send_encrypted_link_message` in `../../mod.rs`), or a
   worker seals both layers (`../../encrypt_worker.rs`).
@@ -40,10 +42,13 @@ session opens. The module is `node::handlers::session`.
 - `send.rs`: application data, piggybacked coordinates and warmups, on a worker
   or in line; the shim port (256) the IPv6 adapter uses; session messages; and
   the datagram each goes out in.
-- `hold.rs`: the adapter's outbound packets: sent, held in the queue of their
-  destination while it is looked up or its session opens, flushed in order, or
-  answered. The routing hold and the age of a held destination are here, and so
-  is the payload limit a flush sends at (`dest_limit`).
+- `hold.rs`: the adapter's outbound packets: sent, held while their destination
+  is looked up or its session opens, flushed in order, or answered, as the core's
+  `TunHold` (`fips_core::node::hold::tun`) decides. A flush is on the path of
+  nearly every packet while a link's send queue is full, so it does not go through
+  the work queue: `send_held` asks `TunHold` after each send. The payload limit a
+  flush sends at is here (`dest_limit`); how a packet fits it is asked of
+  `../../runtime/adapter.rs`.
 - `tests/`: this directory's own tests. The tests of what these handlers do on
   a node are in `../../tests/`.
 

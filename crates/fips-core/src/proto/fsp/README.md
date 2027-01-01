@@ -1,12 +1,12 @@
 # crates/fips-core/src/proto/fsp
 
 The FIPS Session Protocol: end-to-end sessions between two nodes over
-any number of hops. This module holds the session wire codec, the
-stateless coordinate decisions and the transforms applied to session
-data, and in `rekey/` the session's profile of the shared rekey machine.
-The fips-mesh crate's `node::session` keeps the session table, and each
-session's first handshake and keys live in a rekey machine on that
-profile; outside `rekey/` this module has no cryptography.
+any number of hops. This module holds the session wire codec, two
+stateless decisions about a destination's coordinates, and in `rekey/`
+the session's profile of the shared rekey machine. The fips-mesh crate's
+`node::session` keeps the session table, and each session's first
+handshake and keys live in a rekey machine on that profile; outside
+`rekey/` this module has no cryptography.
 
 ## Files
 
@@ -16,9 +16,10 @@ profile; outside `rekey/` this module has no cryptography.
   steps them, but their shape may still change, so they are outside the
   crate's semver promise. `wire` and its re-exports, `SessionFlags`
   among them, are documented.
-- `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: the
-  coordinate reactions and the bounded queue transform. The path MTU of a
-  destination is `node::path_mtus`'s. Marking a delivered IPv6 packet
+- `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: what to do on
+  a `CoordsRequired` and on a `PathBroken`, and nothing else. The path MTU
+  of a destination is `node::path_mtus`'s, and the bounded queue of what
+  waits for its session is `node::hold`'s. Marking a delivered IPv6 packet
   Congestion Experienced is the IPv6 adapter's, in fips-mesh's
   `ipv6tun::inbound`. The first handshake, with its resends and the
   decision between crossing handshakes, and every rekey, with its handshake

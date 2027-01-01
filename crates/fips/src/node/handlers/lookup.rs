@@ -262,7 +262,7 @@ impl Node {
     /// `find_next_hop` should succeed. Native datagrams are held in their own
     /// queue, and nothing else re-initiates for them.
     async fn retry_held(&mut self, target: NodeAddr) {
-        let packets = self.pending_tun_packets.get(&target).map(|q| q.len());
+        let packets = self.tun_hold.count(&target);
         let native = self.pending_native.get(&target).map(|q| q.len());
         if packets.is_some() || native.is_some() {
             debug!(
@@ -508,8 +508,8 @@ impl Node {
     /// Answer the packets held for `target`, whose lookup ended unanswered,
     /// with ICMPv6 destination unreachable.
     fn release_unreachable(&mut self, target: &NodeAddr, failures: Option<u32>) {
-        let queued = self.pending_tun_packets.remove(target);
-        let pkt_count = queued.as_ref().map_or(0, |p| p.len());
+        let queued = self.tun_hold.forget(target);
+        let pkt_count = queued.as_ref().map_or(0, |held| held.payloads.len());
         // A local application is told only when packets were held, so that is
         // the case worth `info!`; a timeout with nothing queued is one an
         // outside sender can drive per name it keeps pending.
@@ -528,9 +528,7 @@ impl Node {
                 "Discovery lookup timed out, destination unreachable"
             );
         }
-        if let Some(held) = queued {
-            self.answer_held(held);
-        }
+        self.answer_held(queued);
     }
 
     /// Send one request for `target` whatever is pending or failed, and

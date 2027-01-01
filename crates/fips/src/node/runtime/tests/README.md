@@ -14,7 +14,7 @@ so it keeps access to the source file's private items.
 - `adapter.rs`: tests for `../adapter.rs`. The ends an attach made are held and
   each receiver taken once, as is that of a TUN the embedder owns; an unlink closes the link in both directions; and
   the payload limit is pushed once for each change, and only recorded while
-  there is no link.
+  there is no link. A datagram fits a limit whole, in pieces, or not at all.
 - `adopted.rs`: tests for `../adopted.rs`. A datagram of an unknown version names
   the traversed peer only from the traversed address and before a link to it; a
   link once noted keeps the refusal after it drops; a transport that nothing is

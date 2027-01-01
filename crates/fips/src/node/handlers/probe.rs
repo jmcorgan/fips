@@ -233,7 +233,7 @@ impl Node {
     /// as at every other session close: an entry the session tightened
     /// carries no deadline, so nothing else would release it.
     ///
-    /// `pending_tun_packets` is deliberately untouched: the idle-purge path
+    /// `tun_hold` is deliberately untouched: the idle-purge path
     /// removes it because it runs after the idle timeout, but here the map can
     /// only hold real user packets queued while the session was `Initiating`.
     /// The probe queues none, so it has none to remove.

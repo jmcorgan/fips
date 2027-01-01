@@ -45,7 +45,8 @@ fn link_wire_len(encoded_len: usize) -> usize {
 #[cfg(unix)]
 struct PipelinedSend<'a> {
     dest_addr: &'a NodeAddr,
-    payload: &'a [u8],
+    /// The size of the application's data, without the port header.
+    bytes: usize,
     now: SessionInstant,
     fsp_flags: u8,
     /// The DataPacket body, port header included, before the inner header.
@@ -71,7 +72,19 @@ impl Node {
         dst_port: u16,
         payload: &[u8],
     ) -> Result<(), NodeError> {
+        self.send_body(dest_addr, port_body(src_port, dst_port, payload))
+            .await
+    }
+
+    /// Send application data as [`Self::send_session_data`] does, given its `body`
+    /// ([`port_body`]). It borrows nothing the caller's datagram is held in.
+    pub(super) async fn send_body(
+        &mut self,
+        dest_addr: &NodeAddr,
+        body: Vec<u8>,
+    ) -> Result<(), NodeError> {
         let now = Self::session_now();
+        let bytes = body.len() - FSP_PORT_HEADER_SIZE;
 
         // First borrow: read session metadata (NLL releases before coord decision)
         let entry = self
@@ -88,12 +101,6 @@ impl Node {
                 reason: "session not established".into(),
             });
         }
-
-        // Build port-prefixed plaintext: [src_port:2 LE][dst_port:2 LE][payload...]
-        let mut port_payload = Vec::with_capacity(FSP_PORT_HEADER_SIZE + payload.len());
-        port_payload.extend_from_slice(&src_port.to_le_bytes());
-        port_payload.extend_from_slice(&dst_port.to_le_bytes());
-        port_payload.extend_from_slice(payload);
 
         let msg_type = SessionMessageType::DataPacket.to_byte(); // 0x10
 
@@ -114,8 +121,7 @@ impl Node {
         let (include_coords, my_coords, dest_coords) = if let Some(dst) = cached_dst {
             let src = self.tree_state.my_coords().clone();
             let coords_size = coords_wire_size(&src) + coords_wire_size(&dst);
-            let total_wire =
-                FIPS_OVERHEAD as usize + FSP_PORT_HEADER_SIZE + coords_size + payload.len();
+            let total_wire = FIPS_OVERHEAD as usize + body.len() + coords_size;
             if total_wire <= self.transport_mtu() as usize {
                 (true, Some(src), Some(dst))
             } else {
@@ -150,10 +156,10 @@ impl Node {
         if self
             .try_send_session_data_pipelined(PipelinedSend {
                 dest_addr,
-                payload,
+                bytes,
                 now,
                 fsp_flags: flags,
-                body: &port_payload,
+                body: &body,
                 my_coords: my_coords.as_ref(),
                 dest_coords: dest_coords.as_ref(),
             })
@@ -174,7 +180,7 @@ impl Node {
         // Seal under the current epoch, with the 12-byte FSP header built on
         // the reserved counter as the AAD.
         let frame = entry
-            .seal_frame(now, flags, msg_type, &port_payload)
+            .seal_frame(now, flags, msg_type, &body)
             .map_err(|e| seal_error(*dest_addr, e))?;
         entry.data_sent(now, &local);
         let unsent = Unsent::Session {
@@ -201,7 +207,7 @@ impl Node {
 
         // Re-borrow after send (which borrowed &mut self)
         if let Some(entry) = self.sessions.get_mut(dest_addr) {
-            entry.record_sent(payload.len());
+            entry.record_sent(bytes);
             if let Some(mmp) = entry.mmp_mut() {
                 mmp.sender
                     .record_sent(frame.counter, frame.timestamp, frame.ciphertext.len());
@@ -467,7 +473,7 @@ impl Node {
             .record_originated(link_plaintext_len + fips_core::noise::TAG_SIZE);
 
         if let Some(entry) = self.sessions.get_mut(dest_addr) {
-            entry.record_sent(send.payload.len());
+            entry.record_sent(send.bytes);
             entry.record_sent_wire_len(wire_capacity);
             if let Some(mmp) = entry.mmp_mut() {
                 mmp.sender.record_sent(
@@ -782,6 +788,20 @@ impl Node {
     ) -> Option<crate::proto::stp::TreeCoordinate> {
         self.coord_cache.get(dest, Self::route_now()).cloned()
     }
+}
+
+/// The body of a data message: `[src_port:2 LE][dst_port:2 LE][payload...]`.
+fn port_body(src_port: u16, dst_port: u16, payload: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(FSP_PORT_HEADER_SIZE + payload.len());
+    body.extend_from_slice(&src_port.to_le_bytes());
+    body.extend_from_slice(&dst_port.to_le_bytes());
+    body.extend_from_slice(payload);
+    body
+}
+
+/// The body in which [`Node::send_shim`] sends one of the IPv6 adapter's datagrams.
+pub(super) fn shim_body(payload: &[u8]) -> Vec<u8> {
+    port_body(FSP_PORT_IPV6_SHIM, FSP_PORT_IPV6_SHIM, payload)
 }
 
 /// The send failure a refused session seal is reported as, worded as the

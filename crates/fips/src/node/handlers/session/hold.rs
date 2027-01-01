@@ -1,220 +1,29 @@
 //! The IPv6 adapter's datagrams: sent on an established session, held while
 //! one opens or its route is looked up, and flushed or answered after.
+//!
+//! What is held, until when, what a flush sends next and what becomes of the rest
+//! is decided by the core's `TunHold` (`fips_core::node::hold::tun`), and what
+//! fits a path by the node's end of the adapter ([`Adapter::fit`]). The code here
+//! gives them each event, carries out what comes of it, answers the host through
+//! the adapter, and logs. A flush does not go through the node's work queue: each
+//! of its packets, and what came of each send, goes to the hold and back by a
+//! plain call, as a session's own data does.
+//!
+//! [`Adapter::fit`]: crate::node::runtime::Adapter::fit
 
+use super::send::shim_body;
 use crate::ipv6tun::link::{PeerKey, Refusal};
 use crate::ipv6tun::mtu::mss_ceiling;
-use crate::ipv6tun::outbound;
 use crate::node::handlers::host_link::{Toward, sent_limit};
 use crate::node::path_mtu::payload_limit;
-use crate::node::reject::{RejectReason, SessionReject};
+use crate::node::runtime::Fitted;
 use crate::node::{Node, NodeError};
-use crate::proto::probe::LookupOutcomeKind;
+use crate::time::{HostInstant, mono_now};
 use fips_core::identity::NodeAddr;
+use fips_core::node::hold::HoldLimits;
+use fips_core::node::hold::tun::{After, Flush, Full, HeldTun, Left, Sought, Unopened, Unsent};
 use secp256k1::PublicKey;
-
-/// How long after the node goes from no peers to at least one that a TUN
-/// packet to a destination no lookup is running for (no tree peer's filter
-/// reaches it, or its backoff window is open; see `held_fate`) is still held
-/// rather than answered with ICMPv6 no-route.
-///
-/// A node's filters reach it only once its links complete their handshakes
-/// (resends at 1, 2, 4, 8 and 16 s within the 30 s `handshake_timeout_secs`),
-/// and each hop then forwards a changed filter after a 500 ms debounce
-/// (`node.bloom.update_debounce_ms`), so 30 s after the first link comes up
-/// covers the rest of the first links and a few hops of propagation behind
-/// them. The value has no measured basis. The cost: inside the hold a sender
-/// behind a gateway can fill the held-destination table, which the age bound
-/// then releases.
-const BLOOM_CONVERGENCE_HOLD: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Whether routing information may still be arriving: the node has no peers,
-/// or gained its first one less than [`BLOOM_CONVERGENCE_HOLD`] ago.
-///
-/// Sans-IO: the caller reports the peer table and the time.
-#[derive(Default)]
-pub(in crate::node) struct RoutingHold {
-    /// When the node was first seen with peers after having none.
-    peers_since: Option<std::time::Instant>,
-}
-
-impl RoutingHold {
-    /// Note whether the node has peers at `now`. Going from none to some
-    /// starts the hold; having none clears the start, so the next peer
-    /// re-arms it.
-    pub(in crate::node) fn observe(&mut self, has_peers: bool, now: std::time::Instant) {
-        if !has_peers {
-            self.peers_since = None;
-        } else if self.peers_since.is_none() {
-            self.peers_since = Some(now);
-        }
-    }
-
-    /// Whether the hold applies at `now`.
-    pub(in crate::node) fn active(&self, now: std::time::Instant) -> bool {
-        match self.peers_since {
-            None => true,
-            Some(since) => now.saturating_duration_since(since) < BLOOM_CONVERGENCE_HOLD,
-        }
-    }
-
-    /// Move the start of the hold back by `by`, so a test can stand outside
-    /// it without waiting.
-    #[cfg(test)]
-    pub(in crate::node) fn backdate(&mut self, by: std::time::Duration) {
-        if let Some(since) = self.peers_since.as_mut() {
-            *since = since
-                .checked_sub(by)
-                .expect("host uptime exceeds the backdate");
-        }
-    }
-}
-
-/// What to do with a TUN packet whose destination has no session, given what
-/// the lookup gate decided.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum HeldFate {
-    /// Hold it: a lookup is pending, or routing may still be converging.
-    Hold,
-    /// Answer it with ICMPv6 no-route: nothing is working to reach it.
-    Answer,
-    /// Drop it unanswered: the destination is a direct peer or has a next
-    /// hop, so the session setup failed on the link rather than for want of
-    /// a route, and a retransmit retries it.
-    Discard,
-}
-
-/// Decide a held packet's fate from the lookup outcome.
-///
-/// `Sent` and `Deduplicated` mean a lookup is pending and its timeout
-/// releases the packets. The others mean no lookup is running: they are held
-/// only while the routing hold applies, since the filter or tree that would
-/// reach the target may still be arriving. `Suppressed` is held inside the
-/// hold because, with backoff enabled, the first packet's bloom miss records
-/// a failure and its retransmit is then suppressed.
-///
-/// `routed` says the destination is a direct peer or has a next hop, so the
-/// session setup failed on its send, not for want of a route. A tree-only
-/// lookup cannot vouch for a non-tree neighbour or a destination reached by
-/// tree coordinates, so outside the hold such a packet is dropped rather
-/// than answered: the failure may pass, and the next retransmit retries.
-fn held_fate(kind: LookupOutcomeKind, in_hold: bool, routed: bool) -> HeldFate {
-    match kind {
-        LookupOutcomeKind::Sent | LookupOutcomeKind::Deduplicated => HeldFate::Hold,
-        LookupOutcomeKind::BloomMiss
-        | LookupOutcomeKind::ZeroFanout
-        | LookupOutcomeKind::Suppressed => {
-            if in_hold {
-                HeldFate::Hold
-            } else if routed {
-                HeldFate::Discard
-            } else {
-                HeldFate::Answer
-            }
-        }
-    }
-}
-
-/// When a held destination's age started, read by the held-packet backstop.
-#[derive(Copy, Clone, Debug)]
-pub(in crate::node) struct HeldStamp {
-    /// When the destination was first held, or when the latest lookup or
-    /// session that can settle it started.
-    pub(in crate::node) since: std::time::Instant,
-    /// Whether a lookup has already restarted the age since the destination
-    /// was first held. A packet riding a pending lookup restarts it only when
-    /// this is unset, so a stream of such packets cannot keep the destination
-    /// young while that lookup is stalled.
-    pub(in crate::node) lookup_stamped: bool,
-}
-
-impl HeldStamp {
-    /// A stamp for a destination first held at `now`.
-    pub(in crate::node) fn new(now: std::time::Instant) -> Self {
-        Self {
-            since: now,
-            lookup_stamped: false,
-        }
-    }
-
-    /// Restart the age at `now` because `cause` started work that can settle
-    /// the destination.
-    ///
-    /// Riding a pending lookup restarts it only once per held destination:
-    /// the lookup started before the packet, so a later packet riding it adds
-    /// no new work, and restarting on each one would let a stream of packets
-    /// hold the destination for as long as the lookup is stalled.
-    fn restart(&mut self, cause: Restamp, now: std::time::Instant) {
-        match cause {
-            Restamp::LookupRidden if self.lookup_stamped => {}
-            Restamp::LookupSent | Restamp::LookupRidden => {
-                self.since = now;
-                self.lookup_stamped = true;
-            }
-            Restamp::SessionStarted => self.since = now,
-        }
-    }
-}
-
-/// What started the work that restarts a held destination's age.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(super) enum Restamp {
-    /// This node sent a lookup for the destination.
-    LookupSent,
-    /// The packet rode a lookup already pending for the destination.
-    LookupRidden,
-    /// A session to the destination was started.
-    SessionStarted,
-}
-
-/// The IPv6 adapter's datagrams held for one destination while its session
-/// is set up, with the key the adapter sent them to: a refusal names it, and
-/// the destination's node address does not lead back to it.
-#[derive(Debug)]
-pub(in crate::node) struct HeldTun {
-    /// The destination's key.
-    pub(in crate::node) peer: PeerKey,
-    /// The compressed datagrams, oldest first.
-    pub(in crate::node) payloads: std::collections::VecDeque<Vec<u8>>,
-}
-
-impl HeldTun {
-    /// An empty queue for `peer`.
-    pub(in crate::node) fn new(peer: PeerKey) -> Self {
-        Self {
-            peer,
-            payloads: std::collections::VecDeque::new(),
-        }
-    }
-
-    /// The number of datagrams held.
-    pub(in crate::node) fn len(&self) -> usize {
-        self.payloads.len()
-    }
-
-    /// Whether nothing is held.
-    #[allow(dead_code)]
-    pub(in crate::node) fn is_empty(&self) -> bool {
-        self.payloads.is_empty()
-    }
-
-    /// The refusal that answers every datagram held.
-    pub(super) fn no_route(self) -> Refusal {
-        Refusal::NoRoute {
-            peer: self.peer,
-            payloads: self.payloads.into(),
-        }
-    }
-}
-
-/// Whether [`Node::queue_pending_packet`] held the packet.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[must_use = "a refused packet was dropped; a caller that leaves it dropped says why"]
-pub(in crate::node) enum Held {
-    /// Queued behind the destination's other packets.
-    Queued,
-    /// Dropped: the held-destination table is full and the destination is new.
-    Refused,
-}
+use std::ops::ControlFlow;
 
 impl Node {
     /// Send one of the IPv6 adapter's datagrams to `dest_addr`, whose key is
@@ -246,8 +55,8 @@ impl Node {
             Toward::Established { path_mtu } => {
                 // Datagrams held behind a lost route go first, so the host's
                 // order holds. The queue exists, so the hold is not refused.
-                if self.pending_tun_packets.contains_key(&dest_addr) {
-                    let _ = self.queue_pending_packet(dest_addr, peer, payload);
+                if self.tun_hold.holds(&dest_addr) {
+                    self.hold_tun(dest_addr, peer, payload, mono_now().into());
                     self.flush_pending_packets(&dest_addr).await;
                     return;
                 }
@@ -257,8 +66,10 @@ impl Node {
                     .await
                 {
                     debug!(dest = %self.peer_display_name(&dest_addr), error = %e, "Failed to send TUN packet via session");
-                    let mut unsent = HeldTun::new(peer);
-                    unsent.payloads.push_back(payload);
+                    let unsent = HeldTun {
+                        peer,
+                        payloads: [payload].into(),
+                    };
                     self.hold_for_relookup(&dest_addr, unsent).await;
                 }
                 return;
@@ -276,7 +87,7 @@ impl Node {
                     self.initiate_behind_candidates(dest_addr, dest_pubkey)
                         .await;
                 }
-                let _ = self.queue_pending_packet(dest_addr, peer, payload);
+                self.hold_tun(dest_addr, peer, payload, mono_now().into());
                 return;
             }
             Toward::Absent => {}
@@ -302,17 +113,26 @@ impl Node {
         // for a retransmit to retry.
         if let Err(e) = self.initiate_session(dest_addr, dest_pubkey).await {
             debug!(dest = %self.peer_display_name(&dest_addr), error = %e, "Failed to initiate session, trying discovery");
-            let kind = self.maybe_initiate_lookup(&dest_addr).await.kind();
-            let in_hold = self.routing_hold_active(crate::time::mono_now());
+            let lookup = self.maybe_initiate_lookup(&dest_addr).await.kind();
             let routed =
                 self.peers.contains_key(&dest_addr) || self.find_next_hop(&dest_addr).is_some();
-            match held_fate(kind, in_hold, routed) {
-                HeldFate::Answer => {
-                    let released = self.release_held_tun(&dest_addr);
+            let sought = Sought {
+                lookup,
+                has_peers: !self.peers.is_empty(),
+                routed,
+            };
+            let limits = self.hold_limits();
+            let now = mono_now().into();
+            match self
+                .tun_hold
+                .unopened(dest_addr, peer, payload, sought, limits, now)
+            {
+                Unopened::Answer { released, payload } => {
+                    let count = self.answer_held(released);
                     debug!(
                         dest = %self.peer_display_name(&dest_addr),
-                        kind = ?kind,
-                        released,
+                        kind = ?lookup,
+                        released = count,
                         reason = "no-lookup",
                         "No lookup pending for destination, answering no route"
                     );
@@ -320,95 +140,93 @@ impl Node {
                         peer,
                         payloads: vec![payload],
                     });
-                    return;
                 }
-                HeldFate::Discard => {
+                Unopened::Dropped => {
                     debug!(
                         dest = %self.peer_display_name(&dest_addr),
-                        kind = ?kind,
+                        kind = ?lookup,
                         reason = "setup-failed",
                         "Session setup to a routed destination failed, dropping for a retransmit to retry"
                     );
                 }
-                HeldFate::Hold => {
-                    // A refusal from a full table stays a silent drop: a
-                    // lookup is in flight or routing is converging, and a
-                    // retransmit is held once a slot frees.
-                    let _ = self.queue_pending_packet(dest_addr, peer, payload);
-                    // Age the destination from the lookup that can settle
-                    // it, not from a packet held earlier inside the hold.
-                    match kind {
-                        LookupOutcomeKind::Sent => {
-                            self.restamp_held(&dest_addr, Restamp::LookupSent);
-                        }
-                        LookupOutcomeKind::Deduplicated => {
-                            self.restamp_held(&dest_addr, Restamp::LookupRidden);
-                        }
-                        _ => {}
-                    }
-                }
+                Unopened::Held => {}
+                // A refusal from a full table stays a silent drop: a lookup is
+                // in flight or routing is converging, and a retransmit is held
+                // once a slot frees.
+                Unopened::Full(full) => self.log_hold_full(&dest_addr, full),
             }
             return;
         }
         // A refusal stays a silent drop, as behind a session being set up
         // above: this session's establishment or timeout settles the flow.
-        let _ = self.queue_pending_packet(dest_addr, peer, payload);
+        let now = mono_now().into();
+        self.hold_tun(dest_addr, peer, payload, now);
         // The destination may already have been held before this session
         // started; age it from the start.
-        self.restamp_held(&dest_addr, Restamp::SessionStarted);
+        self.tun_hold.session_started(&dest_addr, now);
     }
 
-    /// Whether the routing hold applies at `now`, after noting the current
-    /// peer table. The caller passes the time so one decision uses one clock
-    /// reading.
-    pub(in crate::node) fn routing_hold_active(&mut self, now: std::time::Instant) -> bool {
-        self.routing_hold.observe(!self.peers.is_empty(), now);
-        self.routing_hold.active(now)
+    /// How much may be held for destinations whose session is not up.
+    pub(in crate::node) fn hold_limits(&self) -> HoldLimits {
+        let session = &self.config().node.session;
+        HoldLimits {
+            dests: session.pending_max_destinations,
+            per_dest: session.pending_packets_per_dest,
+        }
+    }
+
+    /// Hold `payload` for `dest_addr` until its session is established. It is
+    /// dropped when the destination is new and the table is full.
+    fn hold_tun(&mut self, dest_addr: NodeAddr, peer: PeerKey, payload: Vec<u8>, now: HostInstant) {
+        let limits = self.hold_limits();
+        if let Err(full) = self.tun_hold.hold(dest_addr, peer, payload, limits, now) {
+            self.log_hold_full(&dest_addr, full);
+        }
+    }
+
+    /// Log that the table was full for a datagram to `dest_addr`.
+    fn log_hold_full(&self, dest_addr: &NodeAddr, full: Full) {
+        debug!(
+            dest = %self.peer_display_name(dest_addr),
+            reason = "held-destination-table-full",
+            "Held TUN packet refused"
+        );
+        if full.first {
+            warn!(
+                bound = self.hold_limits().dests,
+                "Held-packet destination table full; packets to new destinations are refused"
+            );
+        }
     }
 
     /// Drop every TUN packet held for `dest`, answering each with ICMPv6
     /// Destination Unreachable, the answer a final lookup timeout gives.
     /// Returns how many were released, for the caller's log.
     pub(in crate::node) fn release_held_tun(&mut self, dest: &NodeAddr) -> usize {
-        self.pending_tun_since.remove(dest);
-        let Some(held) = self.pending_tun_packets.remove(dest) else {
+        let held = self.tun_hold.release(dest);
+        self.answer_held(held)
+    }
+
+    /// Answer each of the datagrams that were `held` with no route, as a final
+    /// lookup timeout does. Returns how many there were.
+    pub(in crate::node) fn answer_held(&mut self, held: Option<HeldTun>) -> usize {
+        let Some(HeldTun { peer, payloads }) = held else {
             return 0;
         };
-        let released = held.len();
-        self.refuse(held.no_route());
-        released
+        let count = payloads.len();
+        self.refuse(Refusal::NoRoute {
+            peer,
+            payloads: payloads.into(),
+        });
+        count
     }
 
-    /// Answer the lookup timeout for `dest`'s held datagrams, as a final
-    /// lookup timeout gives: no route for each.
-    pub(in crate::node) fn answer_held(&mut self, held: HeldTun) {
-        self.refuse(held.no_route());
-    }
-
-    /// Release `dest`'s held TUN packets as [`Self::release_held_tun`] does,
-    /// unless a session entry for it exists in any state: that session's
-    /// establishment or timeout settles them. Returns how many were released.
+    /// Answer the TUN packets held for `dest` that no session will settle, once
+    /// its lookup has ended and started none. Returns how many were released.
     pub(super) fn release_orphans(&mut self, dest: &NodeAddr) -> usize {
-        if self.sessions.contains_key(dest) {
-            0
-        } else {
-            self.release_held_tun(dest)
-        }
-    }
-
-    /// Restart the age of `dest`'s held packets, if it has any, because
-    /// `cause` started work that can settle them (see [`HeldStamp::restart`]).
-    /// A destination with no queue gets no stamp, so a refused packet adds
-    /// none.
-    pub(super) fn restamp_held(&mut self, dest: &NodeAddr, cause: Restamp) {
-        if !self.pending_tun_packets.contains_key(dest) {
-            return;
-        }
-        let now = crate::time::mono_now();
-        self.pending_tun_since
-            .entry(*dest)
-            .or_insert_with(|| HeldStamp::new(now))
-            .restart(cause, now);
+        let session = self.sessions.contains_key(dest);
+        let held = self.tun_hold.orphaned(dest, session);
+        self.answer_held(held)
     }
 
     /// Hand the IPv6 adapter a datagram it sent, or datagrams held for one
@@ -417,72 +235,97 @@ impl Node {
         self.runtime.adapter.ipv6tun().answer(refusal);
     }
 
-    /// Queue a packet while waiting for session establishment.
-    ///
-    /// Refuses, dropping the packet, when the destination is new and
-    /// `node.session.pending_max_destinations` destinations already have
-    /// packets held.
-    fn queue_pending_packet(
-        &mut self,
-        dest_addr: NodeAddr,
-        peer: PeerKey,
-        packet: Vec<u8>,
-    ) -> Held {
-        let is_new = !self.pending_tun_packets.contains_key(&dest_addr);
-        if !self.held_table_admits(&dest_addr) {
-            return Held::Refused;
-        }
-
-        if is_new {
-            self.pending_tun_since
-                .insert(dest_addr, HeldStamp::new(crate::time::mono_now()));
-        }
-        let per_dest = self.config().node.session.pending_packets_per_dest;
-        let queue = self
-            .pending_tun_packets
-            .entry(dest_addr)
-            .or_insert_with(|| HeldTun::new(peer));
-        crate::proto::fsp::push_bounded_pending(&mut queue.payloads, packet, per_dest);
-        Held::Queued
-    }
-
     /// Send the packets held for a destination whose session is established:
     /// when it has just reached Established, on a frame received on it, and
     /// behind a new packet from the host. A send that fails holds it and the
     /// rest behind a lookup for the route (see [`Self::hold_for_relookup`]).
     pub(in crate::node) async fn flush_pending_packets(&mut self, dest_addr: &NodeAddr) {
-        if let Some(unsent) = self.send_held(dest_addr).await {
-            self.hold_for_relookup(dest_addr, unsent).await;
+        self.flush_held(dest_addr, After::Up).await;
+    }
+
+    /// Send the packets held for `dest_addr` on its session, in order, as the
+    /// hold decides ([`TunHold::flush`]). `after` says why they are sent now,
+    /// and so what becomes of them if a send fails.
+    ///
+    /// [`TunHold::flush`]: fips_core::node::hold::tun::TunHold::flush
+    pub(super) async fn flush_held(&mut self, dest_addr: &NodeAddr, after: After) {
+        // Every frame a session receives comes here, most with nothing held.
+        if !self.tun_hold.holds(dest_addr) {
+            return;
+        }
+        let limit = self.dest_limit(dest_addr);
+        let Some(flush) = self.tun_hold.flush(*dest_addr, limit, after) else {
+            return;
+        };
+        let end = self.send_held(flush).await;
+        match self.tun_hold.flushed(flush, end) {
+            None => {}
+            Some(Left::Seek(unsent)) => self.hold_for_relookup(dest_addr, unsent).await,
+            Some(Left::Answer(unsent)) => {
+                debug!(
+                    dest = %self.peer_display_name(dest_addr),
+                    released = unsent.payloads.len(),
+                    reason = "send-failed-after-lookup",
+                    "Held TUN packets still unsent after discovery, answering no route"
+                );
+                self.answer_held(Some(unsent));
+            }
         }
     }
 
-    /// Send the packets held for `dest_addr` on its session, in order, and
-    /// return those left unsent when a send fails, the failed one first.
-    /// The held queue is removed either way, and with it the destination's
-    /// age once everything was sent.
-    pub(super) async fn send_held(&mut self, dest_addr: &NodeAddr) -> Option<HeldTun> {
-        let mut held = self.pending_tun_packets.remove(dest_addr)?;
-        let limit = self.dest_limit(dest_addr);
-        while let Some(mut payload) = held.payloads.pop_front() {
-            if let Some(mss) = self.reclamp_held_syn(&held.peer, &mut payload) {
-                debug!(dest = %self.peer_display_name(dest_addr), max_mss = mss, "Clamped held TCP SYN again at release");
+    /// Send what is held for the destination of `flush`, in order, each datagram as
+    /// it fits the flush's limit, for as long as the hold says to go on. Returns a
+    /// break if it stopped at a send that was refused, and what is left is then
+    /// still held.
+    ///
+    /// A datagram is with the hold again before any of it is sent, so what is
+    /// dropped at an await loses none, and the body it is sent in is its only
+    /// copy.
+    async fn send_held(&mut self, flush: Flush) -> ControlFlow<()> {
+        let Flush { dest, limit, .. } = &flush;
+        while let Some((peer, mut payload)) = self.tun_hold.first(dest) {
+            if let Some(mss) = self.reclamp_held_syn(&peer, &mut payload) {
+                debug!(dest = %self.peer_display_name(dest), max_mss = mss, "Clamped held TCP SYN again at release");
             }
-            if let Err(e) = self
-                .send_tun_packet(dest_addr, &held.peer, &payload, limit)
-                .await
-            {
-                debug!(
-                    dest = %self.peer_display_name(dest_addr),
-                    error = %e,
-                    unsent = held.len() + 1,
-                    "Failed to send queued TUN packet"
-                );
-                held.payloads.push_front(payload);
-                return Some(held);
+            let fitted = self.fit_tun(dest, &peer, &payload, *limit);
+            let whole = (fitted == Fitted::Whole).then(|| shim_body(&payload));
+            self.tun_hold.ready(dest, payload);
+            if let Some(body) = whole {
+                let sent = self.send_body(dest, body).await;
+                self.held_sent(dest, 0, sent)?;
+                continue;
+            }
+            let Fitted::Pieces(pieces) = fitted else {
+                // The host was answered for it.
+                self.tun_hold.sent(dest, 0, true)?;
+                continue;
+            };
+            let count = pieces.len();
+            for (n, piece) in pieces.iter().enumerate() {
+                let sent = self.send_shim(dest, piece).await;
+                self.held_sent(dest, count - n - 1, sent)?;
             }
         }
-        self.pending_tun_since.remove(dest_addr);
-        None
+        ControlFlow::Continue(())
+    }
+
+    /// Tell the hold how the send of a piece of the first datagram held for `dest`
+    /// went, with `left` more pieces behind it, and return whether to go on.
+    fn held_sent(
+        &mut self,
+        dest: &NodeAddr,
+        left: usize,
+        sent: Result<(), NodeError>,
+    ) -> ControlFlow<()> {
+        if let Err(error) = &sent {
+            debug!(
+                dest = %self.peer_display_name(dest),
+                error = %error,
+                unsent = self.tun_hold.count(dest).unwrap_or(0),
+                "Failed to send queued TUN packet"
+            );
+        }
+        self.tun_hold.sent(dest, left, sent.is_ok())
     }
 
     /// Hold `unsent`, datagrams whose send on `dest_addr`'s established
@@ -493,92 +336,31 @@ impl Node {
     /// [`Self::retry_session_after_discovery`]), as does the next datagram
     /// from the host or frame from the peer that finds the route back; its
     /// timeout, or the held-packet age bound, answers them with no route.
-    /// When no lookup will run and routing has converged, nothing would send
-    /// them, so they are answered now, as [`held_fate`] decides for a
-    /// destination with no session. A send that failed with a next hop in
-    /// place was not for want of a route: the datagrams are held for the
-    /// next send that succeeds, or the age bound.
+    /// When the hold says that nothing would send them, they are answered now.
     async fn hold_for_relookup(&mut self, dest_addr: &NodeAddr, unsent: HeldTun) {
-        let kind = self.relookup_lost_route(dest_addr).await;
-        let in_hold = self.routing_hold_active(crate::time::mono_now());
-        let fate = kind.map_or(HeldFate::Hold, |kind| held_fate(kind, in_hold, false));
-        if fate == HeldFate::Answer {
-            debug!(
-                dest = %self.peer_display_name(dest_addr),
-                kind = ?kind,
-                released = unsent.len(),
-                reason = "no-lookup",
-                "No lookup pending for a session's lost route, answering no route"
-            );
-            self.refuse(unsent.no_route());
-            return;
-        }
-        if !self.hold_again(*dest_addr, unsent) {
-            return;
-        }
-        match kind {
-            Some(LookupOutcomeKind::Sent) => self.restamp_held(dest_addr, Restamp::LookupSent),
-            Some(LookupOutcomeKind::Deduplicated) => {
-                self.restamp_held(dest_addr, Restamp::LookupRidden);
-            }
-            _ => {}
-        }
-    }
-
-    /// Whether `dest_addr`'s packets may be held: it already has a queue, or
-    /// fewer than `node.session.pending_max_destinations` destinations do.
-    /// A refusal is logged and counted.
-    fn held_table_admits(&mut self, dest_addr: &NodeAddr) -> bool {
-        let max_dests = self.config().node.session.pending_max_destinations;
-        if self.pending_tun_packets.contains_key(dest_addr)
-            || self.pending_tun_packets.len() < max_dests
+        let lookup = self.relookup_lost_route(dest_addr).await;
+        let (has_peers, limits) = (!self.peers.is_empty(), self.hold_limits());
+        let now = mono_now().into();
+        match self
+            .tun_hold
+            .unsent(*dest_addr, unsent, lookup, has_peers, limits, now)
         {
-            return true;
+            Unsent::Answer(unsent) => {
+                debug!(
+                    dest = %self.peer_display_name(dest_addr),
+                    kind = ?lookup,
+                    released = unsent.payloads.len(),
+                    reason = "no-lookup",
+                    "No lookup pending for a session's lost route, answering no route"
+                );
+                self.answer_held(Some(unsent));
+            }
+            Unsent::Held => {}
+            Unsent::Full(unsent, full) => {
+                self.log_hold_full(dest_addr, full);
+                self.answer_held(Some(unsent));
+            }
         }
-        debug!(
-            dest = %self.peer_display_name(dest_addr),
-            reason = "held-destination-table-full",
-            "Held TUN packet refused"
-        );
-        self.stats_mut().record_reject(RejectReason::Session(
-            SessionReject::PendingDestinationsFull,
-        ));
-        if self.pending_tun_bound_log.refused(1) {
-            warn!(
-                bound = max_dests,
-                "Held-packet destination table full; packets to new destinations are refused"
-            );
-        }
-        false
-    }
-
-    /// Put `unsent` back at the head of `dest_addr`'s held queue, oldest
-    /// first, keeping the destination's age when it has one. Bounded as
-    /// [`Self::queue_pending_packet`] bounds the queue, dropping the oldest
-    /// over `pending_packets_per_dest`. Returns `false`, having answered them
-    /// with no route, when [`Self::held_table_admits`] refuses the
-    /// destination.
-    fn hold_again(&mut self, dest_addr: NodeAddr, unsent: HeldTun) -> bool {
-        if !self.held_table_admits(&dest_addr) {
-            self.refuse(unsent.no_route());
-            return false;
-        }
-        self.pending_tun_since
-            .entry(dest_addr)
-            .or_insert_with(|| HeldStamp::new(crate::time::mono_now()));
-        let per_dest = self.config().node.session.pending_packets_per_dest;
-        let HeldTun { peer, payloads } = unsent;
-        let queue = self
-            .pending_tun_packets
-            .entry(dest_addr)
-            .or_insert_with(|| HeldTun::new(peer));
-        for payload in payloads.into_iter().rev() {
-            queue.payloads.push_front(payload);
-        }
-        while queue.payloads.len() > per_dest {
-            queue.payloads.pop_front();
-        }
-        true
     }
 
     /// The largest payload a datagram to `dest_addr`, from the host or a
@@ -593,14 +375,10 @@ impl Node {
         sent_limit(self.native_max_payload(), path_mtu)
     }
 
-    /// Send a host's datagram on an established session: whole when it fits
-    /// `limit`, as IPv6 fragments when it is over and `outbound::split`
-    /// splits it, and otherwise not at all: the host is answered with Packet
-    /// Too Big at `limit`, as the IPv6 adapter's datagrams over an
-    /// established session's path are refused before they reach a session.
-    /// Fragments are sent in order and the first failure stops the rest, so
-    /// there is one result per original datagram; a destination left with
-    /// part of a packet drops it at its reassembly timeout.
+    /// Send a host's datagram on an established session as it fits `limit`
+    /// ([`Self::fit_tun`]). Fragments are sent in order and the first failure
+    /// stops the rest, so there is one result per original datagram; a
+    /// destination left with part of a packet drops it at its reassembly timeout.
     async fn send_tun_packet(
         &mut self,
         dest_addr: &NodeAddr,
@@ -608,36 +386,55 @@ impl Node {
         payload: &[u8],
         limit: u16,
     ) -> Result<(), NodeError> {
-        if payload.len() <= usize::from(limit) {
-            return self.send_shim(dest_addr, payload).await;
+        match self.fit_tun(dest_addr, peer, payload, limit) {
+            Fitted::Whole => self.send_shim(dest_addr, payload).await?,
+            Fitted::Pieces(fragments) => {
+                for fragment in &fragments {
+                    self.send_shim(dest_addr, fragment).await?;
+                }
+            }
+            Fitted::TooBig => {}
         }
-        let Some(fragments) =
-            outbound::split(payload, peer, self.mesh_addr(), limit, rand::random())
-        else {
-            debug!(
+        Ok(())
+    }
+
+    /// How a host's datagram goes on an established session within `limit`:
+    /// whole, as IPv6 fragments, or not at all. In that case the host is
+    /// answered with Packet Too Big at `limit`, as the IPv6 adapter's datagrams
+    /// over an established session's path are refused before they reach a
+    /// session.
+    fn fit_tun(
+        &mut self,
+        dest_addr: &NodeAddr,
+        peer: &PeerKey,
+        payload: &[u8],
+        limit: u16,
+    ) -> Fitted {
+        let fitted = self.runtime.adapter.fit(peer, payload, limit);
+        match &fitted {
+            Fitted::Whole => {}
+            Fitted::Pieces(fragments) => trace!(
                 dest = %self.peer_display_name(dest_addr),
                 len = payload.len(),
                 limit,
-                "TUN packet over the path and not splittable, answering Packet Too Big"
-            );
-            self.refuse(Refusal::TooBig {
-                peer: *peer,
-                payload_limit: limit,
-                payload: payload.to_vec(),
-            });
-            return Ok(());
-        };
-        trace!(
-            dest = %self.peer_display_name(dest_addr),
-            len = payload.len(),
-            limit,
-            fragments = fragments.len(),
-            "Fragmenting TUN packet for a path under the IPv6 minimum"
-        );
-        for fragment in &fragments {
-            self.send_shim(dest_addr, fragment).await?;
+                fragments = fragments.len(),
+                "Fragmenting TUN packet for a path under the IPv6 minimum"
+            ),
+            Fitted::TooBig => {
+                debug!(
+                    dest = %self.peer_display_name(dest_addr),
+                    len = payload.len(),
+                    limit,
+                    "TUN packet over the path and not splittable, answering Packet Too Big"
+                );
+                self.refuse(Refusal::TooBig {
+                    peer: *peer,
+                    payload_limit: limit,
+                    payload: payload.to_vec(),
+                });
+            }
         }
-        Ok(())
+        fitted
     }
 
     /// Clamp a held TCP SYN again with the path MTU known at release.
@@ -660,10 +457,8 @@ impl Node {
             .path_mtus
             .get(&peer.address())
             .map(|entry| payload_limit(entry.mtu));
-        outbound::reclamp(payload, peer, self.mesh_addr(), ceiling, path_limit)
+        self.runtime
+            .adapter
+            .reclamp(peer, payload, ceiling, path_limit)
     }
 }
-
-#[cfg(test)]
-#[path = "tests/hold.rs"]
-mod tests;

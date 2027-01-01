@@ -177,15 +177,16 @@ function that holds no adapter state, so it adds no run-time crossing:
   sets the default UDP MTU to `IPV6_MIN_MTU + FIPS_IPV6_OVERHEAD`.
 - **Fragmentation and the held-SYN clamp** (`outbound.rs`). The node judges
   each datagram by its own limits and holds it while a session is set up, so
-  it applies these where it decides, passing the datagram's key and its own
-  address: `handlers/host_link.rs` calls `outbound::can_split` at its two
-  refusal sites (the node-wide limit and an established session's path MTU),
-  and `handlers/session/hold.rs` calls `outbound::split` in `send_tun_packet`,
-  which sends a datagram whole or as fragments or, when it is over the limit
-  and cannot be split, refuses it as too big, and `outbound::reclamp` when
-  it flushes the datagrams held for a new session. All three hold no adapter
-  state; the re-clamp reads the node's own path MTUs, not the adapter's
-  copy, which can trail it.
+  it applies these where it decides. `handlers/host_link.rs` calls
+  `outbound::can_split`, with the datagram's key and the node's address, at its
+  two refusal sites (the node-wide limit and an established session's path MTU).
+  A send asks `runtime/adapter.rs` how the datagram fits (`fit`, over
+  `outbound::split`): `handlers/session/hold.rs` then sends it whole or as
+  fragments or, when it is over the limit and cannot be split, refuses it as too
+  big. A flush of the datagrams held for a new session clamps a SYN again first
+  (`reclamp`, over `outbound::reclamp`). All of it holds no adapter state but our
+  address (`our_addr`); the re-clamp is given the node's own path MTU, not the
+  adapter's copy, which can trail it.
 - **Configuration** (`config.rs`, `link.rs`). `crates/fips/src/config/mod.rs` embeds
   `TunConfig` and `DnsConfig` as the `tun` and `dns` sections, and
   `crates/fips/src/lib.rs` re-exports both at the crate root. `crates/fips/src/config/node.rs`

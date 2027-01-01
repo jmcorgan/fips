@@ -640,6 +640,12 @@ impl Handles {
         Ipv6Address::from_bytes(self.our_addr.octets())
     }
 
+    /// The address of every packet the host sends to the mesh, as the node's
+    /// attach set it.
+    pub(crate) fn our_addr(&self) -> Ipv6Addr {
+        self.our_addr
+    }
+
     /// Whether the TUN child is up.
     ///
     /// Follows the device name, not the TUN sender: an app-owned TUN

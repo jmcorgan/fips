@@ -950,3 +950,10 @@ UnaskedLookupKept	red	fips-core	proto::lookup::tests::owner::a_lookup_with_nobod
 ProbesObservedFirst	red	fips-mesh	node::tests::probe::a_probe_sees_the_session_another_probe_opened_earlier_in_the_same_tick
 ProbesObservedFirst	red	fips-mesh	node::probes::tests::a_tick_observes_each_probe_in_flight_by_itself_and_forgets_the_ones_long_over
 ProbesObservedFirst	pass	fips-mesh	node::tests::probe::a_probe_of_an_unknown_target_looks_it_up_and_opens_a_session_over_the_answer
+IdlePurgeAnswersHeld	red	fips-mesh	node::tests::held_tun::an_idle_purge_drops_held_packets_unanswered_and_their_age_goes_at_the_next_tick	an idle purge answers nothing
+HeldPiecesGoOn	red	fips-mesh	node::tests::held_tun::a_held_packet_whose_second_piece_cannot_be_sent_is_held_whole_and_first_and_nothing_follows
+HeldPiecesGoOn	red	fips-core	node::hold::tun::tests::a_refused_piece_leaves_its_whole_datagram_first_and_nothing_behind_it_is_sent
+HeldPiecesGoOn	pass	fips-mesh	node::tests::held_tun::a_held_packet_the_path_cannot_carry_is_answered_and_the_one_behind_it_is_sent
+AnsweredFlushSeeks	red	fips-mesh	node::tests::held_tun::a_packet_whose_send_fails_after_its_lookup_was_answered_is_answered_and_its_age_ends
+AnsweredFlushSeeks	red	fips-core	node::hold::tun::tests::a_refused_piece_leaves_its_whole_datagram_first_and_nothing_behind_it_is_sent
+AnsweredFlushSeeks	pass	fips-mesh	node::tests::held_tun::packets_held_behind_a_session_whose_flush_fails_stay_held_in_order_and_are_answered_when_the_lookup_times_out

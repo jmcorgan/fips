@@ -99,7 +99,9 @@ here bind to the host clock.
   the owner its answer goes back to, `Answer`, what came of it, and the node as
   the queue's `Shell`, which passes each on to the handler file that carries it
   out. The core's `LookupEffect` and `LookupStep` have their names on the host's
-  clock here. Its test is `tests/effects.rs`.
+  clock here. A flush of the packets held for the IPv6 adapter is not among them:
+  it is on the path of a packet, and `handlers/session/hold.rs` carries it out in
+  place. Its test is `tests/effects.rs`.
 - `probes.rs`: `Probes`, the owner of the `probe` diagnostic's jobs and of the
   claims that let one probe at a time open a session to a target. As with the
   lookups, the fields are private and it only decides, on the stage machine of

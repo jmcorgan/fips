@@ -105,12 +105,12 @@ use crate::utils::index::IndexAllocator;
 use crate::{Config, ConfigError, Identity};
 use fips_core::cache::{Funding, Placed};
 use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
+use fips_core::node::hold::tun::TunHold;
 use fips_core::node::identities::IdentityCache;
 use fips_core::node::path_mtus::PathMtus;
 use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
-use fips_core::utils::bound_log::BoundLog;
 use rand::Rng;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
@@ -528,20 +528,9 @@ pub struct Node {
     identity_cache: IdentityCache,
 
     // === Pending TUN Packets ===
-    /// The IPv6 adapter's datagrams queued while waiting for session
-    /// establishment, compressed, with the key they were sent to.
-    /// Keyed by destination NodeAddr, bounded per-dest and total.
-    pending_tun_packets: HashMap<NodeAddr, handlers::session::HeldTun>,
-    /// When each destination in `pending_tun_packets` was first held or last
-    /// had a lookup or session started for it; read only by the held-packet
-    /// backstop. Monotonic, so a clock step neither underflows the age nor
-    /// releases every held destination at once.
-    pending_tun_since: HashMap<NodeAddr, handlers::session::HeldStamp>,
-    /// Whether routing information may still be arriving, which keeps
-    /// packets to destinations no filter reaches held rather than answered.
-    routing_hold: handlers::session::RoutingHold,
-    /// Log latch for `pending_tun_packets` at its destination bound.
-    pending_tun_bound_log: BoundLog<crate::time::HostInstant>,
+    /// The IPv6 adapter's datagrams held while the session to their destination
+    /// opens, or its route is looked up.
+    tun_hold: TunHold<crate::time::HostInstant>,
 
     /// Native API registry: which local ports are held, and where an inbound
     /// datagram goes. Reached only from the `rx_loop`, so it takes no lock.
@@ -549,7 +538,7 @@ pub struct Node {
 
     /// Native datagrams held per destination while its session establishes.
     ///
-    /// Deliberately **not** `pending_tun_packets`: that queue is drained
+    /// Deliberately **not** `tun_hold`: that queue is drained
     /// through `send_ipv6_packet`, which compresses its bytes as an IPv6
     /// header, and it records neither a port nor a kind, so nothing could tell
     /// a native datagram from an IPv6 packet once it was in there.
@@ -919,10 +908,7 @@ impl Node {
             peers: settle::PeerMap::default(),
             sessions: HashMap::new(),
             identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
-            pending_tun_packets: HashMap::new(),
-            pending_tun_since: HashMap::new(),
-            routing_hold: handlers::session::RoutingHold::default(),
-            pending_tun_bound_log: BoundLog::default(),
+            tun_hold: TunHold::new(),
             pending_native: HashMap::new(),
             native: crate::native::registry::Registry::new(crate::native::registry::Limits {
                 per_flow: config.node.native_api.pending_per_flow,
@@ -1986,7 +1972,7 @@ impl Node {
             barred: self.barred_peers(),
             peer_meta: std::sync::Arc::new(peer_meta),
             handshake: self.stats.handshake.snapshot(),
-            session: self.stats.session.snapshot(),
+            session: self.stats.session.snapshot(self.tun_hold.refused()),
             mmp: self.stats.mmp.snapshot(),
             transport: self.stats.transport.snapshot(),
             published_ms: Self::now_ms(),
@@ -3707,7 +3693,7 @@ impl Node {
 
     /// Count of destinations with queued TUN packets awaiting session setup.
     pub fn pending_tun_destinations(&self) -> usize {
-        self.pending_tun_packets.len()
+        self.tun_hold.len()
     }
 
     /// Queue a TUN packet for a destination directly (for tests that need a
@@ -3743,11 +3729,8 @@ impl Node {
         packet: Vec<u8>,
     ) {
         let payload = crate::ipv6tun::ipv6_shim::compress_ipv6(&packet).unwrap_or(packet);
-        self.pending_tun_packets
-            .entry(dest)
-            .or_insert_with(|| handlers::session::HeldTun::new(peer))
-            .payloads
-            .push_back(payload);
+        let now = crate::time::mono_now().into();
+        self.tun_hold.plant(dest, peer, payload, now);
     }
 
     /// Move the start of the routing hold back by `by`, after noting the
@@ -3755,9 +3738,21 @@ impl Node {
     /// waiting. A node whose peers were inserted directly is armed here.
     #[cfg(test)]
     pub(in crate::node) fn backdate_hold_for_test(&mut self, by: std::time::Duration) {
-        self.routing_hold
-            .observe(!self.peers.is_empty(), crate::time::mono_now());
-        self.routing_hold.backdate(by);
+        self.routing_hold_active(crate::time::mono_now());
+        self.tun_hold.backdate_routing(by);
+    }
+
+    /// Whether the routing hold applies at `now`, after noting the current
+    /// peer table.
+    #[cfg(test)]
+    pub(in crate::node) fn routing_hold_active(&mut self, now: std::time::Instant) -> bool {
+        self.tun_hold.in_hold(!self.peers.is_empty(), now.into())
+    }
+
+    /// When the age of what is held for `dest` started, if it has one.
+    #[cfg(test)]
+    pub(in crate::node) fn held_since(&self, dest: &NodeAddr) -> Option<std::time::Instant> {
+        self.tun_hold.since(dest).map(Into::into)
     }
 
     /// Move `dest`'s held-packet stamp back by `by`.
@@ -3767,17 +3762,12 @@ impl Node {
         dest: &NodeAddr,
         by: std::time::Duration,
     ) {
-        if let Some(stamp) = self.pending_tun_since.get_mut(dest) {
-            stamp.since = stamp
-                .since
-                .checked_sub(by)
-                .expect("host uptime exceeds the backdate");
-        }
+        self.tun_hold.backdate(dest, by);
     }
 
     /// Total TUN packets queued across all destinations.
     pub fn pending_tun_total_packets(&self) -> usize {
-        self.pending_tun_packets.values().map(|q| q.len()).sum()
+        self.tun_hold.total()
     }
 
     /// Count of destinations with native datagrams held awaiting session setup.

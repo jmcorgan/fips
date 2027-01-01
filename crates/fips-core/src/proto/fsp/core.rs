@@ -1,9 +1,9 @@
 //! Sans-IO FSP session decision core.
 //!
 //! Pure, runtime-agnostic decisions for the FSP end-to-end session lifecycle:
-//! the coordinate reactions, and the transforms applied to session data. The
-//! async session handlers in `node::handlers::session` pass in the facts these
-//! decisions read, call them, and drive the returned effects: the cache
+//! the two coordinate reactions, to a `CoordsRequired` and to a `PathBroken`.
+//! The async session handlers in `node::handlers::session` pass in the facts
+//! these decisions read, call them, and drive the returned effects: the cache
 //! writes, lookups, metrics and logging. No I/O, no clock, no crypto, no
 //! metrics, no logging here.
 //!
@@ -109,19 +109,4 @@ impl Fsp {
             (true, QuorumVerdict::Below { .. }) => vec![lookup],
         }
     }
-}
-
-/// Push `packet` onto a bounded per-destination pending queue, dropping the
-/// oldest entry first when the queue is at `per_dest` capacity. Pure transform
-/// over a passed-in queue (the max-destinations cap is a shell-side map-level
-/// check).
-pub fn push_bounded_pending<T>(
-    queue: &mut alloc::collections::VecDeque<T>,
-    packet: T,
-    per_dest: usize,
-) {
-    if queue.len() >= per_dest {
-        queue.pop_front(); // Drop oldest
-    }
-    queue.push_back(packet);
 }
