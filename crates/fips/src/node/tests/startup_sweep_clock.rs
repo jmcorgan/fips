@@ -16,7 +16,7 @@ async fn setup() -> (crate::Node, Arc<NostrRendezvous>) {
     config.node.rendezvous.nostr.policy = NostrRendezvousPolicy::Open;
     config.node.rendezvous.nostr.startup_sweep_delay_secs = DELAY_SECS;
     let mut node = crate::Node::new(config).unwrap();
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
     let peer = crate::Identity::generate();
     let npub = fips_core::identity::encode_npub(&peer.pubkey());
     let bootstrap = Arc::new(NostrRendezvous::new_for_test());

@@ -121,7 +121,7 @@ impl Rig {
             node_as(p_id, config(), 1280).await,
         ];
         for tn in nodes.iter_mut() {
-            tn.node.supervisor.state = crate::node::NodeState::Running;
+            tn.node.supervisor.force(crate::node::NodeState::Running);
         }
         let first = nodes[D].transport_id;
         let other = TransportId::new(2);
@@ -311,7 +311,7 @@ impl Rig {
         self.flight.clear();
         let config = self.nodes[D].node.config().clone();
         let mut node = restarted_node(&self.nodes[D], config);
-        node.node.supervisor.state = crate::node::NodeState::Running;
+        node.node.supervisor.force(crate::node::NodeState::Running);
         let tid = node.transport_id;
         for path in self.paths.iter().filter(|p| p.tid != tid) {
             let lo = LoopbackTransport::new(path.tid, path.from.clone(), LOOPBACK_REGISTRY.clone());

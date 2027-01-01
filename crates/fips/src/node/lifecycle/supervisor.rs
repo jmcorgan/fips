@@ -51,11 +51,11 @@
 //!   `Degraded`**; **everything configured came up → `Full`**. Not-configured
 //!   children never count (a node never asked to run DNS is not degraded for
 //!   lacking it); worker-pool failures are `Degraded` at most, never `Failed`.
-//! - the health outcome is a fork that a single direct `self.state` write cannot
+//! - the health outcome is a fork that a single direct state write cannot
 //!   express, so the machine emits [`Action::PublishState`] carrying the resolved
-//!   [`NodeState`]; the driver writes it. The non-forking transitions
-//!   (`Starting`/`Draining`/`Stopping`/`Stopped`) keep their direct `self.state`
-//!   writes; only health outcomes route through `PublishState`.
+//!   [`NodeState`]; the driver writes it, with [`Supervisor::publish`]. It
+//!   writes the non-forking transitions (`Starting`/`Draining`/`Stopping`/
+//!   `Stopped`) on its own; only health outcomes route through `PublishState`.
 //! - the degenerate no-children path resolves to `Failed` (zero transports).
 //!
 //! [`Event::ChildExited`] re-routes health when a task or thread dies at
@@ -98,6 +98,8 @@
 use std::collections::HashSet;
 
 use crate::node::NodeState;
+#[cfg(test)]
+use crate::node::order::Mark;
 use fips_core::transport::TransportId;
 
 /// A supervised substrate child.
@@ -246,8 +248,8 @@ pub(crate) enum PeeringDesired {
 /// An effect the driver must perform. The core never performs I/O itself.
 ///
 /// A health outcome is a fork (`Full`/`Degraded`/`Failed`) that a single
-/// direct `self.state` write cannot express, so the machine authors it as
-/// [`Action::PublishState`]. The driver keeps its direct `self.state` writes
+/// direct state write cannot express, so the machine authors it as
+/// [`Action::PublishState`]. The driver writes the state directly
 /// for the non-forking transitions (`Starting`/`Draining`/`Stopping`/
 /// `Stopped`); every health outcome, at start completion, on a child exit and
 /// on an interface presence edge, routes through `PublishState`.
@@ -794,17 +796,18 @@ impl SupervisorFsm {
 /// The published [`NodeState`] with the sans-IO [`SupervisorFsm`] that authors
 /// the spawn/teardown ordering of the node's children.
 ///
-/// The handles of the children the machine governs, the Nostr and mDNS
-/// rendezvous, the IPv6 adapter's, the encrypt/decrypt worker pools and the
-/// transports, are in the node's runtime. The driver (`start()`/`stop()`)
-/// reaches each field through `self.supervisor.*`.
+/// Both are private: the driver (`start()`/`stop()`) hands the machine an
+/// event with [`Self::note`] or [`Self::plan`] and writes the state with
+/// [`Self::publish`], so when a health the machine resolved is published
+/// stays the driver's choice. The handles of the children the machine governs,
+/// the Nostr and mDNS rendezvous, the IPv6 adapter's, the encrypt/decrypt
+/// worker pools and the transports, are in the node's runtime.
 pub(crate) struct Supervisor {
-    /// Node operational state (the published `NodeState`; the driver keeps its
-    /// verbatim writes here at their current positions).
-    pub(in crate::node) state: NodeState,
+    /// Node operational state (the published `NodeState`).
+    state: NodeState,
 
     /// The sans-IO lifecycle FSM authoring spawn/teardown ordering.
-    pub(in crate::node) fsm: SupervisorFsm,
+    fsm: SupervisorFsm,
 }
 
 impl Supervisor {
@@ -814,6 +817,93 @@ impl Supervisor {
             state: NodeState::Created,
             fsm: SupervisorFsm::new(),
         }
+    }
+
+    /// The published state.
+    pub(in crate::node) fn state(&self) -> NodeState {
+        self.state
+    }
+
+    /// Write the published state.
+    pub(in crate::node) fn publish(&mut self, state: NodeState) {
+        ordered!(Mark::State(state), self.state = state);
+    }
+
+    /// Tell the machine what became of a child, and return the health it
+    /// resolved to publish, if it resolved one. Nothing is published here: a
+    /// start collects what its children resolve and publishes once, at its
+    /// end.
+    pub(in crate::node) fn note(&mut self, event: Event) -> Option<NodeState> {
+        self.step(event)
+            .into_iter()
+            .rev()
+            .find_map(|action| match action {
+                Action::PublishState(state) => Some(state),
+                _ => None,
+            })
+    }
+
+    /// Begin a start, a stop or a drain, or end a drain's window, and return
+    /// what the machine has the driver do, in order. A start with no child at
+    /// all comes back as the health it resolves to.
+    pub(in crate::node) fn plan(&mut self, event: Event) -> Vec<Action> {
+        self.step(event)
+    }
+
+    /// Give the machine `event`, for [`Self::note`] and [`Self::plan`].
+    fn step(&mut self, event: Event) -> Vec<Action> {
+        ordered!(mark_of(&event), self.fsm.step(event))
+    }
+
+    /// Rebuild the machine as running with the children `up`, which is what a
+    /// teardown is planned from. It forgets which children had failed or were
+    /// absent.
+    pub(in crate::node) fn seed(&mut self, up: Vec<Child>) {
+        ordered!(Mark::Seeded, self.fsm = SupervisorFsm::running_with(up));
+    }
+
+    /// Whether the machine is in the bounded-drain window.
+    pub(in crate::node) fn is_draining(&self) -> bool {
+        self.fsm.is_draining()
+    }
+
+    /// Every child that degrades the node: those that failed or exited, and
+    /// those whose interface is away.
+    pub(in crate::node) fn degraded(&self) -> HashSet<Child> {
+        self.fsm.degraded_children()
+    }
+
+    /// The children whose interface is away.
+    pub(in crate::node) fn absent(&self) -> &HashSet<Child> {
+        self.fsm.absent()
+    }
+
+    /// Set the published state for a test that did not start its node.
+    #[cfg(test)]
+    pub(in crate::node) fn force(&mut self, state: NodeState) {
+        self.state = state;
+    }
+}
+
+/// The mark of the machine taking `event`.
+#[cfg(test)]
+fn mark_of(event: &Event) -> Mark {
+    match event {
+        Event::Start { .. } => Mark::Fsm("start"),
+        Event::SubstrateUp { child } => Mark::Fed {
+            child: *child,
+            up: true,
+        },
+        Event::SubstrateFailed { child } => Mark::Fed {
+            child: *child,
+            up: false,
+        },
+        Event::Stop => Mark::Fsm("stop"),
+        Event::Drain { .. } => Mark::Fsm("drain"),
+        Event::DrainDeadlineElapsed => Mark::Fsm("drain deadline"),
+        Event::ChildStopped { child } => Mark::Stopped(*child),
+        Event::ChildExited { .. } => Mark::Fsm("child exited"),
+        Event::ChildAbsent { .. } | Event::ChildPresent { .. } => Mark::Fsm("presence"),
     }
 }
 

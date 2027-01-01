@@ -1792,7 +1792,7 @@ async fn test_open_discovery_sweep_queues_eligible_skips_filtered() {
     // which is inert unless the node is Running/Degraded. In production the
     // sweep fires only from the rx_loop tick (which spins after `start()`
     // returns Running), so drive the node into `Running` to reflect that.
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
 
     // Run the sweep.
     node.run_open_discovery_sweep(&bootstrap, Some(3_600)).await;
@@ -1851,7 +1851,7 @@ async fn the_open_discovery_sweep_queues_an_advert_s_addresses_in_order_from_pri
     config.node.rendezvous.nostr.enabled = true;
     config.node.rendezvous.nostr.policy = NostrRendezvousPolicy::Open;
     let mut node = crate::Node::new(config).unwrap();
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
 
     let peer = crate::Identity::generate();
     let peer_npub = fips_core::identity::encode_npub(&peer.pubkey());

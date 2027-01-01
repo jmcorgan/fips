@@ -25,9 +25,23 @@ fn linked() -> (Adapter, MeshLink) {
 #[test]
 fn an_attach_leaves_both_receivers_to_be_taken_once_and_the_link_open() {
     let mut fresh = adapter();
+    let mut none = fresh.take();
     assert!(
-        !fresh.linked() && fresh.take_datagrams().is_none() && fresh.take_learned().is_none(),
+        !fresh.linked() && none.datagrams.1.is_some() && none.learned.1.is_some(),
         "defect: an end of the link exists before an attach"
+    );
+    assert_eq!(
+        (
+            none.app.0.try_recv(),
+            none.datagrams.0.try_recv(),
+            none.learned.0.try_recv()
+        ),
+        (
+            Err(TryRecvError::Empty),
+            Err(TryRecvError::Empty),
+            Err(TryRecvError::Empty)
+        ),
+        "defect: a channel that stands in for a missing one is not open"
     );
 
     let (mut adapter, mut mesh) = linked();
@@ -42,10 +56,13 @@ fn an_attach_leaves_both_receivers_to_be_taken_once_and_the_link_open() {
     mesh.datagrams.try_send(datagram.clone()).unwrap();
     mesh.learned.try_send(learned).unwrap();
 
-    let mut datagrams = adapter.take_datagrams().expect("defect: no receiver");
-    let mut keys = adapter.take_learned().expect("defect: no receiver");
+    let taken = adapter.take();
+    let ((mut datagrams, None), (mut keys, None)) = (taken.datagrams, taken.learned) else {
+        panic!("defect: an idle channel is handed out in place of the link's");
+    };
+    let again = adapter.take();
     assert!(
-        adapter.take_datagrams().is_none() && adapter.take_learned().is_none(),
+        again.datagrams.1.is_some() && again.learned.1.is_some(),
         "defect: a receiver is taken twice"
     );
     assert_eq!(
@@ -56,6 +73,24 @@ fn an_attach_leaves_both_receivers_to_be_taken_once_and_the_link_open() {
     assert!(
         adapter.linked() && mesh.from_mesh.try_recv() == Err(TryRecvError::Empty),
         "defect: taking the receivers ended the link"
+    );
+}
+
+#[test]
+fn the_packets_of_a_tun_the_embedder_owns_are_taken_with_the_links() {
+    let mut adapter = adapter();
+    let (tx, rx) = mpsc::channel(1);
+    adapter.ipv6tun_mut().install_outbound(rx);
+    tx.try_send(vec![7]).unwrap();
+    let (mut packets, idle) = adapter.take().app;
+    assert_eq!(
+        (packets.try_recv(), idle.is_none()),
+        (Ok(vec![7]), true),
+        "defect: the embedder's packets are not on the receiver taken"
+    );
+    assert!(
+        adapter.take().app.1.is_some(),
+        "defect: the receiver is taken twice"
     );
 }
 

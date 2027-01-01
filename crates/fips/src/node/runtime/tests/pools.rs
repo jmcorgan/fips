@@ -36,18 +36,33 @@ fn waiting(rx: &mut UnboundedReceiver<DecryptWorkerEvent>) -> Vec<u64> {
 #[test]
 fn new_pools_hold_no_worker_and_a_channel_the_decrypt_workers_can_already_answer_on() {
     let mut pools = Pools::default();
-    assert!(
-        pools.encrypt().is_none() && pools.decrypt().is_none() && pools.take_reports().is_none(),
-        "defect: a pool or its reports exist before a start"
-    );
-
     let job = pools.events_tx().clone();
     let _ = job.send(failure(1));
     drop(job);
-    let mut rx = pools.take_events().expect("defect: no receiver to take");
+    let mut taken = pools.take();
     assert!(
-        pools.take_events().is_none() && pools.events_mut().is_none(),
+        pools.encrypt().is_none() && pools.decrypt().is_none() && taken.reports.1.is_some(),
+        "defect: a pool or its reports exist before a start"
+    );
+    assert_eq!(
+        taken.reports.0.try_recv().err(),
+        Some(TryRecvError::Empty),
+        "defect: the channel that stands in for the reports is not open"
+    );
+    let (mut rx, idle) = taken.events;
+    assert!(
+        idle.is_none(),
+        "defect: an idle channel is handed out in place of the workers'"
+    );
+    let (mut again, idle) = pools.take().events;
+    assert!(
+        pools.events_mut().is_none() && idle.is_some(),
         "defect: the receiver is taken twice"
+    );
+    assert_eq!(
+        again.try_recv().err(),
+        Some(TryRecvError::Empty),
+        "defect: the channel that stands in for the workers' is not open"
     );
     assert_eq!(waiting(&mut rx), [1], "defect: the event is lost");
     assert_eq!(
@@ -75,14 +90,14 @@ fn a_decrypt_pool_answers_on_a_new_channel_only_once_a_loop_has_taken_the_last()
         "defect: a first start replaced the channel the node was made with"
     );
 
-    let mut earlier = pools.take_events().unwrap();
+    let (mut earlier, _) = pools.take().events;
     pools.staged().decrypt = Some(DecryptWorkerPool::for_test(vec![TestWorker::Run]));
     let _second = pools.build_decrypt(1);
     let _ = made.send(failure(1));
     let _ = pools.events_tx().send(failure(2));
-    let mut rx = pools
-        .take_events()
-        .expect("defect: a second start has no receiver for its loop");
+    let (mut rx, None) = pools.take().events else {
+        panic!("defect: a second start has no receiver for its loop");
+    };
     assert_eq!(
         (waiting(&mut earlier), waiting(&mut rx)),
         (vec![1], vec![2]),
@@ -102,7 +117,7 @@ fn a_spawned_encrypt_pool_reports_until_its_workers_are_gone_and_a_staged_one_ne
         "defect: a pool was spawned in place of the staged one"
     );
     assert!(
-        pools.take_reports().is_none(),
+        pools.take().reports.1.is_some(),
         "defect: a channel was made for reports no worker sends"
     );
 
@@ -113,9 +128,11 @@ fn a_spawned_encrypt_pool_reports_until_its_workers_are_gone_and_a_staged_one_ne
         "defect: the pool has not the workers asked for"
     );
     pools.set_encrypt(Some(spawned));
-    let mut reports = pools.take_reports().expect("defect: no reports to take");
+    let (mut reports, None) = pools.take().reports else {
+        panic!("defect: no reports to take");
+    };
     assert!(
-        pools.take_reports().is_none(),
+        pools.take().reports.1.is_some(),
         "defect: the reports are taken twice"
     );
     assert_eq!(

@@ -53,7 +53,7 @@ async fn pair(config: BleConfig) -> Vec<TestNode> {
         make_test_node_ble_with(2, config).await,
     ];
     larger_second(&mut nodes);
-    nodes[1].node.supervisor.state = NodeState::Running;
+    nodes[1].node.supervisor.force(NodeState::Running);
     nodes
 }
 
@@ -82,7 +82,7 @@ async fn api_disconnect_over_ble_delivers_the_disconnect_before_closing() {
         make_test_node_ble_with(2, base_config()).await,
     ];
     larger_second(&mut nodes);
-    nodes[1].node.supervisor.state = NodeState::Running;
+    nodes[1].node.supervisor.force(NodeState::Running);
     let _bank = link_genuinely(&nodes).await;
     initiate_handshake(&mut nodes, 0, 1).await;
     drain_all_packets(&mut nodes, false).await;

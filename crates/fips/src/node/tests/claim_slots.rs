@@ -144,7 +144,7 @@ async fn victim() -> Victim {
     node.runtime
         .inlets
         .stage_packets(packet_tx.clone(), packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     let eth_id = TransportId::new(1);
     let mut eth = EthernetTransport::new(

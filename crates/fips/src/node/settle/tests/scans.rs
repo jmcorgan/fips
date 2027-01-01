@@ -655,7 +655,7 @@ fn only_active_calls_join_for_a_change_of_machines() {
                    \x20       let _ = join::<P, C, E, D>(addr, Event::Stop { rekey, bundle, now, why });\n\
                    \x20   }\n\
                    \x20   fn supervise(&mut self) {\n\
-                   \x20       let _ = self.supervisor.fsm.step(Event::Stop);\n\
+                   \x20       let _ = self.supervisor.plan(Event::Stop);\n\
                    \x20       let _ = handle.join();\n\
                    \x20   }\n\
                    \x20   fn bring_up(&mut self) {\n\

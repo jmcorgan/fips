@@ -5,8 +5,11 @@
 //! `../handlers/host_link.rs`; the start and stop of the adapter's device and
 //! DNS responder are called from `../lifecycle/mod.rs`.
 
+use tokio::sync::mpsc;
+
+use super::{Kept, or_idle};
 use crate::ipv6tun::lifecycle::Handles;
-use crate::ipv6tun::link::{DatagramRx, FromMesh, HostLink, LearnedRx};
+use crate::ipv6tun::link::{Datagram, DatagramRx, FromMesh, HostLink, Learned, LearnedRx};
 use crate::node::handlers::host_link::NodeMtuFeed;
 
 /// The IPv6 adapter's handles and the node's side of the link to it.
@@ -36,6 +39,18 @@ pub(in crate::node) struct Adapter {
     /// `path_mtu_lookup`: that map supplies the per-destination limit, this
     /// the local-egress one, and the adapter's clamp takes the smaller.
     mtu: NodeMtuFeed,
+}
+
+/// What [`Adapter::take`] hands the receive loop, each receiver idle where
+/// there is none.
+pub(in crate::node) struct Taken {
+    /// The packets of a TUN the embedder owns; idle when it owns none.
+    pub(in crate::node) app: Kept<Vec<u8>>,
+    /// The adapter's datagrams; idle when no start attached the adapter.
+    pub(in crate::node) datagrams: Kept<Datagram>,
+    /// The keys the adapter's DNS responder learned; idle as the datagrams
+    /// are.
+    pub(in crate::node) learned: Kept<Learned>,
 }
 
 impl Adapter {
@@ -84,14 +99,13 @@ impl Adapter {
         self.learned_rx = None;
     }
 
-    /// Take the receiver of the adapter's datagrams.
-    pub(in crate::node) fn take_datagrams(&mut self) -> Option<DatagramRx> {
-        self.datagram_rx.take()
-    }
-
-    /// Take the receiver of the keys the adapter learned.
-    pub(in crate::node) fn take_learned(&mut self) -> Option<LearnedRx> {
-        self.learned_rx.take()
+    /// Take what the adapter sends the node, for a receive loop.
+    pub(in crate::node) fn take(&mut self) -> Taken {
+        Taken {
+            app: or_idle(self.ipv6tun.app_packets(), || mpsc::channel(1)),
+            datagrams: or_idle(self.datagram_rx.take(), || mpsc::channel(1)),
+            learned: or_idle(self.learned_rx.take(), || mpsc::channel(1)),
+        }
     }
 
     /// What the node has published of its node-wide limit, and what it has

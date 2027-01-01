@@ -379,7 +379,7 @@ async fn pending_inbound_leg_holding_its_msg2() -> (Node, LinkId) {
     let mut node = make_node_with(with_path(Config::new(), false));
     let initiator = make_node_with(with_path(Config::new(), false));
     let transport_id = TransportId::new(1);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     let config = EthernetConfig {
         interface: "fips-absent-x0".to_string(),
         ethertype: None,

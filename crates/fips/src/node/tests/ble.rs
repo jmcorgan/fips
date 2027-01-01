@@ -1786,7 +1786,7 @@ async fn a_genuine_ble_link_is_dialled_while_impostor_links_claiming_its_node_ar
     let n0 = *nodes[0].node.node_addr();
     let tid = nodes[1].transport_id;
     // The opportunistic layer dials only while the node runs.
-    nodes[1].node.supervisor.state = NodeState::Running;
+    nodes[1].node.supervisor.force(NodeState::Running);
 
     let mut impostors = Vec::new();
     for n in 20..24 {

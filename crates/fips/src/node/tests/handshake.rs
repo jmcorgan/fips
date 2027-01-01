@@ -276,8 +276,8 @@ async fn test_run_rx_loop_handshake() {
     node_b.runtime.inlets.stage_packets(None, packet_rx_b);
 
     // Set node state to Running (transports need to be operational)
-    node_a.supervisor.state = NodeState::Running;
-    node_b.supervisor.state = NodeState::Running;
+    node_a.supervisor.force(NodeState::Running);
+    node_b.supervisor.force(NodeState::Running);
 
     // === Phase 1: Node A initiates handshake to Node B ===
 
@@ -2424,7 +2424,7 @@ async fn a_transient_msg2_failure_keeps_the_link_for_the_retry() {
     let mut node_b = make_node();
     let node_a = make_node();
     let transport_id = TransportId::new(1);
-    node_b.supervisor.state = NodeState::Running;
+    node_b.supervisor.force(NodeState::Running);
 
     // An interface no host has, so every send off this transport reports
     // `InterfaceUnavailable` — the real error, from the real code path,
@@ -2510,7 +2510,7 @@ async fn a_transient_msg2_failure_on_the_restart_path_leaves_the_fresh_leg_pendi
     let initiator = make_node();
     let initiator_addr = node_addr_of(&initiator);
     let source_addr = TransportAddr::from_string("aa:bb:cc:dd:ee:ff");
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     // An interface no host has, so every send off this transport reports
     // `InterfaceUnavailable` — the real error from the real code path.

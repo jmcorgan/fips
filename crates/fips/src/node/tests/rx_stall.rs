@@ -105,7 +105,7 @@ async fn node_with_udp_and_tcp(connect_timeout_ms: u64) -> (Node, PacketTx, Sock
         .transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
     node.runtime.inlets.stage_packets(None, rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     (node, tx, udp_addr)
 }
 

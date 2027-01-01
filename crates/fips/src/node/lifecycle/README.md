@@ -15,7 +15,12 @@ What to bring up, what to tear down and in which order is decided by
 `SupervisorFsm` in `supervisor.rs`, a synchronous `step(Event) ->
 Vec<Action>` machine that reads no clock and performs no I/O. `mod.rs` is
 its driver: it performs each `SpawnChild` or `StopChild` the machine names
-and reports the result back as an `Event`. The machine's children are the
+and reports the result back as an `Event`. The driver reaches the machine
+and the published `NodeState` through `Supervisor`, whose two fields are
+private: `plan` begins a start, a stop or a drain, or ends a drain's window,
+and returns the actions; `note` reports what became of a child and returns
+the health that resolved, if any, publishing nothing; and `publish` is the one
+write of the state. The machine's children are the
 substrate the node's health is judged against: each transport (by id), the
 encrypt and decrypt worker pools, Nostr rendezvous, mDNS, the TUN device
 and the DNS responder.
@@ -27,7 +32,9 @@ and the DNS responder.
   counts, and worker-pool losses are `Degraded` at most. The machine
   carries this fork to the driver as `Action::PublishState`; the other
   transitions of the published `NodeState` (`Starting`, `Draining`,
-  `Stopping`, `Stopped`) are direct writes in the driver.
+  `Stopping`, `Stopped`) are the driver's own. A start keeps the last health
+  its children and their interfaces resolve and publishes it once, at its
+  end; a child's exit and a presence edge at runtime publish at once.
 - **Degraded is a level.** An interface-bound transport may come up
   absent and bind later, or unbind and rebind at runtime;
   `Event::ChildAbsent` and `Event::ChildPresent` move it in and out of a
@@ -58,8 +65,14 @@ and the DNS responder.
 ## Files
 
 - `mod.rs`: the driver. `start` (channels, transports, the supervised
-  bring-up, the netmon detector), `stop`, `enter_drain`, `finish_shutdown`
-  and `execute_teardown`; `drain_transport_presence`, which turns
+  bring-up, the netmon detector), with one method per child that starts it,
+  logs what came of it and returns the event for the machine
+  (`start_transport`, `start_encrypt`, `start_decrypt`, `start_nostr`,
+  `start_mdns`, `start_tun`, `start_dns`); `stop`, `enter_drain`,
+  `finish_shutdown` and `execute_teardown`, which stops each child of its plan
+  with `stop_child`. The steps between two children, such as the peers'
+  connection and the adapter's attach, are in `start` and `execute_teardown`
+  themselves; `drain_transport_presence`, which turns
   interface presence edges into machine events; the outbound dial
   (`initiate_peer_connections`, `initiate_peer_connection`,
   `initiate_connection`, `open_dial`, `poll_pending_connects` for
@@ -79,9 +92,9 @@ and the DNS responder.
   refuses such a peer.
 - `supervisor.rs`: `SupervisorFsm` with its `Child`, `Event`, `Action`,
   `Health`, `FailReason` and `SupState`, and `Supervisor`, the node's
-  `supervisor` field: the published `NodeState` and the machine. Its module doc describes the
-  bring-up and teardown order, the bounded drain, the health policy and
-  interface presence. The Nostr and mDNS rendezvous, the transports with the
+  `supervisor` field: the published `NodeState` and the machine. Its module
+  doc describes the bring-up and teardown order, the bounded drain, the health
+  policy and interface presence. The Nostr and mDNS rendezvous, the transports with the
   UDP sockets a teardown waits on, the sender an embedder armed for the UDP
   listen sockets, the worker pools, the IPv6 adapter's handles
   and link, the packet channel, the channels the children report their exits
@@ -108,7 +121,9 @@ The peering decisions the discovery polls feed are in `../peering/`; the
 receive loop that calls the polls on its tick is `../dataplane/rx_loop.rs`.
 Node-level tests of this level's behaviour are in `../tests/`, among them
 `update_peers.rs` (the runtime peer list), `bootstrap.rs` (the traversal
-hand-over), `second_start.rs` (a node stopped and started again) and
+hand-over), `second_start.rs` (a node stopped and started again), `health.rs`
+(which health a start publishes, and what a teardown forgets), `order.rs` (the
+order of a start, a stop and a drain, the writes of the state included) and
 `unit.rs`.
 
 ## Rules for this level
@@ -117,6 +132,10 @@ hand-over), `second_start.rs` (a node stopped and started again) and
   does not reorder children itself. The drain and the immediate stop share
   one teardown author, so the order is defined once.
 - The machine stays sans-IO: time and outcomes enter only as `Event`s.
+- A stop and a drain rebuild the machine from the children observed present
+  (`Supervisor::seed`), so it forgets which had failed or were absent. A drain
+  publishes `Draining` before it sends the `Disconnect`s, and a start with no
+  transport publishes `Failed` before it tears down what did come up.
 - A subsystem whose death should not change node health does not become a
   `Child`.
 - New unit tests go in a separate test file, not in a further inline

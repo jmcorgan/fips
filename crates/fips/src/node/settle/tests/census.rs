@@ -1,12 +1,12 @@
 //! The census of the node's state, and the scan that keeps a peer's record
 //! closed.
 //!
-//! Every field of `Node`, of the names, of the path driver, and of the runtime
-//! and its parts is listed here with what holds it: one of this module's
-//! per-peer map wrappers, the facets of the transition table whose rows it
-//! holds, or an exemption with its reason. The list is read against the
-//! struct's source, so a field added with no line, or a line left for a field
-//! that is gone, fails whatever the field's type. A struct inside
+//! Every field of `Node`, of the supervisor, of the names, of the path driver,
+//! and of the runtime and its parts is listed here with what holds it: one of
+//! this module's per-peer map wrappers, the facets of the transition table
+//! whose rows it holds, or an exemption with its reason. The list is read
+//! against the struct's source, so a field added with no line, or a line left
+//! for a field that is gone, fails whatever the field's type. A struct inside
 //! another has a list of its own, and the facets of the two lists are the
 //! same. That catches what a scan for types naming a peer cannot: a per-peer
 //! map inside a new struct, or behind a type alias. What it still cannot catch
@@ -149,6 +149,17 @@ const NODE: &[(&str, Held)] = &[
             "working memory a rekey machine opens one frame into; it means nothing between calls",
         ),
     ),
+];
+
+/// Every field of the lifecycle supervisor, with what holds it.
+// The machine comes first: the scan is tried without the first field listed,
+// and the machine has a `state` of its own in the same source.
+const SUPERVISOR: &[(&str, Held)] = &[
+    (
+        "fsm",
+        Exempt("the node's children, its transports and tasks, not its peers"),
+    ),
+    ("state", Exempt(NODE_WIDE)),
 ];
 
 /// Every field of the node's names, with what holds it.
@@ -313,6 +324,8 @@ const SETTERS: &[&str] = &[
 ];
 
 static NODE_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../mod.rs")));
+static SUPERVISOR_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../lifecycle/supervisor.rs")));
 static NAMES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../names.rs")));
 static PATH_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../handlers/path.rs")));
@@ -566,9 +579,9 @@ fn every_path_driver_field_has_an_owner() {
 }
 
 #[test]
-fn every_field_of_the_names_the_runtime_and_its_parts_has_an_owner_and_the_scan_finds_a_planted_one()
- {
-    let parts: [(&str, &str, List); 11] = [
+fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_planted_one() {
+    let parts: [(&str, &str, List); 12] = [
+        (&SUPERVISOR_SOURCE, "Supervisor", SUPERVISOR),
         (&NAMES_SOURCE, "Names", NAMES),
         (&RUNTIME_SOURCE, "Runtime", RUNTIME),
         (&SEAMS_SOURCE, "Seams", SEAMS),
@@ -605,6 +618,7 @@ fn every_field_of_the_names_the_runtime_and_its_parts_has_an_owner_and_the_scan_
 #[test]
 fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
     for (outer, field, inner) in [
+        (("Node", NODE), "supervisor", ("Supervisor", SUPERVISOR)),
         (("Node", NODE), "names", ("Names", NAMES)),
         (("Node", NODE), "paths", ("PathDriver", PATH_DRIVER)),
         (("Transports", TRANSPORTS), "adopted", ("Adopted", ADOPTED)),
@@ -653,6 +667,7 @@ fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
 fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_table() {
     for (field, held) in NODE
         .iter()
+        .chain(SUPERVISOR)
         .chain(NAMES)
         .chain(PATH_DRIVER)
         .chain(TRANSPORTS)

@@ -46,7 +46,7 @@ fn enqueue_open(node: &mut Node, npub: &str, transport: &str, addr: &str) {
         }],
         ..DiscoveryPools::default()
     };
-    let gate = Gate::from_state(node.supervisor.state);
+    let gate = Gate::from_state(node.supervisor.state());
     let (_, tally) = node.peering.reconciler.reconcile_overlay(
         &policy,
         &observed,
@@ -242,7 +242,7 @@ async fn tcp_node() -> Node {
         .transports
         .insert(TransportId::new(1), TransportHandle::Tcp(tcp));
     node.runtime.inlets.stage_packets(None, rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     node
 }
 

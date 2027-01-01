@@ -75,7 +75,7 @@ async fn test_adopted_udp_traversal_completes_handshake() {
         .runtime
         .inlets
         .stage_packets(packet_tx_a.clone(), packet_rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a.supervisor.force(NodeState::Running);
 
     let mut transport_b = UdpTransport::new(transport_id_b, None, udp_config, packet_tx_b.clone());
     transport_b.start_async().await.unwrap();
@@ -85,7 +85,7 @@ async fn test_adopted_udp_traversal_completes_handshake() {
         .runtime
         .inlets
         .stage_packets(packet_tx_b.clone(), packet_rx_b);
-    node_b.supervisor.state = NodeState::Running;
+    node_b.supervisor.force(NodeState::Running);
     node_b
         .runtime
         .transports
@@ -132,7 +132,7 @@ async fn test_failed_adopted_traversal_cleans_up_transport() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     node.index_allocator = IndexAllocator::with_max_attempts(0);
 
     let peer = make_node();
@@ -248,7 +248,7 @@ async fn test_adopted_traversal_skips_already_connected_peer() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     let transport_id = TransportId::new(1);
     let link_id = LinkId::new(1);
@@ -308,19 +308,19 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
         .runtime
         .inlets
         .stage_packets(packet_tx_a.clone(), packet_rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a.supervisor.force(NodeState::Running);
 
     node_b
         .runtime
         .inlets
         .stage_packets(packet_tx_b.clone(), packet_rx_b);
-    node_b.supervisor.state = NodeState::Running;
+    node_b.supervisor.force(NodeState::Running);
 
     node_c
         .runtime
         .inlets
         .stage_packets(packet_tx_c.clone(), packet_rx_c);
-    node_c.supervisor.state = NodeState::Running;
+    node_c.supervisor.force(NodeState::Running);
 
     let mut transport_a = UdpTransport::new(transport_id_a, None, udp_config.clone(), packet_tx_a);
     transport_a.start_async().await.unwrap();
@@ -445,7 +445,7 @@ async fn test_adopted_udp_inherits_mtu_from_single_primary_config() {
 
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
     let adopted_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -494,7 +494,7 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
 
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
     let adopted_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -528,7 +528,7 @@ async fn adopted_interface(config: Config, name: &str, own: Option<UdpConfig>) -
     let mut node = make_node_with(config);
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -603,7 +603,7 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
     let (tx_a, rx_a) = packet_channel(64);
     let (tx_b, rx_b) = packet_channel(64);
     node_a.runtime.inlets.stage_packets(tx_a, rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a.supervisor.force(NodeState::Running);
 
     let id_b = TransportId::new(1);
     let listen = UdpConfig {
@@ -614,7 +614,7 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
     transport_b.start_async().await.unwrap();
     let addr_b = transport_b.local_addr().unwrap();
     node_b.runtime.inlets.stage_packets(tx_b, rx_b);
-    node_b.supervisor.state = NodeState::Running;
+    node_b.supervisor.force(NodeState::Running);
     node_b
         .runtime
         .transports
@@ -689,7 +689,7 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
         .runtime
         .inlets
         .stage_packets(packet_tx_a.clone(), packet_rx_a);
-    node_a.supervisor.state = NodeState::Running;
+    node_a.supervisor.force(NodeState::Running);
 
     let mut transport_b = UdpTransport::new(transport_id_b, None, udp_config, packet_tx_b.clone());
     transport_b.start_async().await.unwrap();
@@ -699,7 +699,7 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
         .runtime
         .inlets
         .stage_packets(packet_tx_b.clone(), packet_rx_b);
-    node_b.supervisor.state = NodeState::Running;
+    node_b.supervisor.force(NodeState::Running);
     node_b
         .runtime
         .transports
@@ -1072,7 +1072,7 @@ pub(super) async fn lan_node_with(config: Config) -> Node {
     node.runtime
         .inlets
         .stage_packets(packet_tx.clone(), packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     let mut transport = UdpTransport::new(
         transport_id,
         None,
@@ -1562,7 +1562,7 @@ async fn an_unknown_version_datagram_on_a_real_adopted_socket_sets_the_cooldown(
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.runtime.features.nostr_mut().set_engine(engine.clone());
 
@@ -1663,7 +1663,7 @@ async fn an_adopted_udp_instance_keeps_punch_packets_from_the_node() {
     let mut node = make_node();
     node.runtime.inlets.open_packets(64);
     let mut packet_rx = node.runtime.inlets.take_packets().unwrap();
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     let peer = make_node();
     let peer_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1719,7 +1719,7 @@ impl End {
         node.runtime
             .transports
             .insert(own, TransportHandle::Udp(udp));
-        node.supervisor.state = NodeState::Running;
+        node.supervisor.force(NodeState::Running);
         let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
         node.runtime.features.nostr_mut().set_engine(engine.clone());
         End {

@@ -43,9 +43,9 @@ drops it because decrypt workers are turned off, or the node goes.
   reads: the packets of every transport, the supervised children's exits, the
   interface presence of its transports, the IPv6 adapter's exits and the
   network detector's changes. A start opens the first three and is handed the
-  receivers of the others; the loop takes each receiver once. It keeps the
-  sender of each channel it opens, so the channel stays open after the loop has
-  taken the receiver.
+  receivers of the others; the loop takes all five at once (`take`), or none
+  where there is no packet channel. It keeps the sender of each channel it
+  opens, so the channel stays open after the loop has taken the receiver.
 - `pools.rs`: `Pools`, the encrypt and decrypt worker pools and the receivers
   of what their workers send back: the frames a decrypt worker opened or could
   not, and the sends an encrypt worker found unreachable. The decrypt channel
@@ -107,6 +107,13 @@ drops it because decrypt workers are turned off, or the node goes.
   waits for one of these channels to close can rely on neither order. A part
   that is moved or added keeps the seams first, then the rendezvous, then the
   workers and the adapter, and the transports between those and the channels.
+- What a loop takes (`take` of `Inlets`, `Adapter` and `Pools`) stands in an
+  idle channel for a receiver that is not there, and hands out that channel's
+  sender with it. The loop holds each such sender, under a name of its own, for
+  as long as it runs: an arm that acts on whatever `recv` returns is ready in
+  every round once its channel is closed, and starves the arms after it.
+  `../tests/order.rs` checks that the loop of a node never started still
+  reaches its tick.
 - The parts decide no order. When a channel is opened, taken or dropped is
   written where the start, the stop and the loop are. A step a part carries out
   has its mark inside the part.

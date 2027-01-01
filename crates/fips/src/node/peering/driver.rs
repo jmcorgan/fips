@@ -87,7 +87,7 @@ impl Node {
         }
         let policy =
             self.build_peering_policy(self.config().auto_connect_peers().cloned().collect());
-        let gate = Gate::from_state(self.supervisor.state);
+        let gate = Gate::from_state(self.supervisor.state());
         let _ = self
             .peering
             .reconciler
@@ -119,7 +119,7 @@ impl Node {
     pub(in crate::node) fn note_link_dead(&mut self, node_addr: NodeAddr, now: PeeringInstant) {
         let policy =
             self.build_peering_policy(self.config().auto_connect_peers().cloned().collect());
-        let gate = Gate::from_state(self.supervisor.state);
+        let gate = Gate::from_state(self.supervisor.state());
         let _ = self
             .peering
             .reconciler
@@ -131,7 +131,7 @@ impl Node {
     pub(in crate::node) fn note_barred(&mut self, node_addr: NodeAddr, now: PeeringInstant) {
         let policy =
             self.build_peering_policy(self.config().auto_connect_peers().cloned().collect());
-        let gate = Gate::from_state(self.supervisor.state);
+        let gate = Gate::from_state(self.supervisor.state());
         let _ = self
             .peering
             .reconciler
@@ -159,7 +159,7 @@ impl Node {
         let policy = self.build_peering_policy(Vec::new());
         let observed = self.observe_peering();
         let budget = self.build_peering_budget();
-        let gate = Gate::from_state(self.supervisor.state);
+        let gate = Gate::from_state(self.supervisor.state());
         let actions = self.peering.reconciler.reconcile(
             &policy,
             &observed,

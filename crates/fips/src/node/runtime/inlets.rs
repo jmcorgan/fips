@@ -3,9 +3,10 @@
 
 use tokio::sync::mpsc;
 
-use crate::ipv6tun::lifecycle::ExitRx;
+use super::{Kept, or_idle};
+use crate::ipv6tun::lifecycle::{Exit, ExitRx};
 use crate::node::lifecycle::supervisor::Child;
-use crate::node::netmon::NetChangeRx;
+use crate::node::netmon::{NetChange, NetChangeRx};
 use crate::transport::{
     PacketRx, PacketTx, PresenceRx, PresenceTx, TransportPresence, packet_channel,
 };
@@ -18,9 +19,8 @@ const EDGES: usize = 16;
 
 /// The ends the node holds of the channels its receive loop reads.
 ///
-/// A start opens a channel or is handed its receiver; the loop takes each
-/// receiver once and reads a channel nothing sends on in place of one that
-/// is not there. Where a sender is held here too, it is the keep-alive: the
+/// A start opens a channel or is handed its receiver, and the loop takes them
+/// all at once ([`Self::take`]). Where a sender is held here too, it is the keep-alive: the
 /// loop takes only the receiver, so the channel never closes while the node
 /// runs.
 #[derive(Default)]
@@ -68,6 +68,21 @@ pub(in crate::node) struct Inlets {
     netmon_rx: Option<NetChangeRx>,
 }
 
+/// What [`Inlets::take`] hands the receive loop: the packets of the node's
+/// transports, and four receivers that may be idle.
+pub(in crate::node) struct Taken {
+    /// The packets of every transport.
+    pub(in crate::node) packets: PacketRx,
+    /// The children that ended on their own.
+    pub(in crate::node) exits: Kept<Child>,
+    /// The IPv6 adapter's children that ended on their own.
+    pub(in crate::node) adapter_exits: Kept<Exit>,
+    /// The interfaces that came or went.
+    pub(in crate::node) presence: Kept<TransportPresence>,
+    /// The changes of network.
+    pub(in crate::node) netmon: Kept<NetChange>,
+}
+
 impl Inlets {
     /// Open the channel transports deliver packets on, which holds `size` of
     /// them, and return a sender for the transports of this start.
@@ -88,6 +103,8 @@ impl Inlets {
     /// Open the channel interface-bound transports report their presence on.
     pub(in crate::node) fn open_presence(&mut self) {
         let (tx, rx) = mpsc::channel(EDGES);
+        #[cfg(test)]
+        crate::node::order::lend_presence(&tx);
         self.presence_tx = Some(tx);
         self.presence_rx = Some(rx);
     }
@@ -152,29 +169,27 @@ impl Inlets {
         edges
     }
 
-    /// Take the packet receiver.
+    /// Take the receivers for a receive loop, each that is not there as an
+    /// idle one. `None`, with nothing taken, when there is no packet receiver:
+    /// no start has opened the channel, a stop has dropped it, or a loop has
+    /// taken it.
+    pub(in crate::node) fn take(&mut self) -> Option<Taken> {
+        // The packets come first, so that a node with none keeps the rest.
+        let packets = self.packet_rx.take()?;
+        Some(Taken {
+            packets,
+            exits: or_idle(self.child_exit_rx.take(), || mpsc::channel(1)),
+            adapter_exits: or_idle(self.exit_rx.take(), || mpsc::channel(1)),
+            presence: or_idle(self.presence_rx.take(), || mpsc::channel(1)),
+            netmon: or_idle(self.netmon_rx.take(), || mpsc::channel(1)),
+        })
+    }
+
+    /// Take the packet receiver alone, for a test that reads it in place of a
+    /// receive loop.
+    #[cfg(test)]
     pub(in crate::node) fn take_packets(&mut self) -> Option<PacketRx> {
         self.packet_rx.take()
-    }
-
-    /// Take the receiver of the children's exits.
-    pub(in crate::node) fn take_exits(&mut self) -> Option<mpsc::Receiver<Child>> {
-        self.child_exit_rx.take()
-    }
-
-    /// Take the receiver of the presence edges.
-    pub(in crate::node) fn take_presence(&mut self) -> Option<PresenceRx> {
-        self.presence_rx.take()
-    }
-
-    /// Take the receiver of the IPv6 adapter's children's exits.
-    pub(in crate::node) fn take_adapter_exits(&mut self) -> Option<ExitRx> {
-        self.exit_rx.take()
-    }
-
-    /// Take the receiver of the network detector's changes.
-    pub(in crate::node) fn take_netmon(&mut self) -> Option<NetChangeRx> {
-        self.netmon_rx.take()
     }
 
     /// Whether the node holds neither end of the packet channel.

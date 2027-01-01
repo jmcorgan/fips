@@ -268,7 +268,7 @@ impl Pair {
         // A started daemon's state: the reconnect and discovery dials are
         // gated on it.
         for tn in nodes.iter_mut() {
-            tn.node.supervisor.state = crate::node::NodeState::Running;
+            tn.node.supervisor.force(crate::node::NodeState::Running);
         }
         let mut pair = Pair {
             nodes,

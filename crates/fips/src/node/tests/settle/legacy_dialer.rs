@@ -145,7 +145,7 @@ impl Device {
         let t2 = TransportId::new(2);
         let mut second = Vec::new();
         for tn in nodes.iter_mut() {
-            tn.node.supervisor.state = crate::node::NodeState::Running;
+            tn.node.supervisor.force(crate::node::NodeState::Running);
             let a2 = alias(&tn.addr, t2);
             let lo = LoopbackTransport::with_mtu(t2, a2.clone(), 1280, LOOPBACK_REGISTRY.clone());
             tn.node

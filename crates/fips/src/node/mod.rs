@@ -551,7 +551,7 @@ pub struct Node {
 
     // === Lifecycle Supervisor ===
     /// Owner of the published `NodeState` and the sans-IO supervisor FSM that
-    /// authors the spawn/teardown ordering. Reached via `self.supervisor.*`.
+    /// authors the spawn/teardown ordering, both changed through its methods.
     supervisor: lifecycle::supervisor::Supervisor,
 
     // === Spanning Tree ===
@@ -1746,7 +1746,7 @@ impl Node {
 
     /// Get the node state.
     pub fn state(&self) -> NodeState {
-        self.supervisor.state
+        self.supervisor.state()
     }
 
     /// Get the node uptime.
@@ -1756,7 +1756,7 @@ impl Node {
 
     /// Check if node is operational.
     pub fn is_running(&self) -> bool {
-        self.supervisor.state.is_operational()
+        self.supervisor.state().is_operational()
     }
 
     /// Check if this is a leaf-only node.
@@ -2091,7 +2091,7 @@ impl Node {
         let snapshot = crate::control::snapshot::StatsSnapshot {
             history: std::sync::Arc::new(self.stats_history.clone()),
             estimated_mesh_size: self.estimated_mesh_size,
-            state: self.supervisor.state,
+            state: self.supervisor.state(),
             connection_count: self.connection_count(),
             peer_count: self.peers.len(),
             link_count: self.links.len(),
@@ -5121,7 +5121,7 @@ impl fmt::Debug for Node {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Node")
             .field("node_addr", self.node_addr())
-            .field("state", &self.supervisor.state)
+            .field("state", &self.supervisor.state())
             .field("is_leaf_only", &self.is_leaf_only())
             .field("connections", &self.connection_count())
             .field("peers", &self.peer_count())

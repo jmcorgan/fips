@@ -7,6 +7,30 @@ use crate::transport::ReceivedPacket;
 use fips_core::transport::{TransportAddr, TransportId};
 use tokio::sync::mpsc::error::TryRecvError;
 
+/// What a receive loop takes from `inlets`, over a packet channel opened for
+/// it.
+fn taken(inlets: &mut Inlets) -> Taken {
+    inlets.open_packets(1);
+    inlets.take().expect("defect: nothing to take")
+}
+
+/// The receiver in `kept`, which must be the node's own and not an idle one.
+#[track_caller]
+fn held<T>(kept: Kept<T>) -> mpsc::Receiver<T> {
+    let (rx, idle) = kept;
+    assert!(
+        idle.is_none(),
+        "defect: an idle channel is handed out in place of the one held"
+    );
+    rx
+}
+
+/// Whether `kept` is an idle channel, which stays open while its sender is
+/// held.
+fn idle<T>(kept: &mut Kept<T>) -> bool {
+    kept.1.is_some() && matches!(kept.0.try_recv(), Err(TryRecvError::Empty))
+}
+
 /// An edge of the transport `id`.
 fn edge(id: u32) -> TransportPresence {
     TransportPresence {
@@ -48,9 +72,9 @@ fn the_packet_channel_holds_the_size_asked_for_and_every_sender_feeds_the_receiv
         Some(2),
         "defect: the packets are not on the receiver the node holds"
     );
-    let mut rx = inlets.take_packets().expect("defect: no receiver to take");
+    let mut rx = inlets.take().expect("defect: no receiver to take").packets;
     assert!(
-        inlets.packets().is_none() && inlets.take_packets().is_none(),
+        inlets.packets().is_none() && inlets.take().is_none(),
         "defect: the receiver is taken twice"
     );
     for id in [1, 2] {
@@ -85,7 +109,7 @@ fn a_drop_of_the_packet_channel_lets_go_of_both_ends() {
     // Once the receive loop has taken the receiver, the sender is the only end
     // left to drop.
     let transport = inlets.open_packets(1);
-    let mut rx = inlets.take_packets().unwrap();
+    let mut rx = inlets.take().unwrap().packets;
     assert!(
         !inlets.packets_gone(),
         "defect: a channel whose sender is held reads as gone"
@@ -103,15 +127,15 @@ fn a_drop_of_the_packet_channel_lets_go_of_both_ends() {
 fn a_taken_exit_receiver_hears_a_child_and_stays_open_once_the_child_is_gone() {
     let mut inlets = Inlets::default();
     assert!(
-        inlets.exit_tx().is_none() && inlets.take_exits().is_none(),
+        inlets.exit_tx().is_none() && idle(&mut taken(&mut inlets).exits),
         "defect: an end of the exit channel exists before a start opens it"
     );
 
     inlets.open_exits();
     let child = inlets.exit_tx().expect("defect: no sender for a child");
-    let mut rx = inlets.take_exits().expect("defect: no receiver to take");
+    let mut rx = held(taken(&mut inlets).exits);
     assert!(
-        inlets.take_exits().is_none(),
+        idle(&mut taken(&mut inlets).exits),
         "defect: the receiver is taken twice"
     );
 
@@ -148,7 +172,7 @@ fn the_queued_presence_edges_come_once_in_order_and_leave_the_channel_to_the_loo
         .try_send(edge(3))
         .expect("defect: reading the edges closed the channel");
     drop(binder);
-    let mut rx = inlets.take_presence().expect("defect: no receiver to take");
+    let mut rx = held(taken(&mut inlets).presence);
     assert_eq!(rx.try_recv(), Ok(edge(3)));
     assert_eq!(
         rx.try_recv(),
@@ -180,13 +204,14 @@ fn a_second_open_replaces_both_ends_of_a_channel() {
     );
     inlets.exit_tx().unwrap().try_send(Child::Dns).unwrap();
     inlets.presence_tx().unwrap().try_send(edge(1)).unwrap();
+    let taken = taken(&mut inlets);
     assert_eq!(
-        inlets.take_exits().unwrap().try_recv(),
+        held(taken.exits).try_recv(),
         Ok(Child::Dns),
         "defect: the exit channel's ends are of two channels"
     );
     assert_eq!(
-        inlets.take_presence().unwrap().try_recv(),
+        held(taken.presence).try_recv(),
         Ok(edge(1)),
         "defect: the presence channel's ends are of two channels"
     );
@@ -197,7 +222,7 @@ fn a_dropped_network_receiver_closes_the_detectors_channel_and_a_taken_one_does_
     let mut inlets = Inlets::default();
     let (tx, rx) = mpsc::channel(1);
     inlets.set_netmon(rx);
-    let mut rx = inlets.take_netmon().expect("defect: no receiver to take");
+    let mut rx = held(taken(&mut inlets).netmon);
     inlets.drop_netmon();
     tx.try_send(NetChange::for_test(1)).unwrap();
     assert!(
@@ -208,7 +233,7 @@ fn a_dropped_network_receiver_closes_the_detectors_channel_and_a_taken_one_does_
     inlets.set_netmon(rx);
     inlets.drop_netmon();
     assert!(
-        tx.is_closed() && inlets.take_netmon().is_none(),
+        tx.is_closed() && idle(&mut taken(&mut inlets).netmon),
         "defect: the network receiver outlives its drop"
     );
 }
@@ -222,15 +247,68 @@ fn the_adapters_exits_are_taken_apart_from_the_childrens() {
     let (tx, rx) = mpsc::channel(1);
     inlets.set_adapter_exits(rx);
     tx.try_send(Exit::Tun).unwrap();
-    let mut rx = inlets
-        .take_adapter_exits()
-        .expect("defect: no receiver to take");
+    inlets.exit_tx().unwrap().try_send(Child::Mdns).unwrap();
+    let taken = taken(&mut inlets);
     assert!(
-        matches!(rx.try_recv(), Ok(Exit::Tun)) && inlets.take_adapter_exits().is_none(),
+        matches!(held(taken.adapter_exits).try_recv(), Ok(Exit::Tun)),
         "defect: the adapter's receiver is not the one it was given"
     );
+    assert_eq!(
+        held(taken.exits).try_recv(),
+        Ok(Child::Mdns),
+        "defect: the children's receiver is not the one a start opened"
+    );
+}
+
+#[test]
+fn a_take_with_no_packet_channel_leaves_every_other_receiver() {
+    let mut inlets = Inlets::default();
+    inlets.open_exits();
+    inlets.open_presence();
+    let (_adapter, rx) = mpsc::channel(1);
+    inlets.set_adapter_exits(rx);
+    let (_netmon, rx) = mpsc::channel(1);
+    inlets.set_netmon(rx);
     assert!(
-        inlets.take_exits().is_some(),
-        "defect: taking the adapter's receiver took the children's"
+        inlets.take().is_none(),
+        "defect: a node with no packet channel has receivers to serve"
+    );
+
+    let taken = taken(&mut inlets);
+    assert_eq!(
+        [
+            taken.exits.1.is_some(),
+            taken.adapter_exits.1.is_some(),
+            taken.presence.1.is_some(),
+            taken.netmon.1.is_some(),
+        ],
+        [false; 4],
+        "defect: a refused take lost the exits, the adapter's exits, the \
+         presence edges or the changes of network"
+    );
+}
+
+/// An idle channel comes with its sender, and closes when that is dropped, so
+/// whoever reads the receiver has to hold both.
+#[test]
+fn a_receiver_no_start_made_is_taken_as_an_idle_channel_with_its_sender() {
+    fn open_until_its_sender_goes<T>(mut kept: Kept<T>) -> bool {
+        let open = idle(&mut kept);
+        let (mut rx, sender) = kept;
+        drop(sender);
+        open && matches!(rx.try_recv(), Err(TryRecvError::Disconnected))
+    }
+
+    let taken = taken(&mut Inlets::default());
+    assert_eq!(
+        [
+            open_until_its_sender_goes(taken.exits),
+            open_until_its_sender_goes(taken.adapter_exits),
+            open_until_its_sender_goes(taken.presence),
+            open_until_its_sender_goes(taken.netmon),
+        ],
+        [true; 4],
+        "defect: an idle exit, adapter exit, presence or network channel is \
+         not open exactly as long as the sender handed out with it"
     );
 }

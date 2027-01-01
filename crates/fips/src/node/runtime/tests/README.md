@@ -12,7 +12,7 @@ mod tests;
 so it keeps access to the source file's private items.
 
 - `adapter.rs`: tests for `../adapter.rs`. The ends an attach made are held and
-  each receiver taken once; an unlink closes the link in both directions; and
+  each receiver taken once, as is that of a TUN the embedder owns; an unlink closes the link in both directions; and
   the payload limit is pushed once for each change, and only recorded while
   there is no link.
 - `adopted.rs`: tests for `../adopted.rs`. A datagram of an unknown version names
@@ -20,7 +20,9 @@ so it keeps access to the source file's private items.
   link once noted keeps the refusal after it drops; a transport that nothing is
   on is given up only after the limit without a break; and a removed transport
   is no longer adopted and names no peer.
-- `inlets.rs`: tests for `../inlets.rs`. A receiver is taken once, and its
+- `inlets.rs`: tests for `../inlets.rs`. A receiver is taken once; one that is
+  not there is taken as an idle channel, open as long as the sender handed out
+  with it; a take with no packet channel leaves the other receivers; a taken
   channel stays open when the last child or transport holding a sender is gone;
   presence edges already queued are read in order without taking the receiver;
   a second open leaves nothing of the first; the packet channel opens at the

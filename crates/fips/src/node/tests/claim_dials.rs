@@ -29,7 +29,7 @@ async fn claim_pair() -> Vec<TestNode> {
         make_test_node_ble_with(2, auto).await,
     ];
     larger_second(&mut nodes);
-    nodes[1].node.supervisor.state = NodeState::Running;
+    nodes[1].node.supervisor.force(NodeState::Running);
     nodes
 }
 

@@ -428,7 +428,7 @@ async fn full_started(tun: &str) -> Node {
     let mut node = full();
     node.start().await.expect("precondition: the node starts");
     assert_eq!(
-        (node.state(), node.supervisor.fsm.degraded_children()),
+        (node.state(), node.supervisor.degraded()),
         (NodeState::Degraded, [Child::Tun].into()),
         "precondition: every child but the TUN came up"
     );
@@ -445,7 +445,7 @@ async fn a_start_runs_its_steps_in_the_written_order() {
     node.start().await.expect("precondition: the node starts");
     let got = steps();
     assert_eq!(
-        (node.state(), node.supervisor.fsm.degraded_children()),
+        (node.state(), node.supervisor.degraded()),
         (NodeState::Degraded, [Child::Tun].into()),
         "precondition: every child but the TUN came up"
     );
@@ -725,7 +725,7 @@ async fn pair(config: Config) -> Vec<TestNode> {
 async fn a_peer_receives_the_disconnect_of_a_stopping_node() {
     let mut nodes = pair(Config::new()).await;
     // The pair was joined without a start, which is what a stop asks for.
-    nodes[0].node.supervisor.state = NodeState::Running;
+    nodes[0].node.supervisor.force(NodeState::Running);
     ended("a stop", nodes[0].node.stop()).await.unwrap();
     drain_all_packets(&mut nodes, false).await;
     assert_eq!(
@@ -804,6 +804,39 @@ async fn arms(node: &mut Node) -> Vec<Arm> {
         }
     }
     first
+}
+
+/// A node that was never started has no end of most of the channels its
+/// receive loop reads, and the loop reads idle ones it holds the senders of.
+/// Three arms before the tick take whatever their channel returns, so if one
+/// of those closed, its arm would be ready in every round and the loop would
+/// never come to its tick. The shutdown fires at the first one, so a loop that
+/// ends has had it.
+#[tokio::test]
+async fn the_receive_loop_of_a_node_that_was_never_started_reaches_its_tick() {
+    use crate::node::order::{Arm, before};
+
+    let mut config = Config::new();
+    config.node.control.enabled = false;
+    let mut node = make_node_with(config);
+    let (_packets, rx) = packet_channel(1);
+    node.runtime.inlets.stage_packets(None, rx);
+    let (ticked, tick) = tokio::sync::oneshot::channel();
+    before(Mark::Arm(Arm::Tick), move || {
+        ticked.send(()).expect("precondition: the loop runs");
+    });
+
+    let ran = tokio::time::timeout(
+        Duration::from_secs(10),
+        node.run_rx_loop_with_shutdown(async {
+            tick.await.expect("precondition: the step is still awaited");
+        }),
+    )
+    .await;
+    assert!(
+        matches!(ran, Ok(Ok(()))),
+        "defect: the receive loop never came to its tick: {ran:?}"
+    );
 }
 
 /// A pair whose first node drains for `secs` seconds, so that its receive
@@ -1090,7 +1123,7 @@ async fn a_failed_adoption_undoes_itself_in_the_written_order() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     // No session index can be allocated, so the dial that ends the adoption
     // fails.
     node.index_allocator = IndexAllocator::with_max_attempts(0);

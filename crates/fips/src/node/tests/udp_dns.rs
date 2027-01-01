@@ -69,7 +69,7 @@ pub(super) async fn hooked_node_with(config: Config, hook: TestResolver) -> (Nod
         .transports
         .insert(TransportId::new(UDP_ID), TransportHandle::Udp(udp));
     node.runtime.inlets.stage_packets(None, rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     (node, local)
 }
 

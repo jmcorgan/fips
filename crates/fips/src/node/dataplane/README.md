@@ -14,7 +14,8 @@ per-message behaviour the router hands off to lives in `../handlers/`,
 ## Data flow
 
 1. `Node::run_rx_loop_with_shutdown` (`rx_loop.rs`) takes the node's
-   receivers into locals and runs a `biased` `select!` over them: decrypt
+   receivers from its runtime (`../runtime/`) into locals, an idle channel
+   with its sender in place of each that is not there, and runs a `biased` `select!` over them: decrypt
    worker bounces, transport packets, child exits, interface presence
    edges, the IPv6 adapter's datagrams and learned keys, app-owned TUN
    packets, netmon changes, native API and control requests, the path

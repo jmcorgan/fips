@@ -27,6 +27,8 @@ mod watch;
 
 use std::sync::Arc;
 
+use tokio::sync::mpsc;
+
 use crate::ipv6tun::lifecycle::Handles;
 use crate::node::acl::PeerAclReloader;
 use crate::node::unsent::UnsentQueue;
@@ -42,6 +44,27 @@ pub(in crate::node) use adopted::MismatchEvidence;
 #[cfg(test)]
 pub(in crate::node) use transports::TransportDropState;
 pub(in crate::node) use transports::Transports;
+
+/// A receiver the receive loop reads, and the sender that keeps it open if
+/// nothing else does.
+///
+/// Whoever reads the receiver holds the sender for as long: with the last
+/// sender gone `recv` returns `None` at once, every time. The arms of the
+/// loop's `biased` select that take whatever `recv` returns would then run
+/// for ever, and no arm after them would.
+type Kept<T> = (mpsc::Receiver<T>, Option<mpsc::Sender<T>>);
+
+/// `rx`, or, where the node holds no such receiver, one of a channel made by
+/// `open` that nothing sends on, with its sender.
+fn or_idle<R, S>(rx: Option<R>, open: impl FnOnce() -> (S, R)) -> (R, Option<S>) {
+    match rx {
+        Some(rx) => (rx, None),
+        None => {
+            let (tx, rx) = open();
+            (rx, Some(tx))
+        }
+    }
+}
 
 /// The parts of the node that are plumbing and not protocol state.
 ///

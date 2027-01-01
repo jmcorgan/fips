@@ -89,7 +89,7 @@ async fn node_with_peer(addresses: Vec<PeerAddress>, auto_reconnect: bool) -> (N
     node.runtime
         .transports
         .insert(TransportId::new(1), TransportHandle::Udp(transport));
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     (node, addr)
 }
 

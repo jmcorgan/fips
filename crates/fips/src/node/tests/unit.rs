@@ -1183,7 +1183,7 @@ fn node_with_one_scheduled_retry() -> (Node, NodeAddr) {
     ));
     let mut node = Node::new(config).unwrap();
     node.note_handshake_timeout(peer_node_addr, Node::peering_now());
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     (node, peer_node_addr)
 }
 
@@ -1289,7 +1289,7 @@ async fn test_process_pending_retries_is_budgeted_per_tick() {
     // The retry-dial tick runs only under a `Reconciling` gate (it fires from the
     // rx loop, which spins only after start() reaches Running). Put the node in
     // Running so the retry-dial budget — the property under test — is exercised.
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
     node.process_pending_retries(peering_at(1)).await;
 
     let processed = addrs
@@ -1987,7 +1987,7 @@ async fn test_process_pending_retries_drops_expired_entries() {
 
     // Retry-dial runs only under a `Reconciling` gate; put the node in Running so
     // the expired-entry drop (the property under test) is reached.
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
     node.process_pending_retries(peering_at(1_000)).await;
 
     assert!(
@@ -2378,7 +2378,7 @@ async fn make_node_with_wide_transport_and_narrow_handoff() -> (Node, crate::Est
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
 
     let wide_id = node.allocate_transport_id();
     let wide = make_udp_transport_with_mtu(wide_id.as_u32(), 1452).await;
@@ -3163,7 +3163,7 @@ async fn process_pending_retries_gated_at_capacity() {
 
     // Running gate so the admission short-circuit (not the startup gate) is what
     // suppresses the dial — the fingerprint this test asserts on.
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
     node.process_pending_retries(peering_at(1_000)).await;
 
     // At capacity: gate short-circuits before due-list collection. The
@@ -3295,7 +3295,7 @@ async fn process_pending_retries_does_not_await_advert_refetch() {
         .set_engine(Arc::new(bootstrap));
     // Running gate, so the admission short-circuit is not what suppresses the
     // dial — same fingerprint the capacity-gate test relies on.
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
 
     let mut queued = Vec::new();
     for _ in 0..DUE_PEERS {
@@ -5562,7 +5562,7 @@ mod worker_liveness {
     use super::*;
     use crate::node::decrypt_worker::DecryptWorkerPool;
     use crate::node::encrypt_worker::EncryptWorkerPool;
-    use crate::node::lifecycle::supervisor::{Child, SupervisorFsm};
+    use crate::node::lifecycle::supervisor::Child;
     use crate::node::worker_set::{TestWorker, WorkerLiveness, wait_for};
     use std::collections::HashSet;
     use std::sync::mpsc;
@@ -5570,12 +5570,12 @@ mod worker_liveness {
     /// A node seeded straight into a full `Running` with both pools up.
     fn running_node() -> Node {
         let mut node = make_node();
-        node.supervisor.fsm = SupervisorFsm::running_with([
+        node.supervisor.seed(vec![
             Child::Transport(TransportId::new(1)),
             Child::EncryptWorkers,
             Child::DecryptWorkers,
         ]);
-        node.supervisor.state = NodeState::Running;
+        node.supervisor.force(NodeState::Running);
         node
     }
 
@@ -5620,12 +5620,7 @@ mod worker_liveness {
 
         let ((), logs) = crate::testutil::capture_logs(|| node.poll_worker_liveness());
         assert_eq!(node.state(), NodeState::Degraded);
-        assert!(
-            node.supervisor
-                .fsm
-                .degraded_children()
-                .contains(&Child::EncryptWorkers)
-        );
+        assert!(node.supervisor.degraded().contains(&Child::EncryptWorkers));
         let warnings = logs.warnings();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains(" pool=\"encrypt\""), "{warnings:?}");
@@ -5662,7 +5657,7 @@ mod worker_liveness {
         let ((), logs) = crate::testutil::capture_logs(|| node.poll_worker_liveness());
         assert_eq!(node.state(), NodeState::Degraded);
         assert_eq!(
-            node.supervisor.fsm.degraded_children(),
+            node.supervisor.degraded(),
             HashSet::from([Child::DecryptWorkers])
         );
         let warnings = logs.warnings();
@@ -5710,7 +5705,7 @@ mod worker_liveness {
         let taken = staged.encrypt.is_none() && staged.decrypt.is_none();
         let outcome = StartOutcome {
             state: node.state(),
-            degraded: node.supervisor.fsm.degraded_children(),
+            degraded: node.supervisor.degraded(),
             encrypt_installed: node.runtime.pools.encrypt().is_some(),
             decrypt_installed: node.runtime.pools.decrypt().is_some(),
         };
@@ -6376,7 +6371,7 @@ async fn failed_traversals_while_every_relay_is_unreachable_put_a_peer_in_no_coo
     };
     config.peers = vec![peer_config.clone()];
     let mut node = make_node_with(config);
-    node.supervisor.state = crate::node::NodeState::Running;
+    node.supervisor.force(crate::node::NodeState::Running);
 
     let bootstrap = Arc::new(NostrRendezvous::new_for_test_with_config(nostr.clone()));
     bootstrap.set_advert_relays_for_test(vec![relay]).await;

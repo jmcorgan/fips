@@ -189,7 +189,7 @@ async fn an_ipv6_only_socket_is_not_chosen_for_an_ipv4_address() {
 #[tokio::test]
 async fn an_mdns_advert_of_an_ipv4_address_is_dialled_from_a_dual_stack_socket() {
     let mut n = udp_node(Config::new(), vec![("main", socket("[::]:0", false))]).await;
-    n.node.supervisor.state = NodeState::Running;
+    n.node.supervisor.force(NodeState::Running);
     let (sock, addr, identity) = super::udp_dns::peer();
     let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),
@@ -237,7 +237,7 @@ async fn dialled_from_for_an_advert_on(arrived: u32, multipath: bool) -> (u16, u
     let port = |id| n.node.runtime.transports[&id].local_addr().unwrap().port();
     let (any, lan) = (port(TransportId::new(1)), port(bound));
 
-    n.node.supervisor.state = NodeState::Running;
+    n.node.supervisor.force(NodeState::Running);
     let (sock, addr, identity) = super::udp_dns::peer();
     let advert = crate::mdns::LanChange::Discovered(crate::mdns::LanDiscoveredPeer {
         npub: PeerIdentity::from_pubkey(identity.pubkey()).npub(),

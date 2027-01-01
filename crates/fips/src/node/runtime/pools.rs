@@ -3,13 +3,13 @@
 //!
 //! The start of the pools, their liveness sweep and the lines both log are
 //! in `../lifecycle/workers.rs`. The pools run on Unix only; elsewhere this
-//! holds nothing but the receiver of reports no worker sends, which the
-//! receive loop asks for on every platform.
+//! holds nothing but the receiver of reports no worker sends, and hands the
+//! receive loop, which reads both channels on every platform, idle ones.
 
 use tokio::sync::mpsc;
-#[cfg(unix)]
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use super::{Kept, or_idle};
 #[cfg(unix)]
 use crate::node::decrypt_worker::{DecryptWorkerEvent, DecryptWorkerPool};
 #[cfg(unix)]
@@ -81,6 +81,24 @@ pub(in crate::node) struct StagedPools {
     pub no_decrypt: bool,
 }
 
+/// What a decrypt worker sends back. Off Unix there is no such worker, and the
+/// receive loop, whose select has the arm on every platform, reads a channel
+/// of nothing.
+#[cfg(unix)]
+type Event = DecryptWorkerEvent;
+#[cfg(not(unix))]
+type Event = ();
+
+/// What [`Pools::take`] hands the receive loop, each receiver idle where there
+/// is none.
+pub(in crate::node) struct Taken {
+    /// The encrypt workers' reports of sends to unreachable addresses; idle
+    /// when no start has spawned an encrypt pool since the last take.
+    pub(in crate::node) reports: Kept<SendReport>,
+    /// What the decrypt workers return.
+    pub(in crate::node) events: (UnboundedReceiver<Event>, Option<UnboundedSender<Event>>),
+}
+
 #[cfg(unix)]
 impl Default for Pools {
     /// No pool, and an open channel for what the decrypt workers will return.
@@ -99,11 +117,16 @@ impl Default for Pools {
 }
 
 impl Pools {
-    /// Take the receiver of the encrypt workers' reports of unreachable
-    /// sends. `None` when no start has spawned an encrypt pool since the last
-    /// take.
-    pub(in crate::node) fn take_reports(&mut self) -> Option<mpsc::Receiver<SendReport>> {
-        self.reports.take()
+    /// Take what the workers send back, for a receive loop.
+    pub(in crate::node) fn take(&mut self) -> Taken {
+        #[cfg(unix)]
+        let events = self.events_rx.take();
+        #[cfg(not(unix))]
+        let events = None;
+        Taken {
+            reports: or_idle(self.reports.take(), || mpsc::channel(1)),
+            events: or_idle(events, mpsc::unbounded_channel),
+        }
     }
 
     /// Hold `rx` as the receiver of the reports, for a test that keeps the
@@ -132,7 +155,9 @@ impl Pools {
         &self.events_tx
     }
 
-    /// Take the receiver of what the decrypt workers return.
+    /// Take the receiver of what the decrypt workers return, for a test that
+    /// reads it in place of a receive loop.
+    #[cfg(test)]
     pub(in crate::node) fn take_events(&mut self) -> Option<UnboundedReceiver<DecryptWorkerEvent>> {
         self.events_rx.take()
     }

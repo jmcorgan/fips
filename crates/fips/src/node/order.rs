@@ -11,6 +11,8 @@
 //! A mark stays with what it marks: at the entry of the method that does the
 //! step, or around the expression that does it. A mark beside a call would
 //! stay put if only the call moved, and the test would stay green.
+//! The supervisor records its own: the event its state machine takes, the
+//! machine's rebuild and the write of the published state.
 //! A step of the tick is recorded by the name `instr_step!` or [`ordered!`]
 //! is given beside the call, so another test in `tests/order.rs` reads the
 //! tick's source and holds each name to the method it is around.
@@ -28,6 +30,8 @@ use crate::native::link::{NativeMessage, Outbound};
 use crate::node::NodeState;
 #[cfg(test)]
 use crate::node::lifecycle::supervisor::Child;
+#[cfg(test)]
+use crate::transport::PresenceTx;
 #[cfg(test)]
 use std::cell::{Cell, RefCell};
 #[cfg(test)]
@@ -188,12 +192,24 @@ pub(crate) struct Lent {
 #[cfg(test)]
 type Lender = Box<dyn FnOnce(Lent)>;
 
+/// What a test asked to be handed the presence channel's sender with.
+#[cfg(test)]
+type Binder = Box<dyn FnOnce(PresenceTx)>;
+
+/// A step a test waits for, and what it asked to run right before it.
+#[cfg(test)]
+type Awaited = (Mark, Box<dyn FnOnce()>);
+
 #[cfg(test)]
 thread_local! {
     /// The marks since [`arm`], or `None` while nothing is armed.
     static TRACE: RefCell<Option<Vec<Mark>>> = const { RefCell::new(None) };
     /// The closure [`on_lend`] installed, until a loop takes it.
     static LENDER: RefCell<Option<Lender>> = const { RefCell::new(None) };
+    /// The closure [`on_presence`] installed, until a start takes it.
+    static BINDER: RefCell<Option<Binder>> = const { RefCell::new(None) };
+    /// The step [`before`] waits for, and what runs there.
+    static BEFORE: RefCell<Option<Awaited>> = const { RefCell::new(None) };
     /// Whether the next wait for a kernel link event ends at once.
     static CARRIER: Cell<bool> = const { Cell::new(false) };
 }
@@ -211,9 +227,14 @@ pub(crate) fn take() -> Vec<Mark> {
     TRACE.take().expect("precondition: the trace is armed")
 }
 
-/// Add `mark` to the trace, if one is armed.
+/// Add `mark` to the trace, if one is armed, and run what a test put before
+/// the step.
 #[cfg(test)]
 pub(crate) fn record(mark: Mark) {
+    let due = BEFORE.with_borrow_mut(|before| before.take_if(|(at, _)| *at == mark));
+    if let Some((_, f)) = due {
+        f();
+    }
     TRACE.with_borrow_mut(|trace| {
         if let Some(trace) = trace {
             trace.push(mark);
@@ -242,6 +263,27 @@ pub(crate) fn lend(lent: Lent) {
     if let Some(f) = LENDER.take() {
         f(lent);
     }
+}
+
+/// Call `f` with a sender of the presence channel the next start on this
+/// thread opens.
+#[cfg(test)]
+pub(crate) fn on_presence(f: impl FnOnce(PresenceTx) + 'static) {
+    BINDER.set(Some(Box::new(f)));
+}
+
+/// Hand a clone of `tx` to the closure a test installed, if there is one.
+#[cfg(test)]
+pub(crate) fn lend_presence(tx: &PresenceTx) {
+    if let Some(f) = BINDER.take() {
+        f(tx.clone());
+    }
+}
+
+/// Call `f` right before the step `mark` names next runs on this thread.
+#[cfg(test)]
+pub(crate) fn before(mark: Mark, f: impl FnOnce() + 'static) {
+    BEFORE.set(Some((mark, Box::new(f))));
 }
 
 /// Make the next wait for a kernel link event on this thread end at once.

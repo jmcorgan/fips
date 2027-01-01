@@ -4,7 +4,7 @@ pub(crate) mod supervisor;
 mod workers;
 
 use super::{Node, NodeError, NodeState};
-use supervisor::{Action, Child, Event, PeeringDesired, SupervisorFsm};
+use supervisor::{Action, Child, Event, PeeringDesired};
 
 use super::handlers::path_intake::{Advert, Feed, mdns_lane};
 use super::peering::lan::{
@@ -27,7 +27,7 @@ use crate::peer::handshake::{DialOrigin, Handshake, HandshakeCrypto};
 use crate::proto::fmp::wire::build_msg1;
 use crate::proto::fmp::{Disconnect, DisconnectReason};
 use crate::proto::settle::output::Why;
-use crate::transport::Link;
+use crate::transport::{Link, TransportHandle};
 use fips_core::identity::{NodeAddr, PeerIdentity};
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use fips_core::utils::onlink::OnLinkPrefixes;
@@ -559,7 +559,7 @@ impl Node {
     /// here, unless it has linked since its dial. A draining node dials
     /// nobody.
     async fn dial_refreshed_advert(&mut self, npub: &str) {
-        if Gate::from_state(self.supervisor.state) == Gate::Suspended {
+        if Gate::from_state(self.supervisor.state()) == Gate::Suspended {
             return;
         }
         let Ok(identity) = PeerIdentity::from_npub(npub) else {
@@ -1275,7 +1275,7 @@ impl Node {
         let policy = self.build_peering_policy(Vec::new());
         let observed = self.observe_peering();
         let budget = self.build_peering_budget();
-        let gate = Gate::from_state(self.supervisor.state);
+        let gate = Gate::from_state(self.supervisor.state());
         let actions = self.peering.reconciler.reconcile_opportunistic(
             &policy,
             &observed,
@@ -1838,7 +1838,7 @@ impl Node {
         let configured = self.configured_node_addrs();
         let policy = self.build_peering_policy(Vec::new());
         let budget = self.build_peering_budget();
-        let gate = Gate::from_state(self.supervisor.state);
+        let gate = Gate::from_state(self.supervisor.state());
         // No await in this block: the thread-local generator is not `Send`.
         let actions = {
             let mut rng = rand::rng();
@@ -2054,13 +2054,10 @@ impl Node {
             faults = %std::env::var(fips_core::faults::VAR).unwrap_or_default(),
             "Test hooks compiled in"
         );
-        if !self.supervisor.state.can_start() {
+        if !self.supervisor.state().can_start() {
             return Err(NodeError::AlreadyStarted);
         }
-        ordered!(
-            Mark::State(NodeState::Starting),
-            self.supervisor.state = NodeState::Starting
-        );
+        self.supervisor.publish(NodeState::Starting);
 
         // Create packet channel for transport -> Node communication
         let packet_buffer_size = self.config().node.buffers.packet_channel;
@@ -2144,21 +2141,19 @@ impl Node {
             )
         };
         #[cfg(not(unix))]
-        let (encrypt_workers, decrypt_workers) = (false, false);
+        let (encrypt_workers, decrypt_workers, encrypt_worker_count, decrypt_worker_count) =
+            (false, false, 0, 0);
 
         // Ask the supervisor FSM for the canonical spawn order.
-        let actions = ordered!(
-            Mark::Fsm("start"),
-            self.supervisor.fsm.step(Event::Start {
-                transports: transport_ids,
-                encrypt_workers,
-                decrypt_workers,
-                nostr,
-                mdns,
-                tun,
-                dns,
-            })
-        );
+        let actions = self.supervisor.plan(Event::Start {
+            transports: transport_ids,
+            encrypt_workers,
+            decrypt_workers,
+            nostr,
+            mdns,
+            tun,
+            dns,
+        });
 
         // The FSM resolves start-completion health (Full/Degraded/Failed) when
         // `Starting.pending` empties and emits it as a `PublishState`
@@ -2217,230 +2212,19 @@ impl Node {
 
             let feedback = match child {
                 Child::Transport(id) => {
-                    let mut handle = pending_handles
+                    let handle = pending_handles
                         .remove(&id)
                         .expect("supervisor emitted SpawnChild for a created transport");
-                    let transport_type = handle.transport_type().name;
-                    let name = handle.name().map(|s| s.to_string());
-
-                    match ordered!(Mark::Start(child), handle.start().await) {
-                        Ok(()) => {
-                            // Hand the freshly-bound socket to an embedder that
-                            // armed `enable_app_owned_udp_fd`, labelled with the
-                            // instance it belongs to so two UDP listeners can be
-                            // told apart. Non-UDP handles report `None` for the
-                            // fd by construction, so no transport-type test is
-                            // needed here.
-                            #[cfg(unix)]
-                            if let Some(fd) = handle.raw_fd() {
-                                self.runtime.seams.hand_udp(name.as_deref(), fd);
-                            }
-                            self.runtime.transports.insert(id, handle);
-                            Event::SubstrateUp { child }
-                        }
-                        Err(e) => {
-                            if let Some(ref n) = name {
-                                warn!(transport_type, name = %n, error = %e, "Transport failed to start");
-                            } else {
-                                warn!(transport_type, error = %e, "Transport failed to start");
-                            }
-                            Event::SubstrateFailed { child }
-                        }
-                    }
+                    self.start_transport(id, handle).await
                 }
                 Child::EncryptWorkers => {
-                    // A worker that cannot be started degrades the node; it
-                    // never stops start-up.
-                    #[cfg(unix)]
-                    let start = ordered!(
-                        Mark::Start(child),
-                        self.start_encrypt_workers(encrypt_worker_count)
-                    );
-                    #[cfg(not(unix))]
-                    let start = workers::PoolStart::ALL_LIVE;
-
-                    // `FIPS_DECRYPT_WORKERS=0` disables the pool entirely
-                    // and forces the in-line rx_loop decrypt path. When 0
-                    // no DecryptWorkers child is emitted, so this info!
-                    // sits here — exactly where the decrypt spawn would be
-                    // in today's sequence (after the encrypt spawn+info,
-                    // before nostr).
-                    #[cfg(unix)]
-                    if decrypt_worker_count == 0 {
-                        // A pool left by an earlier start answers on a
-                        // channel nothing reads any more.
-                        self.runtime.pools.set_decrypt(None);
-                        info!("FIPS_DECRYPT_WORKERS=0 → in-line decrypt in rx_loop");
-                    }
-                    start.event(child)
+                    self.start_encrypt(encrypt_worker_count, decrypt_worker_count)
                 }
-                Child::DecryptWorkers => {
-                    // Shard-owned decrypt pool. A worker that cannot be
-                    // started degrades the node; it never stops start-up.
-                    #[cfg(unix)]
-                    let start = ordered!(
-                        Mark::Start(child),
-                        self.start_decrypt_workers(decrypt_worker_count)
-                    );
-                    #[cfg(not(unix))]
-                    let start = workers::PoolStart::ALL_LIVE;
-                    start.event(child)
-                }
-                Child::Nostr => {
-                    match ordered!(
-                        Mark::Start(child),
-                        NostrRendezvous::start(
-                            self.identity(),
-                            self.config().node.rendezvous.nostr.clone(),
-                        )
-                        .await
-                    ) {
-                        Ok(runtime) => {
-                            // Before the first await: the engine's relay loops
-                            // are already running and can replay stored
-                            // adverts, which a full cache would refuse for
-                            // configured peers it did not know were protected.
-                            ordered!(
-                                Mark::Part("protected peers"),
-                                self.install_advert_protection(&runtime)
-                            );
-                            ordered!(
-                                Mark::Part("offer peers"),
-                                self.install_offer_peers(&runtime)
-                            );
-                            if let Err(err) = ordered!(
-                                Mark::Part("initial advert"),
-                                self.publish_initial_advert(&runtime).await
-                            ) {
-                                warn!(error = %err, "Failed to publish initial Nostr overlay advert");
-                            }
-                            ordered!(
-                                Mark::Part("engine set"),
-                                self.runtime.features.nostr_mut().set_engine(runtime)
-                            );
-                            ordered!(
-                                Mark::Part("start noted"),
-                                self.runtime.features.nostr_mut().mark_started()
-                            );
-                            info!("Nostr overlay discovery enabled");
-                            Event::SubstrateUp { child }
-                        }
-                        Err(err) => {
-                            warn!(error = %err, "Failed to start Nostr overlay discovery");
-                            Event::SubstrateFailed { child }
-                        }
-                    }
-                }
-                Child::Mdns => {
-                    // Advertise the port of the lowest-TransportId
-                    // non-bootstrap operational UDP transport that accepts
-                    // inbound handshakes, listing only the address families
-                    // its socket receives. Bootstrap transports are not the
-                    // node's listening data-plane socket, and the lowest id
-                    // keeps the choice independent of HashMap iteration
-                    // order. With UDP up but none accepting, browse only:
-                    // the node can still dial what it finds, from the
-                    // binding mdns_lane gives. With no UDP up, the runtime
-                    // refuses to start.
-                    let mut udp: Vec<_> = self
-                        .runtime
-                        .transports
-                        .iter()
-                        .filter(|(id, h)| {
-                            h.transport_type().name == "udp"
-                                && h.is_operational()
-                                && !self.runtime.transports.adopted().contains(id)
-                        })
-                        .filter_map(|(id, h)| {
-                            h.local_addr().map(|addr| {
-                                let families =
-                                    crate::mdns::AdvertFamilies::of_socket(addr, h.only_v6());
-                                (*id, addr.port(), families, h.accept_connections())
-                            })
-                        })
-                        .collect();
-                    udp.sort_by_key(|(id, ..)| id.as_u32());
-                    let advertised = udp.iter().find(|(.., accepts)| *accepts);
-                    let scope = self.lan_rendezvous_scope();
-                    let config = self.config().node.rendezvous.lan.clone();
-                    let started = match (advertised, udp.first()) {
-                        (None, Some((_, _, families, _))) => {
-                            ordered!(
-                                Mark::Start(child),
-                                crate::mdns::LanRendezvous::browse_only(
-                                    self.identity(),
-                                    scope,
-                                    *families,
-                                    config,
-                                )
-                                .await
-                            )
-                        }
-                        _ => {
-                            let (port, families) = advertised
-                                .map(|(_, port, families, _)| (*port, *families))
-                                .unwrap_or((0, crate::mdns::AdvertFamilies::BOTH));
-                            ordered!(
-                                Mark::Start(child),
-                                crate::mdns::LanRendezvous::start_with_families(
-                                    self.identity(),
-                                    scope,
-                                    port,
-                                    families,
-                                    config,
-                                )
-                                .await
-                            )
-                        }
-                    };
-                    match started {
-                        Ok(runtime) => {
-                            self.runtime.features.set_lan(runtime);
-                            // Held candidates name transports of the previous
-                            // run; start the new one empty.
-                            self.peering.lan = PendingLan::default();
-                            info!("LAN mDNS discovery enabled");
-                            Event::SubstrateUp { child }
-                        }
-                        Err(err) => {
-                            debug!(error = %err, "LAN mDNS discovery not started");
-                            Event::SubstrateFailed { child }
-                        }
-                    }
-                }
-                Child::Tun => {
-                    // Initialize TUN interface after transports and peers are
-                    // ready.
-                    match ordered!(
-                        Mark::Start(child),
-                        self.runtime.adapter.ipv6tun_mut().open_tun().await
-                    ) {
-                        Some(device) => {
-                            // Publish the node-wide limit for whatever is bound
-                            // right now. Starting the threads applies it first,
-                            // and each later push moves the adapter's ceiling, so
-                            // a transport binding or unbinding moves the clamp
-                            // instead of leaving it at this instant's value; see
-                            // `crate::ipv6tun::tun::MssCeiling`.
-                            self.refresh_tun_mss_ceiling();
-                            self.warn_shortfall();
-                            self.runtime.adapter.ipv6tun_mut().spawn_tun(device)?;
-                            Event::SubstrateUp { child }
-                        }
-                        None => Event::SubstrateFailed { child },
-                    }
-                }
-                Child::Dns => {
-                    let up = ordered!(
-                        Mark::Start(child),
-                        self.runtime.adapter.ipv6tun_mut().start_dns()
-                    );
-                    if up {
-                        Event::SubstrateUp { child }
-                    } else {
-                        Event::SubstrateFailed { child }
-                    }
-                }
+                Child::DecryptWorkers => self.start_decrypt(decrypt_worker_count),
+                Child::Nostr => self.start_nostr().await,
+                Child::Mdns => self.start_mdns().await,
+                Child::Tun => self.start_tun().await?,
+                Child::Dns => self.start_dns(),
             };
 
             // Drain any presence edges this child's start produced *before*
@@ -2455,17 +2239,8 @@ impl Node {
                 let _ = self.drain_transport_presence();
             }
 
-            let feedback_actions = ordered!(
-                Mark::Fed {
-                    child,
-                    up: matches!(feedback, Event::SubstrateUp { .. }),
-                },
-                self.supervisor.fsm.step(feedback)
-            );
-            for action in &feedback_actions {
-                if let Action::PublishState(ns) = action {
-                    start_outcome = Some(*ns);
-                }
+            if let Some(ns) = self.supervisor.note(feedback) {
+                start_outcome = Some(ns);
             }
             if node_fault!(StartDrainsLate) {
                 let _ = self.drain_transport_presence();
@@ -2504,7 +2279,7 @@ impl Node {
         // instead of the old unconditional `Running`.
         let outcome = start_outcome
             .expect("supervisor publishes a start-completion state when bring-up resolves");
-        ordered!(Mark::State(outcome), self.supervisor.state = outcome);
+        self.supervisor.publish(outcome);
 
         match outcome {
             NodeState::Failed => {
@@ -2517,11 +2292,8 @@ impl Node {
                     "Node start failed: no operational transports came up; tearing down partially-started children"
                 );
                 let up = self.reconstruct_supervised_up();
-                ordered!(
-                    Mark::Seeded,
-                    self.supervisor.fsm = SupervisorFsm::running_with(up)
-                );
-                let teardown = ordered!(Mark::Fsm("stop"), self.supervisor.fsm.step(Event::Stop));
+                self.supervisor.seed(up);
+                let teardown = self.supervisor.plan(Event::Stop);
                 self.execute_teardown(teardown, false).await;
                 return Err(NodeError::NoOperationalTransports);
             }
@@ -2530,8 +2302,8 @@ impl Node {
                 // children. Enumerate them for the operator, then proceed —
                 // a degraded node serves traffic.
                 warn!(
-                    degraded_children = ?self.supervisor.fsm.degraded_children(),
-                    absent_interfaces = ?self.supervisor.fsm.absent(),
+                    degraded_children = ?self.supervisor.degraded(),
+                    absent_interfaces = ?self.supervisor.absent(),
                     "Node started DEGRADED: one or more configured optional children failed to \
                      start, or a configured interface is absent"
                 );
@@ -2594,10 +2366,253 @@ impl Node {
         }
 
         info!("Node started:");
-        info!("       state: {}", self.supervisor.state);
+        info!("       state: {}", self.supervisor.state());
         info!("  transports: {}", self.runtime.transports.len());
         info!(" connections: {}", self.connection_count());
         Ok(())
+    }
+
+    // === One child's start ===
+    //
+    // Each starts one child of the plan `start` executes, logs what came of
+    // it and returns the event that tells the supervisor so. A child that
+    // fails is an event like any other: start-up carries on without it.
+
+    /// Start the transport `handle`, created as `id`, and hold it if it came
+    /// up.
+    async fn start_transport(&mut self, id: TransportId, mut handle: TransportHandle) -> Event {
+        let child = Child::Transport(id);
+        let transport_type = handle.transport_type().name;
+        let name = handle.name().map(|s| s.to_string());
+
+        match ordered!(Mark::Start(child), handle.start().await) {
+            Ok(()) => {
+                // Hand the freshly-bound socket to an embedder that
+                // armed `enable_app_owned_udp_fd`, labelled with the
+                // instance it belongs to so two UDP listeners can be
+                // told apart. Non-UDP handles report `None` for the
+                // fd by construction, so no transport-type test is
+                // needed here.
+                #[cfg(unix)]
+                if let Some(fd) = handle.raw_fd() {
+                    self.runtime.seams.hand_udp(name.as_deref(), fd);
+                }
+                self.runtime.transports.insert(id, handle);
+                Event::SubstrateUp { child }
+            }
+            Err(e) => {
+                if let Some(ref n) = name {
+                    warn!(transport_type, name = %n, error = %e, "Transport failed to start");
+                } else {
+                    warn!(transport_type, error = %e, "Transport failed to start");
+                }
+                Event::SubstrateFailed { child }
+            }
+        }
+    }
+
+    /// Start the encrypt pool with `workers` threads, and note a start that
+    /// runs no `decrypt_workers`.
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    fn start_encrypt(&mut self, workers: usize, decrypt_workers: usize) -> Event {
+        let child = Child::EncryptWorkers;
+        // A worker that cannot be started degrades the node; it
+        // never stops start-up.
+        #[cfg(unix)]
+        let start = ordered!(Mark::Start(child), self.start_encrypt_workers(workers));
+        #[cfg(not(unix))]
+        let start = workers::PoolStart::ALL_LIVE;
+
+        // `FIPS_DECRYPT_WORKERS=0` disables the pool entirely
+        // and forces the in-line rx_loop decrypt path. When 0
+        // no DecryptWorkers child is emitted, so this info!
+        // sits here — exactly where the decrypt spawn would be
+        // in today's sequence (after the encrypt spawn+info,
+        // before nostr).
+        #[cfg(unix)]
+        if decrypt_workers == 0 {
+            // A pool left by an earlier start answers on a
+            // channel nothing reads any more.
+            self.runtime.pools.set_decrypt(None);
+            info!("FIPS_DECRYPT_WORKERS=0 → in-line decrypt in rx_loop");
+        }
+        start.event(child)
+    }
+
+    /// Start the decrypt pool with `workers` threads.
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    fn start_decrypt(&mut self, workers: usize) -> Event {
+        let child = Child::DecryptWorkers;
+        // Shard-owned decrypt pool. A worker that cannot be
+        // started degrades the node; it never stops start-up.
+        #[cfg(unix)]
+        let start = ordered!(Mark::Start(child), self.start_decrypt_workers(workers));
+        #[cfg(not(unix))]
+        let start = workers::PoolStart::ALL_LIVE;
+        start.event(child)
+    }
+
+    /// Start Nostr rendezvous.
+    async fn start_nostr(&mut self) -> Event {
+        let child = Child::Nostr;
+        match ordered!(
+            Mark::Start(child),
+            NostrRendezvous::start(self.identity(), self.config().node.rendezvous.nostr.clone())
+                .await
+        ) {
+            Ok(runtime) => {
+                // Before the first await: the engine's relay loops
+                // are already running and can replay stored
+                // adverts, which a full cache would refuse for
+                // configured peers it did not know were protected.
+                ordered!(
+                    Mark::Part("protected peers"),
+                    self.install_advert_protection(&runtime)
+                );
+                ordered!(
+                    Mark::Part("offer peers"),
+                    self.install_offer_peers(&runtime)
+                );
+                if let Err(err) = ordered!(
+                    Mark::Part("initial advert"),
+                    self.publish_initial_advert(&runtime).await
+                ) {
+                    warn!(error = %err, "Failed to publish initial Nostr overlay advert");
+                }
+                ordered!(
+                    Mark::Part("engine set"),
+                    self.runtime.features.nostr_mut().set_engine(runtime)
+                );
+                ordered!(
+                    Mark::Part("start noted"),
+                    self.runtime.features.nostr_mut().mark_started()
+                );
+                info!("Nostr overlay discovery enabled");
+                Event::SubstrateUp { child }
+            }
+            Err(err) => {
+                warn!(error = %err, "Failed to start Nostr overlay discovery");
+                Event::SubstrateFailed { child }
+            }
+        }
+    }
+
+    /// Start mDNS rendezvous.
+    async fn start_mdns(&mut self) -> Event {
+        let child = Child::Mdns;
+        // Advertise the port of the lowest-TransportId
+        // non-bootstrap operational UDP transport that accepts
+        // inbound handshakes, listing only the address families
+        // its socket receives. Bootstrap transports are not the
+        // node's listening data-plane socket, and the lowest id
+        // keeps the choice independent of HashMap iteration
+        // order. With UDP up but none accepting, browse only:
+        // the node can still dial what it finds, from the
+        // binding mdns_lane gives. With no UDP up, the runtime
+        // refuses to start.
+        let mut udp: Vec<_> = self
+            .runtime
+            .transports
+            .iter()
+            .filter(|(id, h)| {
+                h.transport_type().name == "udp"
+                    && h.is_operational()
+                    && !self.runtime.transports.adopted().contains(id)
+            })
+            .filter_map(|(id, h)| {
+                h.local_addr().map(|addr| {
+                    let families = crate::mdns::AdvertFamilies::of_socket(addr, h.only_v6());
+                    (*id, addr.port(), families, h.accept_connections())
+                })
+            })
+            .collect();
+        udp.sort_by_key(|(id, ..)| id.as_u32());
+        let advertised = udp.iter().find(|(.., accepts)| *accepts);
+        let scope = self.lan_rendezvous_scope();
+        let config = self.config().node.rendezvous.lan.clone();
+        let started = match (advertised, udp.first()) {
+            (None, Some((_, _, families, _))) => {
+                ordered!(
+                    Mark::Start(child),
+                    crate::mdns::LanRendezvous::browse_only(
+                        self.identity(),
+                        scope,
+                        *families,
+                        config,
+                    )
+                    .await
+                )
+            }
+            _ => {
+                let (port, families) = advertised
+                    .map(|(_, port, families, _)| (*port, *families))
+                    .unwrap_or((0, crate::mdns::AdvertFamilies::BOTH));
+                ordered!(
+                    Mark::Start(child),
+                    crate::mdns::LanRendezvous::start_with_families(
+                        self.identity(),
+                        scope,
+                        port,
+                        families,
+                        config,
+                    )
+                    .await
+                )
+            }
+        };
+        match started {
+            Ok(runtime) => {
+                self.runtime.features.set_lan(runtime);
+                // Held candidates name transports of the previous
+                // run; start the new one empty.
+                self.peering.lan = PendingLan::default();
+                info!("LAN mDNS discovery enabled");
+                Event::SubstrateUp { child }
+            }
+            Err(err) => {
+                debug!(error = %err, "LAN mDNS discovery not started");
+                Event::SubstrateFailed { child }
+            }
+        }
+    }
+
+    /// Start the TUN device and its threads, once the transports and the
+    /// peers are ready. A device that opened but whose threads did not start
+    /// is an error, which ends the start.
+    async fn start_tun(&mut self) -> Result<Event, NodeError> {
+        let child = Child::Tun;
+        match ordered!(
+            Mark::Start(child),
+            self.runtime.adapter.ipv6tun_mut().open_tun().await
+        ) {
+            Some(device) => {
+                // Publish the node-wide limit for whatever is bound
+                // right now. Starting the threads applies it first,
+                // and each later push moves the adapter's ceiling, so
+                // a transport binding or unbinding moves the clamp
+                // instead of leaving it at this instant's value; see
+                // `crate::ipv6tun::tun::MssCeiling`.
+                self.refresh_tun_mss_ceiling();
+                self.warn_shortfall();
+                self.runtime.adapter.ipv6tun_mut().spawn_tun(device)?;
+                Ok(Event::SubstrateUp { child })
+            }
+            None => Ok(Event::SubstrateFailed { child }),
+        }
+    }
+
+    /// Start the DNS responder.
+    fn start_dns(&mut self) -> Event {
+        let child = Child::Dns;
+        let up = ordered!(
+            Mark::Start(child),
+            self.runtime.adapter.ipv6tun_mut().start_dns()
+        );
+        if up {
+            Event::SubstrateUp { child }
+        } else {
+            Event::SubstrateFailed { child }
+        }
     }
 
     /// Stop the node.
@@ -2605,24 +2620,18 @@ impl Node {
     /// Shuts down TUN interface, stops I/O threads, and transitions to
     /// the Stopped state.
     pub async fn stop(&mut self) -> Result<(), NodeError> {
-        if !self.supervisor.state.can_stop() {
+        if !self.supervisor.state().can_stop() {
             return Err(NodeError::NotStarted);
         }
-        ordered!(
-            Mark::State(NodeState::Stopping),
-            self.supervisor.state = NodeState::Stopping
-        );
-        info!(state = %self.supervisor.state, "Node stopping");
+        self.supervisor.publish(NodeState::Stopping);
+        info!(state = %self.supervisor.state(), "Node stopping");
 
         // Reconstruct the supervised up-set from observed runtime presence and
         // let the FSM author the teardown order (dns → nostr → mdns →
         // transports (ascending id) → tun).
         let up = self.reconstruct_supervised_up();
-        ordered!(
-            Mark::Seeded,
-            self.supervisor.fsm = SupervisorFsm::running_with(up)
-        );
-        let actions = ordered!(Mark::Fsm("stop"), self.supervisor.fsm.step(Event::Stop));
+        self.supervisor.seed(up);
+        let actions = self.supervisor.plan(Event::Stop);
 
         // Execute the teardown plan. `broadcast_disconnect = true`: the
         // immediate-stop path owns the single shutdown-Disconnect fan-out,
@@ -2633,11 +2642,8 @@ impl Node {
         // Idempotent, and compiled away in a default build.
         crate::instr::shutdown();
 
-        ordered!(
-            Mark::State(NodeState::Stopped),
-            self.supervisor.state = NodeState::Stopped
-        );
-        info!(state = %self.supervisor.state, "Node stopped");
+        self.supervisor.publish(NodeState::Stopped);
+        info!(state = %self.supervisor.state(), "Node stopped");
         Ok(())
     }
 
@@ -2685,76 +2691,8 @@ impl Node {
                 packet_taken = true;
             }
 
-            match child {
-                Child::Dns => {
-                    ordered!(
-                        Mark::Stop(child),
-                        self.runtime.adapter.ipv6tun_mut().stop_dns()
-                    );
-                }
-                Child::Nostr => {
-                    // Stop Nostr overlay discovery background work. The
-                    // published advert is not withdrawn; it ages out by its
-                    // NIP-40 expiration.
-                    if let Some(bootstrap) = self.runtime.features.nostr_mut().take_engine()
-                        && let Err(e) = ordered!(Mark::Stop(child), bootstrap.shutdown().await)
-                    {
-                        warn!(error = %e, "Failed to shutdown Nostr overlay discovery");
-                    }
-                }
-                Child::Mdns => {
-                    // Tear down LAN mDNS responder + browser. Best-effort: the
-                    // OS will eventually time the advert out via its TTL even if
-                    // we don't get a clean unregister out before the daemon exits.
-                    if let Some(lan) = self.runtime.features.take_lan() {
-                        ordered!(Mark::Stop(child), lan.shutdown().await);
-                    }
-                }
-                Child::Transport(id) => {
-                    // Shutdown transport (they're packet producers)
-                    if let Some(mut handle) = self.runtime.transports.remove(&id) {
-                        let transport_type = handle.transport_type().name;
-                        // A send queued on an encrypt worker holds the
-                        // listen socket past the transport's stop.
-                        #[cfg(unix)]
-                        if let crate::transport::TransportHandle::Udp(udp) = &handle
-                            && let Some(socket) = udp.async_socket()
-                        {
-                            self.runtime.transports.watch_socket(socket.watch());
-                        }
-                        match ordered!(Mark::Stop(child), handle.stop().await) {
-                            Ok(()) => {
-                                info!(transport_id = %id, transport_type, "Transport stopped");
-                            }
-                            Err(e) => {
-                                warn!(
-                                    transport_id = %id,
-                                    transport_type,
-                                    error = %e,
-                                    "Transport stop failed"
-                                );
-                            }
-                        }
-                    }
-                }
-                Child::Tun => {
-                    // Shutdown TUN interface
-                    ordered!(
-                        Mark::Stop(child),
-                        self.runtime.adapter.ipv6tun_mut().stop_tun().await
-                    );
-                }
-                Child::EncryptWorkers | Child::DecryptWorkers => {
-                    // Worker pools are never torn down in stop() (matches
-                    // today); the FSM never emits StopChild for them, so this
-                    // is unreachable.
-                }
-            }
-
-            ordered!(
-                Mark::Stopped(child),
-                self.supervisor.fsm.step(Event::ChildStopped { child })
-            );
+            self.stop_child(child).await;
+            self.supervisor.note(Event::ChildStopped { child });
         }
 
         // Seams that never triggered inside the loop (no non-Dns child for the
@@ -2780,19 +2718,83 @@ impl Node {
         self.runtime.inlets.drop_netmon();
     }
 
+    /// Stop one child of a teardown's plan, if it is up, and log what came of
+    /// it.
+    async fn stop_child(&mut self, child: Child) {
+        match child {
+            Child::Dns => {
+                ordered!(
+                    Mark::Stop(child),
+                    self.runtime.adapter.ipv6tun_mut().stop_dns()
+                );
+            }
+            Child::Nostr => {
+                // Stop Nostr overlay discovery background work. The
+                // published advert is not withdrawn; it ages out by its
+                // NIP-40 expiration.
+                if let Some(bootstrap) = self.runtime.features.nostr_mut().take_engine()
+                    && let Err(e) = ordered!(Mark::Stop(child), bootstrap.shutdown().await)
+                {
+                    warn!(error = %e, "Failed to shutdown Nostr overlay discovery");
+                }
+            }
+            Child::Mdns => {
+                // Tear down LAN mDNS responder + browser. Best-effort: the
+                // OS will eventually time the advert out via its TTL even if
+                // we don't get a clean unregister out before the daemon exits.
+                if let Some(lan) = self.runtime.features.take_lan() {
+                    ordered!(Mark::Stop(child), lan.shutdown().await);
+                }
+            }
+            Child::Transport(id) => {
+                // Shutdown transport (they're packet producers)
+                if let Some(mut handle) = self.runtime.transports.remove(&id) {
+                    let transport_type = handle.transport_type().name;
+                    // A send queued on an encrypt worker holds the
+                    // listen socket past the transport's stop.
+                    #[cfg(unix)]
+                    if let TransportHandle::Udp(udp) = &handle
+                        && let Some(socket) = udp.async_socket()
+                    {
+                        self.runtime.transports.watch_socket(socket.watch());
+                    }
+                    match ordered!(Mark::Stop(child), handle.stop().await) {
+                        Ok(()) => {
+                            info!(transport_id = %id, transport_type, "Transport stopped");
+                        }
+                        Err(e) => {
+                            warn!(
+                                transport_id = %id,
+                                transport_type,
+                                error = %e,
+                                "Transport stop failed"
+                            );
+                        }
+                    }
+                }
+            }
+            Child::Tun => {
+                // Shutdown TUN interface
+                ordered!(
+                    Mark::Stop(child),
+                    self.runtime.adapter.ipv6tun_mut().stop_tun().await
+                );
+            }
+            Child::EncryptWorkers | Child::DecryptWorkers => {
+                // Worker pools are never torn down in stop() (matches
+                // today); the FSM never emits StopChild for them, so this
+                // is unreachable.
+            }
+        }
+    }
+
     /// Tell the supervisor FSM that `child` exited on its own at runtime, and
     /// publish the health it resolves. Shared by the child-exit channel's arm
     /// in the rx loop and the tick's worker-liveness sweep, which steps the FSM
     /// directly because it runs on the loop that drains that channel.
     pub(in crate::node) fn step_child_exited(&mut self, child: Child) {
-        let actions = ordered!(
-            Mark::Fsm("child exited"),
-            self.supervisor.fsm.step(Event::ChildExited { child })
-        );
-        for action in actions {
-            if let Action::PublishState(ns) = action {
-                ordered!(Mark::State(ns), self.supervisor.state = ns);
-            }
+        if let Some(ns) = self.supervisor.note(Event::ChildExited { child }) {
+            self.supervisor.publish(ns);
         }
     }
 
@@ -2822,11 +2824,8 @@ impl Node {
             } else {
                 Event::ChildAbsent { child }
             };
-            let actions = ordered!(Mark::Fsm("presence"), self.supervisor.fsm.step(event));
-            for action in actions {
-                if let Action::PublishState(ns) = action {
-                    published = Some(ns);
-                }
+            if let Some(ns) = self.supervisor.note(event) {
+                published = Some(ns);
             }
         }
         if saw_edge {
@@ -2880,31 +2879,22 @@ impl Node {
     /// already moved into the loop's locals, so borrowing `self` here is sound.
     pub(in crate::node) async fn enter_drain(&mut self) {
         let up = self.reconstruct_supervised_up();
-        ordered!(
-            Mark::Seeded,
-            self.supervisor.fsm = SupervisorFsm::running_with(up)
-        );
+        self.supervisor.seed(up);
 
         let drain_timeout = self.config().node.drain_timeout();
         // Absolute driver-clock ms, carried into `Draining`/`SetTimer` for
         // observability; the real bounded wait is the rx loop's deadline arm.
         let deadline_ms = Self::now_ms().saturating_add(drain_timeout.as_millis() as u64);
 
-        let actions = ordered!(
-            Mark::Fsm("drain"),
-            self.supervisor.fsm.step(Event::Drain { deadline_ms })
-        );
+        let actions = self.supervisor.plan(Event::Drain { deadline_ms });
 
-        // Publish the operator-visible `Draining` state (a direct write, like
-        // the other `self.state` transitions this module uses). The
-        // FSM-owned `PublishState` *action* is not needed for this single
-        // transition; it carries only health outcomes, which a direct write
-        // cannot express.
-        ordered!(
-            Mark::State(NodeState::Draining),
-            self.supervisor.state = NodeState::Draining
-        );
-        info!(state = %self.supervisor.state, "Node draining");
+        // Publish the operator-visible `Draining` state before the broadcast
+        // below (a direct write, like the other transitions this module
+        // makes). The FSM-owned `PublishState` *action* is not needed for
+        // this single transition; it carries only health outcomes, which a
+        // direct write cannot express.
+        self.supervisor.publish(NodeState::Draining);
+        info!(state = %self.supervisor.state(), "Node draining");
 
         for action in actions {
             match action {
@@ -2954,23 +2944,14 @@ impl Node {
     ///   while still `Running` — the degenerate/error path), so fall back to the
     ///   immediate [`Self::stop`] (which broadcasts and tears down).
     pub async fn finish_shutdown(&mut self) {
-        if self.supervisor.fsm.is_draining() {
-            ordered!(
-                Mark::State(NodeState::Stopping),
-                self.supervisor.state = NodeState::Stopping
-            );
-            info!(state = %self.supervisor.state, "Node stopping (drain complete)");
-            let stop_actions = ordered!(
-                Mark::Fsm("drain deadline"),
-                self.supervisor.fsm.step(Event::DrainDeadlineElapsed)
-            );
+        if self.supervisor.is_draining() {
+            self.supervisor.publish(NodeState::Stopping);
+            info!(state = %self.supervisor.state(), "Node stopping (drain complete)");
+            let stop_actions = self.supervisor.plan(Event::DrainDeadlineElapsed);
             self.execute_teardown(stop_actions, false).await;
             crate::instr::shutdown();
-            ordered!(
-                Mark::State(NodeState::Stopped),
-                self.supervisor.state = NodeState::Stopped
-            );
-            info!(state = %self.supervisor.state, "Node stopped");
+            self.supervisor.publish(NodeState::Stopped);
+            info!(state = %self.supervisor.state(), "Node stopped");
         } else if let Err(e) = self.stop().await {
             warn!(error = %e, "Error during shutdown");
         }
@@ -3342,7 +3323,7 @@ impl Node {
         let policy = self.build_peering_policy(Vec::new());
         let observed = self.observe_peering();
         let budget = self.build_peering_budget();
-        let gate = Gate::from_state(self.supervisor.state);
+        let gate = Gate::from_state(self.supervisor.state());
 
         // Two-phase enqueue: reconcile_overlay inserts due-now
         // entries into retry_pending; the retry slot dials them. The core emits
@@ -4295,7 +4276,7 @@ impl Node {
         &mut self,
         traversal: EstablishedTraversal,
     ) -> Result<BootstrapHandoffResult, NodeError> {
-        if self.supervisor.state.is_operational()
+        if self.supervisor.state().is_operational()
             && let Ok(peer) = PeerIdentity::from_npub(&traversal.peer_npub)
             && self.is_connecting_to_peer(peer.node_addr())
         {
@@ -4322,7 +4303,7 @@ impl Node {
             "adopting established traversal socket"
         );
 
-        if !self.supervisor.state.is_operational() {
+        if !self.supervisor.state().is_operational() {
             return Err(NodeError::NotStarted);
         }
 

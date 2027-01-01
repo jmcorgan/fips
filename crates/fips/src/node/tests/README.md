@@ -109,6 +109,11 @@ it holds the node to. In outline:
   of a peer already removed),
   `refused_start.rs` (a start refused after its transports came up: the
   state it ends in and whether the transports are closed),
+  `health.rs` (a start publishes its health once, counting an interface edge
+  that comes after its last child; reading the queued edges at a start
+  publishes nothing, while the receive loop publishes the health of each edge
+  it reads; and a stop and a drain forget which children had failed or were
+  absent),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN, and the order in which a
   node dropped without a stop drops its adapter, its transports and its packet
@@ -136,7 +141,8 @@ it holds the node to. In outline:
   drain, each compared with a written list through the marks of
   `../order.rs`, with the lifecycle's log lines by level, target and
   message; that a passed drain deadline still waits for an arm that is
-  ready and for a tick due with it; that each step of the tick is named
+  ready and for a tick due with it; that the loop of a node never started
+  reaches its tick; that each step of the tick is named
   after the method it calls, read from the source; the steps inside an adapter attach and detach, a
   failed adoption of a traversal and the start of Nostr rendezvous; and a
   stopping node's peer hearing of it. The start, stop and drain of a node

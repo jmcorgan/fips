@@ -271,32 +271,40 @@ async fn the_queue_toward_an_embedder_that_stops_reading_is_bounded() {
 /// With the TUN disabled in the configuration, a user may be granted port
 /// 256. An embedder that then installs an app-owned TUN would have the
 /// adapter serve that port too, so the node refuses to start, naming the
-/// conflict, and never attaches the adapter.
+/// conflict, and never attaches the adapter. The refusal comes before the DNS
+/// responder starts where one is configured, and after the last child where
+/// none is.
 #[tokio::test]
 async fn an_app_owned_tun_on_a_node_that_grants_port_256_to_a_user_fails_start_unattached() {
-    let mut config = app_tun_config();
-    config.tun.enabled = false;
-    config.node.native_api.grants = vec![crate::config::GrantConfig {
-        uid: Some(0),
-        ports: vec![256],
-        ..Default::default()
-    }];
-    config
-        .validate()
-        .expect("precondition: the configuration loads");
-    let mut node = Node::new(config).unwrap();
-    let (_outbound, _inbound) = node.enable_app_owned_tun();
+    for dns in [false, true] {
+        let mut config = app_tun_config();
+        config.tun.enabled = false;
+        config.dns.enabled = dns;
+        config.dns.port = Some(0);
+        config.node.native_api.grants = vec![crate::config::GrantConfig {
+            uid: Some(0),
+            ports: vec![256],
+            ..Default::default()
+        }];
+        config
+            .validate()
+            .expect("precondition: the configuration loads");
+        let mut node = Node::new(config).unwrap();
+        let (_outbound, _inbound) = node.enable_app_owned_tun();
 
-    let err = node
-        .start()
-        .await
-        .expect_err("the adapter cannot have port 256");
-    assert!(
-        matches!(&err, NodeError::Config(_)) && err.to_string().contains("port 256"),
-        "got: {err}"
-    );
-    assert!(!node.runtime.adapter.linked(), "the adapter was attached");
-    let _ = node.stop().await;
+        let Err(err) = node.start().await else {
+            panic!("the adapter cannot have port 256, with DNS enabled = {dns}");
+        };
+        assert!(
+            matches!(&err, NodeError::Config(_)) && err.to_string().contains("port 256"),
+            "got, with DNS enabled = {dns}: {err}"
+        );
+        assert!(
+            !node.runtime.adapter.linked(),
+            "the adapter was attached, with DNS enabled = {dns}"
+        );
+        let _ = node.stop().await;
+    }
 }
 
 /// With no grants configured, an app-owned TUN's adapter is attached

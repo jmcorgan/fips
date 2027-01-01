@@ -266,7 +266,7 @@ async fn node_with_tcp() -> Node {
         .transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
     node.runtime.inlets.stage_packets(None, rx);
-    node.supervisor.state = NodeState::Running;
+    node.supervisor.force(NodeState::Running);
     node
 }
 

@@ -3145,7 +3145,7 @@ async fn dialling_pair(capable: bool) -> (Vec<TestNode>, NodeAddr, TransportAddr
         capable,
         "precondition: B's capability at A"
     );
-    nodes[0].node.supervisor.state = NodeState::Running;
+    nodes[0].node.supervisor.force(NodeState::Running);
     loopback(&nodes[0], t2()).set_autoconnect(true);
     (nodes, b, b2)
 }
@@ -3324,7 +3324,7 @@ async fn a_beacon_on_a_transport_that_does_not_auto_connect_is_a_candidate_for_a
 async fn a_beacon_from_a_live_peer_on_a_new_transport_probes_instead_of_dialling() {
     let (mut nodes, b, b2) = plain_pair().await;
     loopback(&nodes[0], t2()).set_autoconnect(true);
-    nodes[0].node.supervisor.state = NodeState::Running;
+    nodes[0].node.supervisor.force(NodeState::Running);
     beacon(&nodes[0], t2(), &b2, &nodes[1]);
     nodes[0].node.poll_transport_discovery().await;
     assert!(!nodes[0].node.is_connecting_to_peer_on_path(&b, t2(), &b2));
