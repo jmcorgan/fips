@@ -60,6 +60,7 @@ mod host_link;
 #[cfg(feature = "profiling")]
 mod instr_capture;
 mod lan_label;
+mod late_connect;
 #[cfg(unix)]
 pub(in crate::node) mod link_bench;
 mod link_created_at;

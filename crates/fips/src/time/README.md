@@ -46,6 +46,11 @@ traits, is `fips_core::time` (`crates/fips-core/src/time/`).
     `advance` moves it; `is_frozen`, whether it is stopped; and
     `TestEpoch` with `at::<C>(ms)`, an instant `ms` milliseconds after a
     clock's fixed test epoch.
+- `timer.rs`: `TimerInstant`, an instant of the clock Tokio's timers run on,
+  as the core's `Instant`. Outside tests that is the clock `HostClock` reads.
+  In a test, Tokio's paused time moves this one and `advance` moves the
+  other, so code whose waits are Tokio timers takes its instants here. TCP's
+  table of connections does.
 - `tests.rs`: the unit tests for `mod.rs`.
 
 ## Rules

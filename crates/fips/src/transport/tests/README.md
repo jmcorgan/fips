@@ -13,10 +13,21 @@ private items.
   once and run against TCP, Tor, Nym and BLE, with a listing that fails the
   build when a transport kind has no entry. Its README states the rules.
 - `connect.rs`: declared from `../stream.rs` as `mod connect_tests`. How a
-  connection is opened, over TCP, Tor and Nym through the handle: no send opens
-  one, or starts a connect, and a frame that is too large is refused for its size
-  even without one; a second connect while the first runs opens no second
-  connection, a close leaves a running connect alone and a stop ends it.
+  connection is opened, and on TCP that it is in the pool from then on.
+  `finished_connect` returns the outcome even to a task that has spent its
+  cooperative budget, and turns a panicked connect task into a failed connect. The
+  rest runs over TCP, Tor and Nym through the handle: no send opens a connection,
+  and a frame that is too large is refused for its size even without one; a second
+  connect while the first runs opens no second connection, a close leaves a running
+  connect alone and a stop ends it; a connect answered `Connected` is in the pool by
+  then, and before it there was none; and a failed one is reported once and can be
+  tried again. The rules in `mod opened`, on TCP alone, are about a connection that
+  has opened with nobody asking: it is there to use, a frame that comes is read, a
+  close reaches it, neither an old failure nor a closed connection stands in the way
+  of the next connect, one that the far end closed is told once as a failure, and one
+  that nobody asks for is closed after its time and not a second before, by the next
+  call and with a line in the log. That time is 30 s where the connect timeout is
+  shorter.
 - `dial.rs`: declared from `mod.rs` as `pub(crate) mod test_dial`, and holds
   no test. How a test opens a TCP, Tor or Nym connection, here and in those
   transports' own tests: `connected` connects, waits until the connection is

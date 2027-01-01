@@ -474,7 +474,8 @@ impl<I: Instant> Table<I> {
     /// Whether a dial to `remote` may start: there is no connection to it,
     /// whichever end opened that, and no dial.
     pub fn may_dial(&self, remote: &TransportAddr) -> bool {
-        self.find(remote).is_none() && !self.dials.contains_key(remote)
+        let dialled = self.dials.contains_key(remote) && !node_fault!(SecondDialStarts);
+        self.find(remote).is_none() && !dialled
     }
 
     /// Enter dial `id` to `remote`, which has started. It is no connection, and

@@ -1,7 +1,8 @@
 //! How the receive loop ends, and which pool entry it takes with it.
 
+use super::backend::{start_connection, tcp_receive_loop};
 use super::test_common::{
-    blocked_on_delivery, capped_deaf_listener, conn_for, make_outbound_config, park_tcp_writer,
+    blocked_on_delivery, capped_deaf_listener, hand_made, make_outbound_config, park_tcp_writer,
     read_to_eof,
 };
 use super::*;
@@ -9,87 +10,61 @@ use crate::testutil::wait_until;
 use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
 use crate::transport::test_dial::connected;
+use fips_core::transport::stream::table::End;
 use tokio::io::AsyncWriteExt;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
-/// Break-check for the readiness barrier's error path.
+/// A connection's loop may have nothing to wait for: here the peer has closed
+/// before the loop starts. It still ends after its connection has joined, and
+/// takes it out. One that ended before would leave behind an entry and a slot
+/// that no task is left to give back.
 ///
-/// Stands in for an accept loop aborted between the pool insert and the
-/// `ready_tx.send()`: the sender is dropped, so `ready_rx.await` returns
-/// `Err`. The receive loop must still fall through to its cleanup, or
-/// the pooled entry and its inbound-counter increment are stranded with
-/// no task left to undo them. A bare `return` on the error path fails
-/// both assertions below.
-#[tokio::test]
-async fn receive_loop_cleans_up_when_readiness_signal_is_dropped() {
+/// The loop runs on another thread while this one is still joining, and is
+/// given time to end too soon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loop_that_ends_at_once_cleans_up_after_its_connection_has_joined() {
     let (tx, _rx) = packet_channel(10);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let listen = listener.local_addr().unwrap();
-    let client = TcpStream::connect(listen).await.unwrap();
+    drop(TcpStream::connect(listen).await.unwrap());
     let (server, peer_addr) = listener.accept().await.unwrap();
-    let remote = TransportAddr::from_string(&peer_addr.to_string());
-    let (read_half, _write_half) = server.into_split();
 
-    let pool: ConnectionPool = Arc::new(Mutex::new(HashMap::new()));
     let stats = Arc::new(TcpStats::new());
-    let id = next_conn_id();
-    pool.lock().await.insert(
-        PoolKey::outbound(remote.clone()),
-        TcpConnection {
-            send_tx: mpsc::channel(1).0,
-            path_tx: mpsc::channel(1).0,
-            send_task: tokio::spawn(async {}),
-            recv_task: tokio::spawn(async {}),
-            mtu: 1400,
-            established_at: Instant::now(),
-            direction: Direction::Inbound,
-            id,
-        },
-    );
-    stats.record_pool_inbound_added();
-    assert_eq!(stats.pool_inbound_count(), 1);
-
-    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
-    drop(ready_tx);
-
-    tcp_receive_loop(
-        read_half,
-        TransportId::new(1),
-        PoolKey::outbound(remote.clone()),
-        id,
-        tx,
-        pool.clone(),
-        stats.clone(),
-        Direction::Inbound,
-        Some(InboundDeadline {
-            first_frame: Duration::from_millis(50),
-            idle: Duration::from_millis(50),
-        }),
-        Some(ready_rx),
-        Arc::default(),
-    )
-    .await;
-
+    let pool = Arc::new(Pool::new(stats.clone()));
+    let key = PoolKey::inbound(TransportAddr::from_socket_addr(peer_addr), listen);
+    pool.lock().join(key.clone(), Some(peer_addr.ip()), |id| {
+        let id_of = TransportId::new(1);
+        let conn = start_connection(server, &key, id, 1400, id_of, &tx, &pool, &stats);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !conn.recv_task.is_finished(),
+            "defect: the loop ended before its connection had joined"
+        );
+        conn
+    });
     assert!(
-        pool.lock().await.is_empty(),
-        "an aborted accept must not strand a pool entry"
+        wait_until(|| pool.lock().table().total() == 0, Duration::from_secs(3)).await,
+        "defect: the connection was left in the pool with no loop"
     );
     assert_eq!(
-        stats.pool_inbound_count(),
-        0,
-        "an aborted accept must not strand an inbound-counter increment"
+        (stats.pool_inbound_count(), stats.snapshot().recv_errors),
+        (0, 1),
+        "defect: (inbound slots held, connections read to their end)"
     );
-    drop(client);
 }
 
-/// A receive loop that ends on EOF must stop its writer rather than leave
-/// it writing to a peer that has gone.
+/// What is still queued when a receive loop ends on EOF is not written to a
+/// peer that has gone.
 ///
 /// The writer is parked on a peer that does not read, with a full queue.
 /// The peer then half-closes, which ends the receive loop, and only
-/// afterwards reads. A writer left running delivers every frame it had
-/// queued; a stopped one delivers fewer, since the queue alone holds
-/// more frames than the kernel buffers leave unread.
+/// afterwards reads. A writer that still got its queue would deliver every
+/// frame; it delivers fewer, since the queue alone holds more frames than
+/// the kernel buffers leave unread.
+///
+/// A busy writer ends for two reasons: the loop aborts it, and the table,
+/// which it asks for the next frame, tells it to stop. This test passes while
+/// either holds. The next one needs the first.
 #[tokio::test]
 async fn tcp_receive_teardown_stops_the_writer() {
     let (tx1, _rx1) = packet_channel(100);
@@ -126,10 +101,46 @@ async fn tcp_receive_teardown_stops_the_writer() {
     t1.stop_async().await.unwrap();
 }
 
+/// A receive loop that ends on EOF also stops a writer that has nothing to
+/// write. That one sleeps and asks the table for nothing, so only the loop can
+/// end it. Left asleep it would hold a task and a socket for every connection a
+/// peer closes, and the peer would never read the end of the stream.
+#[tokio::test]
+async fn a_receive_loop_that_ends_stops_a_writer_that_sleeps() {
+    let (tx, _rx) = packet_channel(1);
+    let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
+    t.start_async().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote = TransportAddr::from_socket_addr(listener.local_addr().unwrap());
+    let frame = build_msg1_frame();
+    connected(&t, &remote).await;
+    let (mut peer, _) = listener.accept().await.unwrap();
+
+    // The writer counts a frame and goes to sleep in one step, and this test
+    // shares its thread, so it sleeps once the count is seen.
+    t.send_existing(&remote, &frame).await.unwrap();
+    assert!(
+        wait_until(
+            || t.stats().snapshot().packets_sent == 1,
+            Duration::from_secs(3)
+        )
+        .await,
+        "precondition: the frame was written"
+    );
+    peer.shutdown().await.unwrap();
+    assert_eq!(
+        read_to_eof(&mut peer, Duration::from_secs(3)).await,
+        Some(frame.len()),
+        "defect: the socket stays open towards a peer that has closed"
+    );
+
+    t.stop_async().await.unwrap();
+}
+
 /// A connection displaced from the pool by a newer one at the same address
 /// must not remove the newer one when its own receive loop ends.
 ///
-/// Both are built by `promote_connection`, and the MTU marks which entry
+/// Both join as one that a dial opened does, and the MTU marks which entry
 /// is pooled. The last step checks the newer connection still removes its
 /// own entry.
 #[tokio::test]
@@ -146,12 +157,15 @@ async fn tcp_displaced_connection_cannot_remove_its_successor() {
     let b = TcpStream::connect(listen).await.unwrap();
     let (sb, _) = listener.accept().await.unwrap();
 
-    t1.promote_connection(&remote, a, 1400);
-    t1.promote_connection(&remote, b, 1300);
+    let dialler = t1.dialler();
+    dialler.join(&mut t1.pool.lock(), &remote, a, 1400);
+    // Let its loop start and wait for a frame, before it is displaced.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    dialler.join(&mut t1.pool.lock(), &remote, b, 1300);
     {
-        let pool = t1.pool.lock().await;
-        assert_eq!(pool.len(), 1);
-        assert_eq!(conn_for(&pool, &remote).map(|c| c.mtu), Some(1300));
+        let shared = t1.pool.lock();
+        assert_eq!(shared.table().total(), 1);
+        assert_eq!(shared.find(&remote).map(|c| c.mtu), Some(1300));
     }
 
     drop(sa);
@@ -165,7 +179,7 @@ async fn tcp_displaced_connection_cannot_remove_its_successor() {
     );
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
-        conn_for(&*t1.pool.lock().await, &remote).map(|c| c.mtu),
+        t1.pool.lock().find(&remote).map(|c| c.mtu),
         Some(1300),
         "the displaced connection's teardown removed its successor"
     );
@@ -181,7 +195,7 @@ async fn tcp_displaced_connection_cannot_remove_its_successor() {
     );
     assert!(
         wait_until(
-            || t1.pool.try_lock().map(|p| p.is_empty()).unwrap_or(false),
+            || t1.pool.lock().table().total() == 0,
             Duration::from_secs(2)
         )
         .await,
@@ -206,39 +220,33 @@ async fn tcp_receive_teardown_leaves_a_newer_connection_at_the_same_address() {
     let remote = TransportAddr::from_string(&peer_addr.to_string());
     let (read_half, _write_half) = server.into_split();
 
-    let pool: ConnectionPool = Arc::new(Mutex::new(HashMap::new()));
+    let key = PoolKey::outbound(remote.clone());
     let stats = Arc::new(TcpStats::new());
-    pool.lock().await.insert(
-        PoolKey::outbound(remote.clone()),
-        TcpConnection {
-            send_tx: mpsc::channel(1).0,
-            path_tx: mpsc::channel(1).0,
-            send_task: tokio::spawn(async {}),
-            recv_task: tokio::spawn(async {}),
-            mtu: 1234,
-            established_at: Instant::now(),
-            direction: Direction::Outbound,
-            id: next_conn_id(),
-        },
-    );
-    stats.record_pool_outbound_added();
-    assert_eq!(stats.snapshot().pool_outbound, 1);
-
-    drop(client);
-    tcp_receive_loop(
+    let pool = Arc::new(Pool::new(stats.clone()));
+    let mut old = None;
+    pool.lock().join(key.clone(), None, |id| {
+        old = Some(id);
+        hand_made(0)
+    });
+    let running = tokio::spawn(tcp_receive_loop(
         read_half,
         TransportId::new(1),
-        PoolKey::outbound(remote.clone()),
-        next_conn_id(),
+        key.clone(),
+        old.expect("the first was given an id"),
         tx,
         pool.clone(),
         stats.clone(),
-        Direction::Outbound,
-        None,
-        None,
-        Arc::default(),
-    )
-    .await;
+    ));
+    // It waits for a frame by now, and is not stopped as its place is taken.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    pool.lock().join(key, None, |_| hand_made(1234));
+    assert_eq!(stats.snapshot().pool_outbound, 1);
+
+    drop(client);
+    timeout(Duration::from_secs(3), running)
+        .await
+        .expect("the loop ends on EOF")
+        .unwrap();
     assert_eq!(
         stats.snapshot().recv_errors,
         1,
@@ -246,7 +254,7 @@ async fn tcp_receive_teardown_leaves_a_newer_connection_at_the_same_address() {
     );
 
     assert_eq!(
-        conn_for(&*pool.lock().await, &remote).map(|c| c.mtu),
+        pool.lock().find(&remote).map(|c| c.mtu),
         Some(1234),
         "the teardown removed a newer connection at its address"
     );
@@ -255,6 +263,57 @@ async fn tcp_receive_teardown_leaves_a_newer_connection_at_the_same_address() {
         1,
         "the teardown decremented for a connection it did not remove"
     );
+}
+
+/// A frame that comes once its connection has been taken out is nobody's: the
+/// loop neither delivers nor counts it, and ends.
+///
+/// The loop is run by hand and stopped by nobody, as if the close had not
+/// reached it yet.
+#[tokio::test]
+async fn a_frame_read_after_its_connection_has_left_is_dropped() {
+    let (tx, mut rx) = packet_channel(10);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listen = listener.local_addr().unwrap();
+    let mut client = TcpStream::connect(listen).await.unwrap();
+    let (server, peer_addr) = listener.accept().await.unwrap();
+    let (read_half, _write_half) = server.into_split();
+
+    let key = PoolKey::outbound(TransportAddr::from_socket_addr(peer_addr));
+    let stats = Arc::new(TcpStats::new());
+    let pool = Arc::new(Pool::new(stats.clone()));
+    let mut own = None;
+    pool.lock().join(key.clone(), None, |id| {
+        own = Some(id);
+        hand_made(1400)
+    });
+    let id = own.expect("it was given an id");
+    let running = tokio::spawn(tcp_receive_loop(
+        read_half,
+        TransportId::new(1),
+        key.clone(),
+        id,
+        tx,
+        pool.clone(),
+        stats.clone(),
+    ));
+
+    // Once its first frame is here, the loop waits for the next one.
+    client.write_all(&build_msg1_frame()).await.unwrap();
+    timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("precondition: a frame of a pooled connection is delivered")
+        .expect("precondition: the loop runs");
+    let left = pool.lock().ended(id, End::Local);
+    assert_eq!(left.map(|left| left.closed.entry.frames), Some(1));
+
+    client.write_all(&build_msg1_frame()).await.unwrap();
+    let next = timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("defect: the loop still runs");
+    assert!(next.is_none(), "defect: the frame was delivered");
+    assert_eq!(stats.snapshot().packets_recv, 1, "defect: it was counted");
+    running.await.unwrap();
 }
 
 /// A connection this end opened removes its own entry when its receive loop
@@ -289,8 +348,9 @@ async fn tcp_connect_teardown_removes_its_own_entry() {
         .await,
         "the receive loop should release the outbound slot"
     );
-    assert!(
-        t1.pool.lock().await.is_empty(),
+    assert_eq!(
+        t1.pool.lock().table().total(),
+        0,
         "the receive loop should remove its own entry"
     );
 
@@ -359,7 +419,7 @@ async fn a_peer_that_closes_while_its_frame_waits_for_the_node_keeps_its_slot_un
         .await,
         "defect: the slot was not given back"
     );
-    assert!(b.transport.pool.lock().await.is_empty());
+    assert_eq!(b.transport.pool.lock().table().total(), 0);
 
     b.transport.stop_async().await.unwrap();
 }

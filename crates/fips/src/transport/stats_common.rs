@@ -44,6 +44,13 @@ impl PoolCounters {
         self.outbound.fetch_sub(1, Ordering::Relaxed);
     }
 
+    /// Set both counts, for a transport that counts what it holds instead of
+    /// each change.
+    pub(crate) fn set(&self, inbound: u64, outbound: u64) {
+        self.inbound.store(inbound, Ordering::Relaxed);
+        self.outbound.store(outbound, Ordering::Relaxed);
+    }
+
     /// Load the current inbound pool count for the admission gate.
     pub fn inbound_count(&self) -> u64 {
         self.inbound.load(Ordering::Relaxed)

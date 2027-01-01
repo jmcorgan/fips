@@ -373,9 +373,13 @@ impl Node {
     /// link's address. False when the peer, its link or its transport is
     /// missing.
     ///
-    /// Reads only, through `has_connection`: a finished background connect
-    /// is not promoted and the pool lock is awaited, so the answer does not
-    /// depend on lock contention.
+    /// Asks `has_connection`, which starts no connect and does not count as
+    /// asking about one. On TCP that first drops, like any call to the
+    /// transport, what nobody has asked about for too long, and a connection
+    /// that a background connect opened is pooled from the moment it opens, so
+    /// it counts here. On Tor and Nym a finished background connect is not
+    /// promoted, so it does not count. The pool's lock is waited for, so the
+    /// answer does not depend on lock contention.
     async fn link_reachable(&self, peer: &NodeAddr) -> bool {
         let Some((tid, addr)) = self.established_link(peer) else {
             return false;

@@ -1,36 +1,25 @@
 //! The accept loop: takes in the peers that dial this end, if they may join.
 
-use super::super::inbound_from_source;
-use super::super::pool::{ConnectionPool, TcpConnection};
 use super::super::stats::TcpStats;
-use super::conn::{tcp_receive_loop, tcp_send_loop};
+use super::conn::{log_closed, start_connection};
 use super::socket::{configure_accepted_socket, read_mss_mtu};
 use crate::transport::PacketTx;
-use crate::transport::stream::next_conn_id;
+use crate::transport::pool::Pool;
 use crate::utils::accept;
-use fips_core::transport::stream::{
-    Direction, InboundDeadline, PATH_QUEUE_DEPTH, PoolKey, SEND_QUEUE_DEPTH,
-};
+use fips_core::transport::stream::PoolKey;
+use fips_core::transport::stream::table::Refused;
 use fips_core::transport::{TransportAddr, TransportId};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
-use tokio::time::Instant;
 use tracing::{debug, warn};
 
 /// Socket configuration parameters passed to the accept loop.
 pub(crate) struct AcceptConfig {
     pub(crate) mtu: u16,
-    pub(crate) max_inbound: usize,
-    /// Most inbound connections one source (IPv4 address or IPv6 /64) may
-    /// hold at once.
-    pub(crate) source_cap: usize,
     pub(crate) nodelay: bool,
     pub(crate) keepalive_secs: u64,
     pub(crate) recv_buf: usize,
     pub(crate) send_buf: usize,
-    pub(crate) deadline: InboundDeadline,
 }
 
 /// TCP accept loop — runs as a spawned task when bind_addr is configured.
@@ -39,19 +28,16 @@ pub(crate) async fn accept_loop(
     listener: TcpListener,
     transport_id: TransportId,
     packet_tx: PacketTx,
-    pool: ConnectionPool,
+    pool: Arc<Pool>,
     cfg: AcceptConfig,
     stats: Arc<TcpStats>,
 ) {
     let AcceptConfig {
         mtu,
-        max_inbound,
-        source_cap,
         nodelay,
         keepalive_secs,
         recv_buf,
         send_buf,
-        deadline,
     } = cfg;
     debug!(transport_id = %transport_id, "TCP accept loop starting");
 
@@ -77,37 +63,29 @@ pub(crate) async fn accept_loop(
             }
         };
 
-        // Check inbound connection cap. Counts only inbound (accepted)
-        // connections currently held in the pool; outbound connections live
-        // in the same pool but are not subject to the operator-facing
-        // inbound cap.
-        if stats.pool_inbound_count() >= max_inbound as u64 {
+        // This loop is the only one to enter an inbound connection, so
+        // between here and the join below the counts can only fall.
+        let admitted = pool.lock().table().may_accept(peer_addr.ip());
+        if let Err(refused) = admitted {
             stats.record_connection_rejected();
-            debug!(
-                transport_id = %transport_id,
-                peer_addr = %peer_addr,
-                max = max_inbound,
-                "Rejecting inbound TCP connection (max_inbound_connections reached)"
-            );
-            continue;
-        }
-
-        // Per-source cap: one address (or IPv6 /64) may not take
-        // every inbound slot. Counted from the pool rather than a
-        // separate per-source counter so it cannot drift from it.
-        // This loop is the only inserter of inbound entries, so
-        // between here and the insert below the count can only fall.
-        let from_source = inbound_from_source(&*pool.lock().await, peer_addr.ip());
-        if from_source >= source_cap {
-            stats.record_connection_rejected();
-            stats.record_source_rejected();
-            debug!(
-                transport_id = %transport_id,
-                peer_addr = %peer_addr,
-                open_from_source = from_source,
-                max = source_cap,
-                "Rejecting inbound TCP connection (max_inbound_per_source reached)"
-            );
+            match refused {
+                Refused::Full { max } => debug!(
+                    transport_id = %transport_id,
+                    peer_addr = %peer_addr,
+                    max,
+                    "Rejecting inbound TCP connection (max_inbound_connections reached)"
+                ),
+                Refused::SourceFull { open, max } => {
+                    stats.record_source_rejected();
+                    debug!(
+                        transport_id = %transport_id,
+                        peer_addr = %peer_addr,
+                        open_from_source = open,
+                        max,
+                        "Rejecting inbound TCP connection (max_inbound_per_source reached)"
+                    );
+                }
+            }
             continue;
         }
 
@@ -154,98 +132,32 @@ pub(crate) async fn accept_loop(
         let remote_addr = TransportAddr::from_string(&peer_addr.to_string());
         let key = PoolKey::inbound(remote_addr.clone(), local_addr);
 
-        // Split and spawn receive task
-        let (read_half, write_half) = stream.into_split();
-
-        let recv_pool = pool.clone();
-        let recv_packet_tx = packet_tx.clone();
-        let recv_stats = stats.clone();
-        let recv_key = key.clone();
-        let send_key = key.clone();
-
-        // Readiness barrier: the receive task must not reach its
-        // cleanup path before the pool insert and counter bump below,
-        // or it would remove nothing and leave an orphaned entry with
-        // a permanently incremented inbound counter.
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-        let id = next_conn_id();
-        let msg2_sent = Arc::new(AtomicBool::new(false));
-        let recv_msg2_sent = msg2_sent.clone();
-
-        let recv_task = tokio::spawn(async move {
-            tcp_receive_loop(
-                read_half,
-                transport_id,
-                recv_key,
-                id,
-                recv_packet_tx,
-                recv_pool,
-                recv_stats,
-                Direction::Inbound,
-                Some(deadline),
-                Some(ready_rx),
-                recv_msg2_sent,
-            )
-            .await;
-        });
-
-        let (send_tx, send_rx) = mpsc::channel(SEND_QUEUE_DEPTH);
-        let (path_tx, path_rx) = mpsc::channel(PATH_QUEUE_DEPTH);
-        let send_task = tokio::spawn(tcp_send_loop(
-            write_half,
-            path_rx,
-            send_rx,
-            transport_id,
-            send_key,
-            id,
-            pool.clone(),
-            stats.clone(),
-            msg2_sent,
-        ));
-
-        let conn = TcpConnection {
-            send_tx,
-            path_tx,
-            send_task,
-            recv_task,
-            mtu: mss_mtu,
-            established_at: Instant::now(),
-            direction: Direction::Inbound,
-            id,
+        // Its receive loop needs the lock before it reads, so nothing is read
+        // from a connection that is not in the pool yet or not counted as
+        // accepted, and no loop can end before its connection has joined.
+        let (replaced, open_from_source) = {
+            let mut shared = pool.lock();
+            let replaced = shared.join(key.clone(), Some(peer_addr.ip()), |id| {
+                start_connection(
+                    stream,
+                    &key,
+                    id,
+                    mss_mtu,
+                    transport_id,
+                    &packet_tx,
+                    &pool,
+                    &stats,
+                )
+            });
+            stats.record_connection_accepted();
+            (replaced, shared.table().open_from(peer_addr.ip()))
         };
-
-        // Counted under the pool lock, so that nothing can take the entry out
-        // and count it out before it has been counted in.
-        let replaced = {
-            let mut pool_guard = pool.lock().await;
-            let replaced = pool_guard.insert(key, conn);
-            if replaced.is_none() {
-                stats.record_pool_inbound_added();
-            }
-            replaced
-        };
-        // The count taken at the gate plus this connection, unless it took
-        // the place of one counted there. It can read one high if a
-        // connection from the same source closed since the gate.
-        let open_from_source = from_source + usize::from(replaced.is_none());
-        if let Some(old) = replaced {
+        if let Some(old) = &replaced {
             // The last connection from this address and port has closed, but
-            // its receive loop has not cleaned up yet. The new connection
-            // keeps its slot, which is why nothing was counted above: a loop
-            // removes only the entry with its own id, so the old one will
-            // find the new connection's, remove nothing and count nothing
-            // out. Counting the new one as well would lose a slot until the
-            // daemon restarts. An inbound key only ever holds an inbound
-            // connection.
-            old.recv_task.abort();
-            old.send_task.abort();
+            // its receive loop has not cleaned up yet, and now finds nothing
+            // of its own to clean up.
+            old.abort();
         }
-
-        stats.record_connection_accepted();
-
-        // Release the receive task now that both the pool entry and
-        // the inbound counter are in place.
-        let _ = ready_tx.send(());
 
         debug!(
             transport_id = %transport_id,
@@ -256,5 +168,8 @@ pub(crate) async fn accept_loop(
             open_total = stats.pool_inbound_count(),
             "Accepted inbound TCP connection"
         );
+        if let Some(old) = replaced {
+            log_closed(transport_id, &old.closed);
+        }
     }
 }

@@ -1,12 +1,14 @@
 //! Sending: which connection carries a frame, and what a sender is told when
 //! none does or when the peer has stopped reading.
 
-use super::test_common::{make_config, make_outbound_config};
+use super::test_common::{hand_made, lines_with, make_config, make_outbound_config};
 use super::*;
+use crate::testutil::wait_until;
 use crate::transport::framing::{build_established_frame, build_msg1_frame, build_msg2_frame};
 use crate::transport::packet_channel;
 use crate::transport::test_dial::connected;
-use tokio::io::AsyncWriteExt;
+use fips_core::transport::stream::table::Next;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
 #[tokio::test]
@@ -185,13 +187,10 @@ async fn a_reply_to_an_inbound_peer_uses_the_connection_it_arrived_on() {
         .expect("a reply to an inbound peer should use its connection");
 
     let mut received = vec![0u8; reply.len()];
-    timeout(
-        Duration::from_secs(2),
-        tokio::io::AsyncReadExt::read_exact(&mut peer, &mut received),
-    )
-    .await
-    .expect("timeout waiting for the reply")
-    .expect("reply read failed");
+    timeout(Duration::from_secs(2), peer.read_exact(&mut received))
+        .await
+        .expect("timeout waiting for the reply")
+        .expect("reply read failed");
     assert_eq!(received, reply);
 
     drop(peer);
@@ -218,7 +217,7 @@ async fn send_existing_without_connection_fails_fast_and_dials_nothing() {
         "expected NotConnected, got {result:?}"
     );
     assert!(
-        t1.connecting.lock().await.is_empty(),
+        t1.pool.lock().table().dial(&remote).is_none(),
         "a connect was started"
     );
     assert_eq!(t1.connection_state_sync(&remote), ConnectionState::None);
@@ -236,31 +235,19 @@ async fn send_existing_without_connection_fails_fast_and_dials_nothing() {
 
 /// A pooled connection that cannot take a frame is still reported, as
 /// `send_existing` finds it and fails on the enqueue rather than with
-/// `NotConnected`. Holds for a full queue and for a writer that has gone
-/// but not yet removed its entry. Reporting either as absent would let an
-/// off-link msg1 be answered as a rekey whose reply cannot be sent.
+/// `NotConnected`. Reporting it as absent would let an off-link msg1 be answered
+/// as a rekey whose reply cannot be sent.
 #[tokio::test]
-async fn has_connection_reports_a_pooled_connection_whose_queue_is_full_or_closed() {
+async fn has_connection_reports_a_pooled_connection_whose_queue_is_full() {
     let (tx, _rx) = packet_channel(100);
     let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
     t.start_async().await.unwrap();
     let remote = TransportAddr::from_string("127.0.0.1:9");
-
-    let (send_tx, send_rx) = mpsc::channel(1);
-    send_tx.try_send(vec![0]).unwrap();
-    t.pool.lock().await.insert(
-        PoolKey::outbound(remote.clone()),
-        TcpConnection {
-            send_tx,
-            path_tx: mpsc::channel(1).0,
-            send_task: tokio::spawn(async {}),
-            recv_task: tokio::spawn(async {}),
-            mtu: 1234,
-            established_at: Instant::now(),
-            direction: Direction::Outbound,
-            id: next_conn_id(),
-        },
-    );
+    let key = PoolKey::outbound(remote.clone());
+    t.pool.lock().join(key, None, |_| hand_made(1234));
+    for _ in 0..64 {
+        t.send_existing(&remote, &build_msg1_frame()).await.unwrap();
+    }
 
     assert!(
         matches!(
@@ -274,18 +261,96 @@ async fn has_connection_reports_a_pooled_connection_whose_queue_is_full_or_close
         "a pooled connection with a full queue is reported"
     );
 
-    drop(send_rx);
-    assert!(
-        matches!(
-            t.send_existing(&remote, &build_msg1_frame()).await,
-            Err(TransportError::SendFailed(_))
-        ),
-        "a gone writer fails the enqueue, not the lookup"
-    );
-    assert!(
-        t.has_connection(&remote).await,
-        "a pooled connection whose writer has gone is reported"
-    );
+    t.stop_async().await.unwrap();
+}
+
+/// A loop that ends without having said why, as by a panic, takes its connection
+/// with it: the other loop stops, there is one close line, and a send finds no
+/// connection, so that the caller may open another. Left in the pool, it would
+/// take frames that nobody writes, or never notice that its peer has gone.
+#[tokio::test]
+async fn a_connection_one_of_whose_loops_has_ended_without_a_word_is_gone() {
+    for name in ["writer", "reader"] {
+        let (logs, guard) = crate::testutil::capture_logs_scoped();
+        let (mut t, remote, mut far) = connected_pair().await;
+        // Each has to run before it can be ended in its middle.
+        let frame = build_msg1_frame();
+        t.send_existing(&remote, &frame).await.unwrap();
+        reads(&mut far, std::iter::once(frame.clone())).await;
+        let (ends, other) = {
+            let shared = t.pool.lock();
+            let conn = shared.find(&remote).expect("precondition: it is pooled");
+            let (writer, reader) = (&conn.send_task, &conn.recv_task);
+            let (ends, other) = match name {
+                "writer" => (writer, reader),
+                _ => (reader, writer),
+            };
+            (ends.abort_handle(), other.abort_handle())
+        };
+
+        ends.abort();
+        assert!(
+            wait_until(|| other.is_finished(), Duration::from_secs(3)).await,
+            "defect: after the {name} the other loop goes on"
+        );
+        drop(guard);
+        let sent = t.send_existing(&remote, &frame).await;
+        assert!(
+            matches!(sent, Err(TransportError::NotConnected)),
+            "defect: after the {name} a send answers {sent:?}"
+        );
+        assert!(
+            !t.has_connection(&remote).await,
+            "defect: after the {name} the connection is reported"
+        );
+        assert_eq!(t.stats().snapshot().pool_outbound, 0, "defect: {name}");
+        assert_eq!(
+            lines_with(&logs, "Closed TCP connection").len(),
+            1,
+            "defect: close lines after the {name}"
+        );
+        assert_eq!(
+            t.connection_state_sync(&remote),
+            ConnectionState::None,
+            "defect: after the {name} nothing may be dialled"
+        );
+        t.stop_async().await.unwrap();
+    }
+}
+
+/// The moment between the writer's question and its wait, taken apart: the test
+/// is the writer here. A frame queued in that moment, and a close in it, leave a
+/// wake-up behind, so the wait ends at once.
+#[tokio::test]
+async fn a_writer_told_to_wait_is_woken_by_what_happened_before_it_waits() {
+    let (tx, _rx) = packet_channel(1);
+    let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
+    t.start_async().await.unwrap();
+    let remote = TransportAddr::from_string("127.0.0.1:9");
+    let mut own = None;
+    t.pool
+        .lock()
+        .join(PoolKey::outbound(remote.clone()), None, |id| {
+            own = Some(id);
+            hand_made(0)
+        });
+    let id = own.expect("it was given an id");
+    let wake = t.pool.lock().find(&remote).unwrap().wake.clone();
+    let ask = || t.pool.lock().next_frame(id);
+    let woken = || timeout(Duration::from_secs(1), wake.notified());
+
+    let frame = build_msg1_frame();
+    assert_eq!(ask(), Next::Wait, "precondition: nothing is queued");
+    t.send_existing(&remote, &frame).await.unwrap();
+    woken()
+        .await
+        .expect("defect: the writer sleeps on a queued frame");
+    assert_eq!(ask(), Next::Write(frame));
+
+    assert_eq!(ask(), Next::Wait);
+    t.close_connection_async(&remote).await;
+    woken().await.expect("defect: the writer sleeps on a close");
+    assert_eq!(ask(), Next::Stop);
 
     t.stop_async().await.unwrap();
 }
@@ -328,4 +393,159 @@ async fn send_existing_replies_on_a_live_inbound_connection() {
 
     t1.stop_async().await.unwrap();
     t2.stop_async().await.unwrap();
+}
+
+/// A frame that is like no other of a test: `lane` and `n` in front, and a
+/// length and a filling of its own.
+fn numbered(lane: Lane, n: u8) -> Vec<u8> {
+    let mut frame = vec![n; 40 + 3 * usize::from(n)];
+    frame[0] = lane as u8;
+    frame
+}
+
+/// A started transport with a connection to a far end that reads nothing by
+/// itself, and that end.
+async fn connected_pair() -> (TcpTransport, TransportAddr, TcpStream) {
+    let (tx, _rx) = packet_channel(1);
+    let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
+    t.start_async().await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote = TransportAddr::from_socket_addr(listener.local_addr().unwrap());
+    connected(&t, &remote).await;
+    let (far, _) = listener.accept().await.unwrap();
+    (t, remote, far)
+}
+
+/// Offer frames 0 to 99 of `lane` without letting the writer run in between:
+/// how many were taken before the first refusal.
+async fn fill(t: &TcpTransport, lane: Lane, to: &TransportAddr) -> u8 {
+    for n in 0..100 {
+        match t.send_lane(lane, to, &numbered(lane, n)).await {
+            Ok(_) => {}
+            Err(TransportError::SendFailed(_)) => return n,
+            Err(other) => panic!("defect: a full queue answers {other:?}"),
+        }
+    }
+    100
+}
+
+/// Read what `frames` are together from `far`, which must be exactly them.
+async fn reads(far: &mut TcpStream, frames: impl Iterator<Item = Vec<u8>>) {
+    for (at, frame) in frames.enumerate() {
+        let mut read = vec![0; frame.len()];
+        timeout(Duration::from_secs(5), far.read_exact(&mut read))
+            .await
+            .unwrap_or_else(|_| panic!("defect: frame {at} never came"))
+            .unwrap();
+        let differs = read.iter().zip(&frame).position(|(a, b)| a != b);
+        assert_eq!(
+            differs, None,
+            "defect: frame {at} is another one, or torn: the first byte that differs"
+        );
+    }
+}
+
+/// The exact point at which a sender is refused: 64 frames wait for a writer
+/// that has not run, the next one does not. The refusal is counted once, costs
+/// none of the frames before it, and ends when the writer has taken some.
+///
+/// The test's runtime has one thread and a send never yields, so the writer
+/// cannot run between two of them.
+#[tokio::test]
+async fn a_connection_takes_64_data_frames_before_its_writer_runs_and_refuses_the_next() {
+    let (mut t, remote, mut far) = connected_pair().await;
+
+    let taken = fill(&t, Lane::Data, &remote).await;
+    let stats = t.stats().snapshot();
+    assert_eq!(
+        stats.packets_sent, 0,
+        "precondition: the writer has not run"
+    );
+    assert_eq!(taken, 64, "defect: frames taken before the first refusal");
+    assert_eq!(
+        stats.send_errors, 1,
+        "defect: one refusal is one send error"
+    );
+
+    reads(&mut far, (0..64).map(|n| numbered(Lane::Data, n))).await;
+    let last = numbered(Lane::Data, 99);
+    t.send_existing(&remote, &last)
+        .await
+        .expect("defect: refused although the writer has taken every frame");
+    reads(&mut far, std::iter::once(last)).await;
+
+    t.stop_async().await.unwrap();
+}
+
+/// What waits in both queues goes out path messages first, each queue in the
+/// order it was filled, and every frame whole. The two are bounded apart: 64
+/// frames of data take none of the 8 places for path messages.
+#[tokio::test]
+async fn the_writer_sends_waiting_path_messages_and_then_data_each_in_order_and_whole() {
+    let (mut t, remote, mut far) = connected_pair().await;
+
+    let data = fill(&t, Lane::Data, &remote).await;
+    let paths = fill(&t, Lane::Path, &remote).await;
+    let stats = t.stats().snapshot();
+    assert_eq!(
+        stats.packets_sent, 0,
+        "precondition: the writer has not run"
+    );
+    assert_eq!(
+        (data, paths),
+        (64, 8),
+        "defect: (data, path messages) taken"
+    );
+    assert_eq!(stats.send_errors, 2, "defect: a refusal in each queue");
+
+    let paths = (0..8).map(|n| numbered(Lane::Path, n));
+    let data = (0..64).map(|n| numbered(Lane::Data, n));
+    reads(&mut far, paths.chain(data)).await;
+
+    t.stop_async().await.unwrap();
+}
+
+/// A frame queued at the very moment the writer finds nothing to write and goes
+/// to sleep is written as well. A writer that missed it would sleep on it until
+/// the next one, and a handshake message has no next one.
+///
+/// Each frame is sent as soon as the one before is counted, which is the last
+/// thing the writer does before it looks again. The moment is some nanoseconds
+/// long, so a writer that can miss a frame there is caught in most runs and not
+/// in every one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_frame_queued_as_the_writer_goes_idle_is_written_at_once() {
+    const ROUNDS: u64 = 40_000;
+    let (mut t, remote, far) = connected_pair().await;
+    let far = far.into_std().unwrap();
+    far.set_nonblocking(false).unwrap();
+    let far = std::thread::spawn(move || {
+        std::io::copy(&mut { far }, &mut std::io::sink()).expect("the far end reads")
+    });
+    let frame = build_established_frame(8);
+
+    for n in 0..ROUNDS {
+        t.send_existing(&remote, &frame).await.unwrap();
+        let since = std::time::Instant::now();
+        while t.stats().snapshot().packets_sent <= n {
+            assert!(
+                since.elapsed() < Duration::from_secs(3),
+                "defect: frame {n} waits, and nothing wakes its writer"
+            );
+            // On a host with one processor the writer needs this one's.
+            if since.elapsed() > Duration::from_micros(50) {
+                std::thread::yield_now();
+            }
+        }
+        for _ in 0..n % 4 {
+            std::hint::spin_loop();
+        }
+    }
+
+    t.close_connection_async(&remote).await;
+    let read = tokio::task::spawn_blocking(|| far.join().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(read, ROUNDS * frame.len() as u64);
+    t.stop_async().await.unwrap();
 }

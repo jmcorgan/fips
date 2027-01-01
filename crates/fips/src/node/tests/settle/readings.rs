@@ -108,8 +108,9 @@ pub(in crate::node::tests) async fn restart_dial(nodes: &mut [TestNode], config:
     );
 }
 
-/// Outbound connections in the TCP pool of `tn`'s transport `id`. Reading
-/// them finishes no connect, as asking for a connection's state does.
+/// Outbound connections in the TCP pool of `tn`'s transport `id`, each there
+/// from the moment its connect opened it. Counting them does not count as asking
+/// about one, as asking for its state does.
 fn outbound(tn: &TestNode, id: TransportId) -> u64 {
     match tn.node.runtime.transports.get(&id) {
         Some(TransportHandle::Tcp(t)) => t.stats().snapshot().pool_outbound,
@@ -118,10 +119,11 @@ fn outbound(tn: &TestNode, id: TransportId) -> u64 {
 }
 
 /// Ask for the state of the connection to `addr` until it has left
-/// `Connecting`, which also moves a finished connect into the pool. The
-/// limit counts polls, so a loaded host only makes the wait longer, and it
-/// fails as a precondition: a connect that has not finished must not read as
-/// a connection that was closed.
+/// `Connecting`. An answer of `Connected` also makes the connection the
+/// caller's to close: the transport no longer drops it for want of anyone
+/// asking. The limit counts polls, so a loaded host only makes the wait
+/// longer, and it fails as a precondition: a connect that has not finished
+/// must not read as a connection that was closed.
 async fn connect_settled(tn: &TestNode, id: TransportId, addr: &TransportAddr) -> ConnectionState {
     let transport = tn
         .node

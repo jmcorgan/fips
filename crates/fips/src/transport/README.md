@@ -70,10 +70,10 @@ second channel.
 ## Files
 
 - `mod.rs`: everything listed above, plus `take_finished_connect` for the
-  background connects of the stream transports, and the module
-  declarations with their platform gates. It declares `conformance`,
-  `error_tests`, `exit_tests` and the `test_dial` helpers from `tests/`, and
-  still carries an inline `mod tests` block.
+  background connects of Tor and Nym, and the module declarations with their
+  platform gates. It declares `conformance`, `error_tests`, `exit_tests` and
+  the `test_dial` helpers from `tests/`, and still carries an inline
+  `mod tests` block.
 - `framing.rs`: `read_fmp_packet`, which recovers frame boundaries from a
   byte stream using the 4-byte FMP prefix (version and phase, flags,
   payload length), for TCP, Tor, Nym and BLE. `RECV_CEILING` (`u16::MAX`)
@@ -85,9 +85,28 @@ second channel.
 - `stream.rs`: lifecycle rules for the stream transports' per-connection
   writer and receive loops: process-wide connection ids
   (`next_conn_id`), `remove_own` (remove a pool entry only if it is this
-  connection's), and `DrainingWriters`, which lets a closed connection's
-  writer finish its queue for up to `WRITER_DRAIN_TIMEOUT` (5 s, from
-  `fips-core`) and lets stopping the transport abort it.
+  connection's), which TCP leaves to its table of connections; and
+  `DrainingWriters`, which lets a closed connection's writer finish its queue
+  for up to `WRITER_DRAIN_TIMEOUT` (5 s, from `fips-core`) and lets stopping
+  the transport abort it, for all but TCP, whose table holds its closing
+  connections too. `finished_connect` reads what a
+  background connect's task came to, one that panicked included.
+- `pool.rs`: `Pool`, what a stream transport holds beside its table of
+  connections (`fips_core::transport::stream::table`), and the one lock around
+  both, `Shared` being what it covers: the table; a `Connection` for each
+  connection in it, which holds the two task handles, what wakes the writer, and
+  the MTU; a `Dial` for each dial, its task, or its error if it failed and nobody
+  has asked; and a `Draining` for each closed connection whose writer has not
+  ended, with the task that waits for it. Its methods change the table and the
+  handles together, and report the two counts of connections through `PoolCounts`
+  after each change. A dial whose task ended without a report, by a panic or with
+  its runtime, is found out when it is asked about or its address is dialled again,
+  and has failed. `tidied` is the lock for whatever the node calls: it first closes
+  what the dials opened that nobody has asked about in time. `takes_out` gives what
+  each loop of a connection holds, which takes the connection out if the loop ends
+  without having said why. `stop_writers` ends the writers of closed connections at
+  a stop. It logs nothing, since a line's target names the transport it comes from:
+  whoever calls is given what to log. TCP uses it.
 - `stats_common.rs`: `PoolCounters`, inbound and outbound pool counts
   shared by TCP and Tor.
 - `sockbuf.rs` (Unix): `set_buffer`, socket buffer sizing that tries
@@ -135,11 +154,15 @@ second channel.
   any DNS wait. One stuck peer must not stall the node.
 - A stream transport's receive bound is `framing::RECV_CEILING`, not the
   local `mtu`: nothing tells a sender its peer's `mtu`.
-- A per-connection loop removes a pool entry only through `remove_own`,
-  so a loop that outlives its connection cannot remove a newer one at the
-  same key.
-- `watcher`, `presence`, `medium`, `sockbuf`, `framing` and `stream` are
-  `pub(crate)`: mechanisms the crate's own transports share, not surface an
+- A per-connection loop takes out only its own connection, by its id, through
+  `Pool` or through `remove_own`, so a loop that outlives its connection cannot
+  remove a newer one at the same key.
+- `Pool`'s lock is an ordinary one, which blocks the thread. It is never held
+  across an `.await`. The tasks of a connection and of a dial are started under it,
+  so what is moved into them must not take it when dropped: a runtime that is
+  shutting down drops a new task at once, on the same thread.
+- `watcher`, `presence`, `medium`, `sockbuf`, `framing`, `pool` and `stream` are
+  at most `pub(crate)`: mechanisms the crate's own transports share, not surface an
   embedder builds against.
 - A rule every connection-oriented transport must keep is written once in
   `tests/conformance/`, which fails to build when a transport kind has no

@@ -291,6 +291,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connections open, and then refused every new inbound TCP connection until
   it was restarted.
 
+- A TCP connection that opens after the node has given up on it is no longer
+  kept for good. It is closed after 30 s, or after
+  `transports.tcp.connect_timeout_ms` if that is longer, the next time the
+  node uses the transport. Before, it stayed until the daemon was stopped, and
+  the node's next attempt at that address took it for a new connection
+  although the peer had closed it long since, so that attempt was lost. A
+  connection that the peer closes before the node has used it, as one does
+  with no place left for another, is now logged at once, as
+  `Transport connect failed` with
+  `reason=connection closed before it was used: remote-closed`, and the
+  retry starts from there. Before, the node waited for a handshake on it.
+
 - The Bluetooth transport no longer stops accepting inbound links after one
   failed accept, which lasted until the next restart. It logs the failure
   and accepts again.

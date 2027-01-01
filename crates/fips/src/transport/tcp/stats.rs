@@ -5,6 +5,7 @@ use portable_atomic::{AtomicU64, Ordering};
 use serde::Serialize;
 
 use crate::transport::PoolCounters;
+use crate::transport::pool::PoolCounts;
 
 /// Statistics for a TCP transport instance.
 ///
@@ -34,8 +35,8 @@ pub struct TcpStats {
     /// other connect error lands here too. The debug log "TCP connect
     /// failed" carries the OS error for each one.
     pub connect_refused: AtomicU64,
-    /// Inbound/outbound connection-pool occupancy. Inbound drives the
-    /// `max_inbound_connections` admission check.
+    /// Inbound/outbound connection-pool occupancy, as the transport's table
+    /// of connections had it after its last change.
     pub pool: PoolCounters,
 }
 
@@ -139,7 +140,7 @@ impl TcpStats {
         self.pool.record_outbound_removed();
     }
 
-    /// Load the current inbound pool count for the admission gate.
+    /// Load the current inbound pool count.
     pub fn pool_inbound_count(&self) -> u64 {
         self.pool.inbound_count()
     }
@@ -163,6 +164,12 @@ impl TcpStats {
             pool_inbound: self.pool.inbound_count(),
             pool_outbound: self.pool.outbound_count(),
         }
+    }
+}
+
+impl PoolCounts for TcpStats {
+    fn hold(&self, inbound: u64, outbound: u64) {
+        self.pool.set(inbound, outbound);
     }
 }
 

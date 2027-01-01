@@ -2,10 +2,10 @@
 
 What a transport over byte streams decides: one that keeps a connection for
 each peer, with a writer and a reader of its own. The limits and names it works
-by, and the table of its connections. TCP in fips-mesh uses all the limits and
-names, Tor and Nym the queue depths and the deadlines; none of them uses the
-table yet. The sockets, the tasks and the timers are the host's; it asks here how
-many, how long and which, so each host answers alike.
+by, and the table of its connections. TCP in fips-mesh uses all of it, Tor and
+Nym the queue depths and the deadlines. The sockets, the tasks and the timers are
+the host's; it asks here how many, how long and which, so each host answers
+alike.
 
 Hidden from the docs, and outside the crate's semver promise.
 
@@ -76,6 +76,6 @@ Hidden from the docs, and outside the crate's semver promise.
 - **A frame that `send` took in is written unless its connection ends first**, and
   its caller wakes the writer `send` names, or the writer sleeps over the frame.
 - The mutation switches `FirstFrameAtHalf` and `FirstFrameDeadlineIgnored` sit
-  in `InboundDeadline::for_read`.
+  in `InboundDeadline::for_read`, and `SecondDialStarts` in `Table::may_dial`.
 - `Table`'s `keys`, `total`, `unasked`, `room` and `closing` are compiled for tests only,
   here and in fips-mesh.

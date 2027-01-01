@@ -4709,8 +4709,8 @@ impl Node {
     /// [`TransportError::NotConnected`]. If `addr` is the address this node
     /// dialed for `link_id` (see [`Self::may_dial`]), a background connect
     /// is started first; it returns at once, and is a no-op while one is in
-    /// flight. A later send takes the finished connection into the pool and
-    /// uses it.
+    /// flight. A later send uses its connection, which joins TCP's pool as
+    /// soon as it opens and which Tor and Nym take into theirs at that send.
     ///
     /// This is the send for the tick, dial and forwarding paths, which the
     /// rx loop awaits. Replies to a msg1 use

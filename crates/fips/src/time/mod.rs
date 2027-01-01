@@ -4,6 +4,7 @@
 //! - [`HostClock`] is the process's monotonic clock, as the core's
 //!   [`fips_core::time::Clock`]; [`mono_ms`] reads the same clock as `u64`
 //!   milliseconds for the cores that still take them.
+//! - [`TimerInstant`] is the clock Tokio's timers run on.
 //! - [`wall_ms`] is Unix time in milliseconds, for wire timestamps and for
 //!   what the control API reports.
 
@@ -11,6 +12,9 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant as StdInstant};
 
 use fips_core::time::{Clock, Instant};
+
+mod timer;
+pub(crate) use timer::TimerInstant;
 
 /// `now + d` that never overflows, from the core, for the shell's timers.
 pub(crate) use fips_core::time::deadline;

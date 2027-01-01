@@ -3,14 +3,20 @@
 //! TCP, the SOCKS5-proxied Tor and Nym transports, and BLE each give a
 //! pooled connection its own writer task and receive loop, and either loop
 //! can outlive the pool entry it was created with. The rules for when such a
-//! loop may touch the pool are written once here.
+//! loop may touch the pool, and for how a closed connection's writer ends, are
+//! written once here for all but TCP, whose table of connections holds them.
+//! What the task of a background connect on TCP came to is here too.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 pub(crate) use fips_core::transport::stream::WRITER_DRAIN_TIMEOUT;
+use futures::FutureExt;
 use portable_atomic::{AtomicU64, Ordering};
+use tokio::net::TcpStream;
 use tokio::task::{AbortHandle, JoinHandle};
+
+use super::TransportError;
 
 /// Identity of one pooled stream connection.
 ///
@@ -55,6 +61,22 @@ where
         return None;
     }
     pool.remove(key)
+}
+
+/// What a background connect task yields: the connected stream and the MTU
+/// to use on it.
+pub(crate) type ConnectOutcome = Result<(TcpStream, u16), TransportError>;
+
+/// What a connect task returned, if it has finished. One that panicked, or that
+/// its runtime dropped, has failed.
+pub(crate) fn finished_connect<T>(task: &mut JoinHandle<T>) -> Option<Result<T, TransportError>> {
+    if !task.is_finished() {
+        return None;
+    }
+    // Polling a JoinHandle spends the caller's cooperative budget, and with
+    // none left it reads pending even though the task has finished.
+    let joined = tokio::task::unconstrained(task).now_or_never()?;
+    Some(joined.map_err(|e| TransportError::LinkFailed(format!("connect task failed: {e}"))))
 }
 
 /// Let a closed connection's writer finish the frames already queued, and stop

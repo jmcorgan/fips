@@ -1,6 +1,5 @@
 //! Helpers that more than one of the files beside this one uses.
 
-use super::pool::PoolMap;
 use super::*;
 use crate::testutil::wait_until;
 use crate::transport::framing::build_established_frame;
@@ -10,13 +9,16 @@ use crate::transport::{PacketRx, packet_channel};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-/// The pooled connection for `remote`, whatever key it sits under.
-///
-/// The pool is keyed by four-tuple, so a test that knows only the peer
-/// address resolves the key the same way the transport does.
-pub(super) fn conn_for<'a>(pool: &'a PoolMap, remote: &TransportAddr) -> Option<&'a TcpConnection> {
-    let key = key_for_remote(pool, remote)?;
-    pool.get(&key)
+/// The tasks of a connection made by hand: a writer and a receive loop that have
+/// ended without a word, so nothing takes its frames and it stays in its pool, and
+/// `mtu` to know it by.
+pub(super) fn hand_made(mtu: u16) -> TcpConnection {
+    TcpConnection {
+        wake: Arc::default(),
+        send_task: tokio::spawn(async {}),
+        recv_task: tokio::spawn(async {}),
+        mtu,
+    }
 }
 
 pub(super) fn make_config() -> TcpConfig {
@@ -62,7 +64,7 @@ pub(super) async fn park_tcp_writer(
             Ok(Err(_)) => false,
             Err(_) => panic!("send blocked on a peer that stopped reading"),
         },
-        async || conn_for(&*t.pool.lock().await, remote).map(|c| c.send_tx.capacity()),
+        async || t.pool.lock().table().room(remote, Lane::Data),
     )
     .await
 }
@@ -85,17 +87,12 @@ pub(super) async fn read_to_eof(stream: &mut TcpStream, limit: Duration) -> Opti
     .ok()
 }
 
-/// Wait until the background connect to `remote` has finished, leaving
-/// it unpromoted in the connecting map. The connects waited for here end at once,
-/// or within a short timeout of their test's own; the limit leaves a busy host
-/// room.
+/// Wait until the background connect to `remote` has ended, without asking what it
+/// came to. The connects waited for here end at once, or within a short timeout of
+/// their test's own; the limit leaves a busy host room.
 pub(super) async fn wait_connect_finished(t: &TcpTransport, remote: &TransportAddr) {
     let finished = wait_until(
-        || {
-            t.connecting
-                .try_lock()
-                .is_ok_and(|c| c.get(remote).is_some_and(|e| e.task.is_finished()))
-        },
+        || t.pool.lock().table().dial(remote).is_none(),
         Duration::from_secs(10),
     )
     .await;

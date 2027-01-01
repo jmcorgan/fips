@@ -2853,9 +2853,10 @@ async fn a_rekey_msg2_answers_on_the_peers_established_link_when_the_msg1_source
 /// an address that maps to the link, is answered on the link, and the
 /// pending session's index is registered. The index is keyed by session
 /// alone, so the peer's frames on the new session find it whichever
-/// transport they arrive on. Such a msg1 is answered only when it maps to the
-/// link, or while a finished connect to the link's address waits to be
-/// pooled; the mapping reaches the answer deterministically.
+/// transport they arrive on. Such a msg1 rekeys the link only when it maps to
+/// the link, or when the link's transport holds no connection to the link's
+/// address any more. The link here is connectionless, so it is the mapping that
+/// decides.
 #[tokio::test]
 async fn a_rekey_answered_on_the_established_link_registers_its_index() {
     use fips_core::transport::TransportId;

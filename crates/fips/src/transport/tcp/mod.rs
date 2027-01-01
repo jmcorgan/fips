@@ -12,10 +12,11 @@
 //! ## Architecture
 //!
 //! Unlike UDP (one socket serves all peers), TCP requires one `TcpStream`
-//! per peer. The transport maintains a connection pool mapping each
-//! connection's four-tuple to its per-connection state, plus an optional
-//! `TcpListener` for inbound connections. The code in `backend` accepts, reads,
-//! writes and sets sockets up.
+//! per peer. The transport maintains a pool of connections, each named by its
+//! four-tuple, plus an optional `TcpListener` for inbound connections. Which
+//! may join and which one an address stands for is decided in
+//! `fips_core::transport::stream::table`; the code in `backend` opens, reads,
+//! writes and closes sockets.
 //!
 //! ## Framing
 //!
@@ -24,42 +25,33 @@
 //! TCP stream and the receiver uses phase-dependent size computation.
 
 mod backend;
-mod pool;
 pub mod stats;
 
 use super::{
     ConnectionState, DiscoveredPeer, Lane, PacketTx, Transport, TransportError, TransportState,
     TransportType,
 };
-use super::{resolve_socket_addrs, take_finished_connect};
 use crate::config::TcpConfig;
-use crate::transport::stream::{DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
-use backend::{
-    AcceptConfig, accept_loop, configure_socket, connect_to_any_addr, read_mss_mtu,
-    tcp_receive_loop, tcp_send_loop,
-};
+#[cfg(test)]
+use crate::transport::pool::Connection as TcpConnection;
+use crate::transport::pool::{Closing, Pool, Shared, stop_writers};
+use backend::{AcceptConfig, Dialler, accept_loop, log_closed};
 pub(crate) use fips_core::transport::stream::INBOUND_IDLE_TIMEOUT;
-use fips_core::transport::stream::{
-    Direction, INBOUND_FIRST_FRAME_TIMEOUT, InboundDeadline, PATH_QUEUE_DEPTH, PoolKey,
-    SEND_QUEUE_DEPTH, max_inbound, source_of,
-};
+#[cfg(test)]
+use fips_core::transport::stream::PoolKey;
+use fips_core::transport::stream::table::{Limits, Unsent};
+use fips_core::transport::stream::{InboundDeadline, max_inbound, unasked_timeout};
 use fips_core::transport::{TransportAddr, TransportId};
-use pool::{
-    ConnectingEntry, ConnectingPool, ConnectionPool, PoolMap, TcpConnection, key_for_remote,
-};
 use stats::TcpStats;
 
-use futures::FutureExt;
-use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::net::SocketAddr;
+use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, mpsc};
+use tokio::net::TcpListener;
+#[cfg(test)]
+use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 // ============================================================================
 // TCP Transport
@@ -69,7 +61,7 @@ use tracing::{debug, info, warn};
 ///
 /// Provides connection-oriented, reliable byte stream delivery over TCP/IP.
 /// Each peer has its own TCP connection; links are managed per-connection
-/// with a connection pool keyed by `PoolKey`, the connection's four-tuple.
+/// with a connection pool in which `PoolKey`, the four-tuple, names each.
 pub struct TcpTransport {
     /// Unique transport identifier.
     transport_id: TransportId,
@@ -79,10 +71,9 @@ pub struct TcpTransport {
     config: TcpConfig,
     /// Current state.
     state: TransportState,
-    /// Connection pool: addr -> established connections.
-    pool: ConnectionPool,
-    /// Pending connection attempts: addr -> background connect task.
-    connecting: ConnectingPool,
+    /// The established connections, the pending connection attempts and the
+    /// closed connections whose writer has not ended.
+    pool: Arc<Pool>,
     /// Channel for delivering received packets to Node.
     packet_tx: PacketTx,
     /// Accept loop task handle (if listener bound).
@@ -93,15 +84,10 @@ pub struct TcpTransport {
     /// fallback when this transport has no explicit `max_inbound_connections`.
     /// `None` means "not provided" — fall through to the built-in default.
     node_max_connections: Option<usize>,
-    /// Deadline from accept to the first complete inbound frame. Defaults to
-    /// `INBOUND_FIRST_FRAME_TIMEOUT`; overridable only from tests.
-    first_frame_timeout: Duration,
-    /// Longest wait for each later complete inbound frame. Defaults to
-    /// `INBOUND_IDLE_TIMEOUT`; the node sets it from its liveness timers.
-    idle_timeout: Duration,
-    /// Writers of deliberately closed connections still finishing their
-    /// queues, which `stop_async` must also stop.
-    draining: DrainingWriters,
+    /// Longest wait for each complete inbound frame. The first one's is
+    /// overridable only from tests; the node sets the later ones' from its
+    /// liveness timers.
+    deadline: InboundDeadline,
     /// Transport statistics.
     stats: Arc<TcpStats>,
 }
@@ -114,33 +100,31 @@ impl TcpTransport {
         config: TcpConfig,
         packet_tx: PacketTx,
     ) -> Self {
+        let stats = Arc::new(TcpStats::new());
         Self {
             transport_id,
             name,
             config,
             state: TransportState::Configured,
-            pool: Arc::new(Mutex::new(HashMap::new())),
-            connecting: Arc::new(Mutex::new(HashMap::new())),
+            pool: Arc::new(Pool::new(stats.clone())),
             packet_tx,
             accept_task: None,
             local_addr: None,
             node_max_connections: None,
-            first_frame_timeout: INBOUND_FIRST_FRAME_TIMEOUT,
-            idle_timeout: INBOUND_IDLE_TIMEOUT,
-            draining: DrainingWriters::default(),
-            stats: Arc::new(TcpStats::new()),
+            deadline: InboundDeadline::default(),
+            stats,
         }
     }
 
     /// Override the accept-to-first-frame deadline.
     ///
     /// Test-only: the accept loop is reachable from the test module only
-    /// through `start_async()`, which reads this field when it builds the
-    /// `AcceptConfig`, so there is no other way to drive the deadline at a
+    /// through `start_async()`, which reads this field when it sets the
+    /// limits of the pool, so there is no other way to drive the deadline at a
     /// duration a unit test can wait for.
     #[cfg(test)]
     pub(crate) fn set_first_frame_timeout(&mut self, d: Duration) {
-        self.first_frame_timeout = d;
+        self.deadline.first_frame = d;
     }
 
     /// Set the inbound idle deadline: the longest an accepted connection may
@@ -150,13 +134,13 @@ impl TcpTransport {
     /// drops a connection carrying a link the node would keep. Takes effect
     /// at the next `start_async()`.
     pub fn set_inbound_idle_timeout(&mut self, d: Duration) {
-        self.idle_timeout = d;
+        self.deadline.idle = d;
     }
 
     /// The inbound idle deadline the accept loop will use.
     #[cfg(test)]
     pub(crate) fn inbound_idle_timeout(&self) -> Duration {
-        self.idle_timeout
+        self.deadline.idle
     }
 
     /// Set the node-wide `node.limits.max_connections` value.
@@ -223,6 +207,14 @@ impl TcpTransport {
 
         self.state = TransportState::Starting;
 
+        let connect_timeout = Duration::from_millis(self.config.connect_timeout_ms());
+        self.pool.lock().set_limits(Limits {
+            inbound: self.effective_max_inbound(),
+            per_source: Some(self.config.max_inbound_per_source()),
+            deadline: self.deadline,
+            unasked: unasked_timeout(connect_timeout),
+        });
+
         // Bind listener if configured
         if let Some(ref bind_addr) = self.config.bind_addr {
             let addr: SocketAddr = bind_addr
@@ -246,16 +238,10 @@ impl TcpTransport {
             let stats = self.stats.clone();
             let cfg = AcceptConfig {
                 mtu: self.config.mtu(),
-                max_inbound: self.effective_max_inbound(),
-                source_cap: self.config.max_inbound_per_source(),
                 nodelay: self.config.nodelay(),
                 keepalive_secs: self.config.keepalive_secs(),
                 recv_buf: self.config.recv_buf_size(),
                 send_buf: self.config.send_buf_size(),
-                deadline: InboundDeadline {
-                    first_frame: self.first_frame_timeout,
-                    idle: self.idle_timeout,
-                },
             };
 
             let accept_task = tokio::spawn(async move {
@@ -296,11 +282,16 @@ impl TcpTransport {
             let _ = task.await;
         }
 
+        // The accept loop has ended, so nothing joins once these are out.
+        let (dials, conns, closing) = {
+            let mut shared = self.pool.lock();
+            (shared.drain_dials(), shared.drain(), shared.drain_closing())
+        };
+
         // Abort pending connection attempts
-        let mut connecting = self.connecting.lock().await;
-        for (addr, entry) in connecting.drain() {
+        for (addr, task) in dials {
             if !node_fault!(StopLeavesDials) {
-                entry.task.abort();
+                task.abort();
             }
             debug!(
                 transport_id = %self.transport_id,
@@ -308,33 +299,22 @@ impl TcpTransport {
                 "TCP connect aborted (transport stopping)"
             );
         }
-        drop(connecting);
 
-        // Close all established connections. The receive-loop cleanup
-        // would normally decrement pool_inbound / pool_outbound, but
-        // aborting the task skips that path; decrement explicitly here
-        // using the direction we stored on the connection record.
-        let mut pool = self.pool.lock().await;
-        for (key, conn) in pool.drain() {
-            conn.recv_task.abort();
-            conn.send_task.abort();
-            let _ = conn.recv_task.await;
-            match conn.direction {
-                Direction::Inbound => self.stats.record_pool_inbound_removed(),
-                Direction::Outbound => self.stats.record_pool_outbound_removed(),
-            }
+        // Close all established connections.
+        for mut left in conns {
+            left.abort();
+            let _ = (&mut left.conn.recv_task).await;
+            log_closed(self.transport_id, &left.closed);
+            let key = &left.closed.entry.key;
             debug!(
                 transport_id = %self.transport_id,
                 remote_addr = %key.remote,
-                direction = ?conn.direction,
+                direction = ?key.direction(),
                 "TCP connection closed (transport stopping)"
             );
         }
-        drop(pool);
 
-        // Writers of connections closed before the stop are out of the pool,
-        // so the loop above does not reach them.
-        self.draining.stop().await;
+        stop_writers(closing).await;
 
         self.local_addr = None;
         self.state = TransportState::Down;
@@ -363,11 +343,10 @@ impl TcpTransport {
 
     /// Send a packet only over a connection that already exists.
     ///
-    /// Uses the pooled connection for `addr`, or one a finished background
-    /// connect has produced, which it moves into the pool. Never dials: with
-    /// neither, it fails at once with [`TransportError::NotConnected`]. It only
-    /// queues the frame for the connection's writer task and never awaits the
-    /// wire.
+    /// Uses the pooled connection for `addr`, which one that a background connect
+    /// has opened is from that moment on. Never dials: with none, it fails at once
+    /// with [`TransportError::NotConnected`]. It only queues the frame for the
+    /// connection's writer task and never awaits the wire.
     pub async fn send_existing(
         &self,
         addr: &TransportAddr,
@@ -394,64 +373,84 @@ impl TcpTransport {
         } else {
             lane
         };
-        let send_tx = self
-            .existing_sender(addr, lane)
-            .await
-            .ok_or(TransportError::NotConnected)?;
-        self.enqueue(addr, lane, &send_tx, data)
-    }
-
-    /// Whether the pool holds a connection to `addr`: true exactly when
-    /// [`send_existing`](Self::send_existing) finds one there without
-    /// promoting a finished background connect.
-    ///
-    /// Reads only: a finished background connect is not moved into the pool,
-    /// so for one that is waiting to be taken this reports false although
-    /// `send_existing` would promote it and queue the frame. Awaits the pool
-    /// lock, so it never reports a connection absent because the lock was
-    /// busy. A pooled connection whose queue is full, or whose writer has
-    /// exited but not yet removed its entry, is reported, as `send_existing`
-    /// would find it and fail on the enqueue.
-    pub async fn has_connection(&self, addr: &TransportAddr) -> bool {
-        let pool = self.pool.lock().await;
-        key_for_remote(&pool, addr).is_some()
-    }
-
-    /// The writer queue for `lane` of an established connection to `addr`,
-    /// promoting a background connect that has finished since it was
-    /// started.
-    ///
-    /// Holds the pool lock across the promotion, so the connection cannot be
-    /// inserted twice. A finished connect that failed is dropped, so the next
-    /// `connect_async` starts a new attempt.
-    async fn existing_sender(
-        &self,
-        addr: &TransportAddr,
-        lane: Lane,
-    ) -> Option<mpsc::Sender<Vec<u8>>> {
-        let mut pool = self.pool.lock().await;
-        if let Some(conn) = key_for_remote(&pool, addr).and_then(|key| pool.get(&key)) {
-            return Some(conn.queue(lane).clone());
+        // Hand the frame to the writer task. The copy buys the caller its
+        // freedom from the wire: `write_all` borrows, a queue must own. One
+        // memcpy of at most an MTU is a good trade for not stalling the rx
+        // loop on a peer that has stopped reading.
+        let frame = data.to_vec();
+        let (queued, why) = {
+            let mut shared = self.pool();
+            let queued = shared.send(addr, lane, frame);
+            let gone = matches!(queued, Err(Unsent::NotConnected));
+            (queued, gone.then(|| shared.ask(addr)))
+        };
+        if let Some(ConnectionState::Failed(error)) = why {
+            debug!(
+                transport_id = %self.transport_id,
+                remote_addr = %addr,
+                error = %error,
+                "Background TCP connect failed, nothing to send on"
+            );
         }
-        let finished = take_finished_connect(&mut *self.connecting.lock().await, addr)?;
-        match finished {
-            Ok((stream, mss_mtu)) => {
-                let conn = self.outbound_connection(addr, stream, mss_mtu);
-                let send_tx = conn.queue(lane).clone();
-                pool.insert(PoolKey::outbound(addr.clone()), conn);
-                self.record_promoted(addr, mss_mtu);
-                Some(send_tx)
+        match queued {
+            // The byte count is what was queued, not what reached the wire — the
+            // same prediction the UDP fast path reports when it dispatches to
+            // the encrypt workers. Bytes actually written are recorded by the
+            // writer task as they go.
+            Ok(wake) => {
+                if let Some(wake) = wake {
+                    wake.notify_one();
+                }
+                Ok(data.len())
             }
-            Err(e) => {
+            Err(Unsent::NotConnected) => Err(TransportError::NotConnected),
+            // Waiting for a place would reinstate exactly the block the queue
+            // removes, one level up. A full queue means the writer task has not
+            // drained a frame in the time it took to fill it, which is a peer
+            // that is not receiving, so the send fails and the caller's own
+            // retry policy takes over.
+            Err(Unsent::Full { depth }) => {
+                self.stats.record_send_error();
                 debug!(
                     transport_id = %self.transport_id,
                     remote_addr = %addr,
-                    error = %e,
-                    "Background TCP connect failed, nothing to send on"
+                    lane = ?lane,
+                    depth,
+                    "TCP outbound queue full; peer is not draining"
                 );
-                None
+                Err(TransportError::SendFailed(
+                    "outbound queue full: peer not draining".to_string(),
+                ))
             }
         }
+    }
+
+    /// Whether the pool holds a connection to `addr`: true exactly when
+    /// [`send_existing`](Self::send_existing) finds one there.
+    ///
+    /// A connection that a background connect has opened is in the pool from then
+    /// on, so this reports it before anyone has asked how the connect stands.
+    /// Starts nothing, and does not count as asking how a connect stands: like any
+    /// call it first drops what nobody has asked about for too long, as
+    /// [`connect_async`](Self::connect_async) says, and a connection only this has
+    /// seen is among that. A pooled connection whose
+    /// queue is full is reported, as `send_existing` would find it and fail on
+    /// the enqueue.
+    pub async fn has_connection(&self, addr: &TransportAddr) -> bool {
+        self.pool().find(addr).is_some()
+    }
+
+    /// The pool, for anything the node wants of it. First closes the connections
+    /// that nobody has asked about for too long.
+    fn pool(&self) -> MutexGuard<'_, Shared> {
+        self.pool.tidied(|left| {
+            debug!(
+                transport_id = %self.transport_id,
+                remote_addr = %left.closed.entry.key.remote,
+                "TCP connection closed (nobody asked for it)"
+            );
+            log_closed(self.transport_id, &left.closed);
+        })
     }
 
     /// Reject a packet larger than the transport MTU before queueing it.
@@ -472,347 +471,87 @@ impl TcpTransport {
         Ok(())
     }
 
-    /// Queue one packet for the writer task of the connection to `addr`, in
-    /// `send_tx`, its queue for `lane`.
-    fn enqueue(
-        &self,
-        addr: &TransportAddr,
-        lane: Lane,
-        send_tx: &mpsc::Sender<Vec<u8>>,
-        data: &[u8],
-    ) -> Result<usize, TransportError> {
-        // Hand the frame to the writer task. The copy buys the caller its
-        // freedom from the wire: `write_all` borrows, a queue must own. One
-        // memcpy of at most an MTU is a good trade for not stalling the rx
-        // loop on a peer that has stopped reading.
-        //
-        // `try_send` rather than `send`: awaiting a full queue would reinstate
-        // exactly the block this removes, one level up. A full queue means the
-        // writer task has not drained a frame in the time it took to fill 64 of
-        // them, which is a peer that is not receiving, so the send fails and
-        // the caller's own retry policy takes over.
-        //
-        // The byte count is what was queued, not what reached the wire — the
-        // same prediction the UDP fast path reports when it dispatches to the
-        // encrypt workers. Bytes actually written are recorded by the writer
-        // task as they go.
-        match send_tx.try_send(data.to_vec()) {
-            Ok(()) => Ok(data.len()),
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                self.stats.record_send_error();
-                debug!(
-                    transport_id = %self.transport_id,
-                    remote_addr = %addr,
-                    lane = ?lane,
-                    depth = send_tx.max_capacity(),
-                    "TCP outbound queue full; peer is not draining"
-                );
-                Err(TransportError::SendFailed(
-                    "outbound queue full: peer not draining".to_string(),
-                ))
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => {
-                self.stats.record_send_error();
-                Err(TransportError::SendFailed(
-                    "connection writer gone".to_string(),
-                ))
-            }
-        }
-    }
-
     /// Close a specific connection asynchronously.
     ///
     /// Removes the connection from the pool and aborts its receive task. The
-    /// writer is not aborted: dropping the queue lets it finish writing the
-    /// frames already queued, such as a Disconnect sent just before this close,
-    /// and then exit, which drops the write half and sends FIN. A detached
-    /// timer aborts it if it is still writing after [`WRITER_DRAIN_TIMEOUT`],
-    /// so this call never waits on the peer. Stopping the transport, and every
-    /// teardown after a connection has failed, abort the writer instead and
-    /// discard what it had queued; stopping also ends a writer still draining
-    /// from an earlier close.
+    /// writer is not aborted: it finishes writing the frames already queued,
+    /// such as a Disconnect sent just before this close, and then exits, which
+    /// drops the write half and sends FIN. A task of its own aborts it if it is
+    /// still writing after the 5 s the table gives it, so this call never waits
+    /// on the peer. Stopping the transport, and every teardown after a
+    /// connection has failed, abort the writer instead and discard what it had
+    /// queued; stopping also ends a writer still draining from an earlier close.
     pub async fn close_connection_async(&self, addr: &TransportAddr) {
-        let mut pool = self.pool.lock().await;
-        let key = key_for_remote(&pool, addr);
-        if let Some(conn) = key.and_then(|key| pool.remove(&key)) {
-            let TcpConnection {
-                send_tx,
-                path_tx,
-                send_task,
-                recv_task,
-                direction,
-                ..
-            } = conn;
-            drop(send_tx);
-            drop(path_tx);
+        let closing = self.pool().begin_close(&self.pool, addr);
+        if let Some(Closing { closed, recv_task }) = closing {
             recv_task.abort();
-            self.draining.drain(send_task, WRITER_DRAIN_TIMEOUT);
-            match direction {
-                Direction::Inbound => self.stats.record_pool_inbound_removed(),
-                Direction::Outbound => self.stats.record_pool_outbound_removed(),
-            }
             debug!(
                 transport_id = %self.transport_id,
                 remote_addr = %addr,
-                direction = ?direction,
+                direction = ?closed.entry.key.direction(),
                 "TCP connection closed (close_connection)"
             );
+            log_closed(self.transport_id, &closed);
         }
     }
 
     /// Initiate a non-blocking connection to a remote address.
     ///
     /// Spawns a background task that performs TCP connect with timeout,
-    /// configures socket options, and reads MSS. The connection becomes
-    /// available for `send_async()` once the task completes successfully.
+    /// configures socket options, and reads MSS. The connection is in the pool,
+    /// and `send_async()` finds it, as soon as it has opened. Does nothing if there
+    /// is a connection to `addr` or one is being opened; an earlier connect that
+    /// failed does not stand in the way.
     ///
-    /// Poll `connection_state_sync()` to check progress.
+    /// Poll `connection_state_sync()` to check progress. What came of the connect,
+    /// a connection or the reason there is none, is dropped by the next call to the
+    /// transport if nobody has asked, or sent on the connection, for 30 s, or for
+    /// the connect timeout if that is longer. A connection dropped is closed.
     pub async fn connect_async(&self, addr: &TransportAddr) -> Result<(), TransportError> {
         if !self.state.is_operational() {
             return Err(TransportError::NotStarted);
         }
 
-        // Already established?
-        {
-            let pool = self.pool.lock().await;
-            if key_for_remote(&pool, addr).is_some() {
-                return Ok(());
-            }
-        }
-
-        // Already connecting?
-        {
-            let connecting = self.connecting.lock().await;
-            if connecting.contains_key(addr) {
-                return Ok(());
-            }
-        }
-
         // Validate address is UTF-8 before spawning (fail fast on bad input)
         addr.as_str()
             .ok_or_else(|| TransportError::InvalidAddress("not valid UTF-8".into()))?;
-        let timeout_ms = self.config.connect_timeout_ms();
-        let config = self.config.clone();
-        let transport_id = self.transport_id;
-        let remote_addr = addr.clone();
-        let stats = self.stats.clone();
-
-        debug!(
-            transport_id = %transport_id,
-            remote_addr = %remote_addr,
-            timeout_ms,
-            "Initiating background TCP connect"
-        );
-
-        let task = tokio::spawn(async move {
-            // Resolve address (may involve DNS for hostnames)
-            let socket_addrs: Vec<_> = resolve_socket_addrs(&remote_addr).await?.collect();
-
-            // A refusal is logged with its OS error by connect_to_any_addr.
-            // Failures are counted here, where they happen; whoever later
-            // takes the result does not count them again.
-            let connected =
-                connect_to_any_addr(transport_id, &remote_addr, &socket_addrs, timeout_ms).await;
-            let stream = match connected {
-                Ok(stream) => stream,
-                Err(error @ TransportError::ConnectionRefused) => {
-                    stats.record_connect_refused();
-                    return Err(error);
-                }
-                Err(error @ TransportError::Timeout) => {
-                    stats.record_connect_timeout();
-                    debug!(
-                        transport_id = %transport_id,
-                        remote_addr = %remote_addr,
-                        "Background TCP connect timed out"
-                    );
-                    return Err(error);
-                }
-                Err(error) => return Err(error),
-            };
-
-            // Configure socket options via socket2
-            let std_stream = stream
-                .into_std()
-                .map_err(|e| TransportError::StartFailed(format!("into_std: {}", e)))?;
-            configure_socket(&std_stream, &config)?;
-
-            // Read TCP_MAXSEG for the logs; it bounds nothing
-            let mss_mtu = read_mss_mtu(&std_stream, config.mtu());
-
-            // Convert back to tokio
-            let stream = TcpStream::from_std(std_stream)
-                .map_err(|e| TransportError::StartFailed(format!("from_std: {}", e)))?;
-
-            Ok((stream, mss_mtu))
+        self.pool().dial(addr, |id| {
+            debug!(
+                transport_id = %self.transport_id,
+                remote_addr = %addr,
+                timeout_ms = self.config.connect_timeout_ms(),
+                "Initiating background TCP connect"
+            );
+            tokio::spawn(self.dialler().dial(id, addr.clone()))
         });
-
-        let mut connecting = self.connecting.lock().await;
-        connecting.insert(addr.clone(), ConnectingEntry { task });
-
         Ok(())
+    }
+
+    /// What the task of a dial works with.
+    fn dialler(&self) -> Dialler {
+        Dialler {
+            transport_id: self.transport_id,
+            config: self.config.clone(),
+            packet_tx: self.packet_tx.clone(),
+            pool: self.pool.clone(),
+            stats: self.stats.clone(),
+        }
     }
 
     /// Query the state of a connection to a remote address.
     ///
-    /// Checks both established and connecting pools. If a background
-    /// connect task has completed, promotes it to the established pool
-    /// (spawning a receive loop) or reports the failure.
+    /// Checks both the established connections and the running connects. If the
+    /// last background connect has failed, reports that, once. The same if it
+    /// opened a connection that the far end has closed before anyone asked.
     ///
-    /// This method is synchronous but uses `try_lock` internally.
-    /// Returns `ConnectionState::Connecting` if locks can't be acquired.
+    /// Whoever is told `Connected` has the connection to use and to close: from
+    /// then on it stays until one end closes it.
+    ///
+    /// `ConnectionState::Connecting` always means that a connect is running: a
+    /// call that finds the pool in use blocks for the moment it is, which is
+    /// never the length of an I/O.
     pub fn connection_state_sync(&self, addr: &TransportAddr) -> ConnectionState {
-        // Check established pool first
-        if let Ok(pool) = self.pool.try_lock() {
-            if key_for_remote(&pool, addr).is_some() {
-                return ConnectionState::Connected;
-            }
-        } else {
-            return ConnectionState::Connecting; // can't tell, assume still going
-        }
-
-        // Check connecting pool
-        let mut connecting = match self.connecting.try_lock() {
-            Ok(c) => c,
-            Err(_) => return ConnectionState::Connecting,
-        };
-
-        let entry = match connecting.get_mut(addr) {
-            Some(e) => e,
-            None => return ConnectionState::None,
-        };
-
-        // Check if the background task has completed
-        if !entry.task.is_finished() {
-            return ConnectionState::Connecting;
-        }
-
-        // Task is done — take the result and remove from connecting pool.
-        // We need to poll the finished task. Since it's finished, we use
-        // now_or_never to get the result without blocking.
-        let addr_clone = addr.clone();
-        let task = connecting.remove(&addr_clone).unwrap().task;
-
-        // Use futures::FutureExt::now_or_never or block_on for the finished task.
-        // Since the task is finished, we can safely poll it.
-        match task.now_or_never() {
-            Some(Ok(Ok((stream, mss_mtu)))) => {
-                // Promote to established pool
-                self.promote_connection(addr, stream, mss_mtu);
-                ConnectionState::Connected
-            }
-            Some(Ok(Err(e))) => ConnectionState::Failed(format!("{}", e)),
-            Some(Err(e)) => {
-                // JoinError (panic or cancel)
-                ConnectionState::Failed(format!("task failed: {}", e))
-            }
-            None => {
-                // Shouldn't happen since is_finished() was true
-                ConnectionState::Connecting
-            }
-        }
-    }
-
-    /// Promote a completed background connection to the established pool.
-    ///
-    /// Splits the stream, spawns a receive loop, and inserts into the pool.
-    /// Called from `connection_state_sync()` when a background task completes.
-    fn promote_connection(&self, addr: &TransportAddr, stream: TcpStream, mss_mtu: u16) {
-        let conn = self.outbound_connection(addr, stream, mss_mtu);
-
-        // Use try_lock since we're in a sync context and the pool
-        // should be available (connection_state_sync already checked it)
-        if let Ok(mut pool) = self.pool.try_lock() {
-            pool.insert(PoolKey::outbound(addr.clone()), conn);
-            self.record_promoted(addr, mss_mtu);
-        } else {
-            // Pool locked — abort the recv task, connection will be retried
-            conn.recv_task.abort();
-            conn.send_task.abort();
-            warn!(
-                transport_id = %self.transport_id,
-                remote_addr = %addr,
-                "Failed to promote connection (pool locked)"
-            );
-        }
-    }
-
-    /// Build the pool entry for a finished background connect: split the
-    /// stream and spawn its receive loop and writer task.
-    fn outbound_connection(
-        &self,
-        addr: &TransportAddr,
-        stream: TcpStream,
-        mss_mtu: u16,
-    ) -> TcpConnection {
-        let (read_half, write_half) = stream.into_split();
-
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let pool = self.pool.clone();
-        let recv_stats = self.stats.clone();
-        let key = PoolKey::outbound(addr.clone());
-        let recv_key = key.clone();
-        let send_key = key;
-        let id = next_conn_id();
-        let msg2_sent = Arc::new(AtomicBool::new(false));
-        let recv_msg2_sent = msg2_sent.clone();
-
-        let recv_task = tokio::spawn(async move {
-            tcp_receive_loop(
-                read_half,
-                transport_id,
-                recv_key,
-                id,
-                packet_tx,
-                pool,
-                recv_stats,
-                Direction::Outbound,
-                // Outbound connections hold no inbound slot and are not
-                // gated on an accept-loop insert.
-                None,
-                None,
-                recv_msg2_sent,
-            )
-            .await;
-        });
-
-        let (send_tx, send_rx) = mpsc::channel(SEND_QUEUE_DEPTH);
-        let (path_tx, path_rx) = mpsc::channel(PATH_QUEUE_DEPTH);
-        let send_task = tokio::spawn(tcp_send_loop(
-            write_half,
-            path_rx,
-            send_rx,
-            transport_id,
-            send_key,
-            id,
-            self.pool.clone(),
-            self.stats.clone(),
-            msg2_sent,
-        ));
-
-        TcpConnection {
-            send_tx,
-            path_tx,
-            send_task,
-            recv_task,
-            mtu: mss_mtu,
-            established_at: Instant::now(),
-            direction: Direction::Outbound,
-            id,
-        }
-    }
-
-    /// Count and log a background connection that has entered the pool.
-    fn record_promoted(&self, addr: &TransportAddr, mss_mtu: u16) {
-        self.stats.record_connection_established();
-        self.stats.record_pool_outbound_added();
-        debug!(
-            transport_id = %self.transport_id,
-            remote_addr = %addr,
-            mss_mtu,
-            "TCP connection established (background connect)"
-        );
+        self.pool().ask(addr)
     }
 
     /// Pool an outbound connection to `remote` whose writer never finishes,
@@ -827,23 +566,16 @@ impl TcpTransport {
         remote: &TransportAddr,
     ) -> tokio::sync::oneshot::Receiver<()> {
         let (guard_tx, guard_rx) = tokio::sync::oneshot::channel::<()>();
-        self.pool.lock().await.insert(
-            PoolKey::outbound(remote.clone()),
-            TcpConnection {
-                send_tx: mpsc::channel(1).0,
-                path_tx: mpsc::channel(1).0,
-                send_task: tokio::spawn(async move {
-                    let _guard = guard_tx;
-                    std::future::pending::<()>().await
-                }),
-                recv_task: tokio::spawn(std::future::pending::<()>()),
-                mtu: 1400,
-                established_at: Instant::now(),
-                direction: Direction::Outbound,
-                id: next_conn_id(),
-            },
-        );
-        self.stats.record_pool_outbound_added();
+        let key = PoolKey::outbound(remote.clone());
+        self.pool.lock().join(key, None, |_| TcpConnection {
+            wake: Arc::default(),
+            send_task: tokio::spawn(async move {
+                let _guard = guard_tx;
+                std::future::pending::<()>().await
+            }),
+            recv_task: tokio::spawn(std::future::pending::<()>()),
+            mtu: 1400,
+        });
         guard_rx
     }
 }
@@ -905,25 +637,6 @@ impl Transport for TcpTransport {
         // If bind_addr is configured, we accept inbound connections
         self.config.bind_addr.is_some()
     }
-}
-
-// ============================================================================
-// Accepted Connections
-// ============================================================================
-
-/// How many pooled inbound connections come from the same source as `ip`.
-fn inbound_from_source(pool: &PoolMap, ip: IpAddr) -> usize {
-    let source = source_of(ip);
-    pool.iter()
-        .filter(|(key, conn)| {
-            conn.direction == Direction::Inbound
-                && key
-                    .remote
-                    .as_str()
-                    .and_then(|a| a.parse::<SocketAddr>().ok())
-                    .is_some_and(|a| source_of(a.ip()) == source)
-        })
-        .count()
 }
 
 // ============================================================================

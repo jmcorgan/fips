@@ -1,7 +1,6 @@
 //! What bounds an accepted connection: the inbound cap, the bound for each
 //! source, and the first-frame and idle deadlines.
 
-use super::pool::PoolMap;
 use super::test_common::{field, lines_with, make_config};
 use super::*;
 use crate::testutil::wait_until;
@@ -147,8 +146,9 @@ async fn inbound_connection_that_goes_silent_after_one_established_frame_release
         .await,
         "a connection silent after its first frame should lose its slot at the idle deadline"
     );
-    assert!(
-        transport.pool.lock().await.is_empty(),
+    assert_eq!(
+        transport.pool.lock().table().total(),
+        0,
         "the pool entry should go with the slot"
     );
 
@@ -246,7 +246,7 @@ async fn inbound_connection_sending_a_frame_every_interval_below_the_idle_deadli
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     assert_eq!(transport.stats().pool_inbound_count(), 1);
-    assert!(!transport.pool.lock().await.is_empty());
+    assert_eq!(transport.pool.lock().table().total(), 1);
 
     drop(peer);
     transport.stop_async().await.unwrap();
@@ -366,11 +366,8 @@ async fn byte_dripped_first_frame_past_deadline_is_dropped() {
 /// Invariant guard: a deadline that expires immediately still leaves no
 /// orphaned pool entry or counter increment behind.
 ///
-/// This is not a break-check for the readiness barrier. On the
-/// current-thread test runtime the accept loop queues for the pool lock
-/// before the spawned receive task can run at all, so the insert wins
-/// the race with or without the barrier. The barrier's error path is
-/// break-checked in `receive_loop_cleans_up_when_readiness_signal_is_dropped`.
+/// With one thread the loop cannot run before its connection has joined. The
+/// next test gives it others.
 #[tokio::test]
 async fn zero_deadline_leaves_no_orphaned_pool_entry() {
     let (tx, _rx) = packet_channel(100);
@@ -379,12 +376,7 @@ async fn zero_deadline_leaves_no_orphaned_pool_entry() {
     transport.start_async().await.unwrap();
     let listen = transport.local_addr().unwrap();
 
-    // Hold the pool across the accept so the receive task cannot reach
-    // its cleanup while the accept loop is mid-insert.
-    let guard = transport.pool.lock().await;
     let client = TcpStream::connect(listen).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    drop(guard);
 
     // Sequence the checks off `connections_accepted`, which the accept
     // loop bumps only after its insert. Reading the pool counter first
@@ -400,11 +392,7 @@ async fn zero_deadline_leaves_no_orphaned_pool_entry() {
     assert!(
         wait_until(
             || transport.stats().pool_inbound_count() == 0
-                && transport
-                    .pool
-                    .try_lock()
-                    .map(|p| p.is_empty())
-                    .unwrap_or(false),
+                && transport.pool.lock().table().total() == 0,
             Duration::from_secs(2)
         )
         .await,
@@ -412,6 +400,45 @@ async fn zero_deadline_leaves_no_orphaned_pool_entry() {
     );
 
     drop(client);
+    transport.stop_async().await.unwrap();
+}
+
+/// The accept loop starts a connection's receive loop while it holds the lock
+/// that the loop needs before anything else, and lets go of it when the
+/// connection has joined. A loop started without it could end first, and its
+/// clean-up would find nothing. So other threads are free here to run a loop
+/// the moment it is started, and often enough that some would end too early.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_connection_is_left_by_loops_that_end_as_soon_as_they_start() {
+    const PEERS: u64 = 300;
+    let (tx, _rx) = packet_channel(1);
+    let config = TcpConfig {
+        max_inbound_per_source: Some(PEERS as usize),
+        max_inbound_connections: Some(PEERS as usize),
+        ..make_config()
+    };
+    let mut transport = TcpTransport::new(TransportId::new(1), None, config, tx);
+    transport.set_first_frame_timeout(Duration::ZERO);
+    transport.start_async().await.unwrap();
+    let listen = transport.local_addr().unwrap();
+    for _ in 0..PEERS {
+        drop(TcpStream::connect(listen).await.unwrap());
+    }
+
+    let accepted = || transport.stats().snapshot().connections_accepted;
+    assert!(
+        wait_until(|| accepted() == PEERS, Duration::from_secs(5)).await,
+        "precondition: every peer is accepted"
+    );
+    let left = || transport.pool.lock().table().total();
+    wait_until(|| left() == 0, Duration::from_secs(2)).await;
+    assert_eq!(
+        left(),
+        0,
+        "defect: connections left with no loop to end them"
+    );
+    assert_eq!(transport.stats().pool_inbound_count(), 0);
+
     transport.stop_async().await.unwrap();
 }
 
@@ -591,42 +618,4 @@ async fn a_source_at_its_per_source_bound_is_admitted_again_after_one_of_its_con
 
     drop(held);
     transport.stop_async().await.unwrap();
-}
-
-/// The per-source count reads IPv6 pool keys back and groups them by
-/// /64, counting only inbound entries.
-#[tokio::test]
-async fn inbound_from_source_counts_inbound_ipv6_entries_by_slash_64() {
-    let local: SocketAddr = "[2001:db8:ffff::1]:443".parse().unwrap();
-    let entry = |direction| TcpConnection {
-        send_tx: mpsc::channel(1).0,
-        path_tx: mpsc::channel(1).0,
-        send_task: tokio::spawn(async {}),
-        recv_task: tokio::spawn(async {}),
-        mtu: 1400,
-        established_at: Instant::now(),
-        direction,
-        id: next_conn_id(),
-    };
-    let remote = |s: &str| TransportAddr::from_string(s);
-    let mut pool = PoolMap::new();
-    for addr in ["[2001:db8:1:2::1]:5000", "[2001:db8:1:2::abcd]:5001"] {
-        pool.insert(
-            PoolKey::inbound(remote(addr), local),
-            entry(Direction::Inbound),
-        );
-    }
-    pool.insert(
-        PoolKey::inbound(remote("[2001:db8:1:3::1]:5000"), local),
-        entry(Direction::Inbound),
-    );
-    pool.insert(
-        PoolKey::outbound(remote("[2001:db8:1:2::2]:8443")),
-        entry(Direction::Outbound),
-    );
-
-    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
-    assert_eq!(inbound_from_source(&pool, ip("2001:db8:1:2::ffff")), 2);
-    assert_eq!(inbound_from_source(&pool, ip("2001:db8:1:3::9")), 1);
-    assert_eq!(inbound_from_source(&pool, ip("2001:db8:1:4::1")), 0);
 }

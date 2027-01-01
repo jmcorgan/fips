@@ -103,10 +103,11 @@ async fn deliver(
 /// The per-connection value read from `TCP_MAXSEG` at setup, for the only
 /// pooled connection. Asserting it is below the frame under test shows the
 /// clamp took effect, so the test is not passing on an unclamped link.
-async fn pooled_mss(t: &TcpTransport) -> u16 {
-    let pool = t.pool.lock().await;
-    assert_eq!(pool.len(), 1, "expected exactly one pooled connection");
-    pool.values().next().unwrap().mtu
+fn pooled_mss(t: &TcpTransport) -> u16 {
+    let shared = t.pool.lock();
+    let keys: Vec<_> = shared.table().keys().collect();
+    assert_eq!(keys.len(), 1, "expected exactly one pooled connection");
+    shared.find(&keys[0].remote).unwrap().mtu
 }
 
 /// Send a small frame, then a frame above the clamped MSS but within the
@@ -121,7 +122,7 @@ async fn assert_delivers(
         (true, 0),
         "control: a frame below the clamp is delivered"
     );
-    let mss_mtu = pooled_mss(t).await;
+    let mss_mtu = pooled_mss(t);
     assert!(
         mss_mtu < CONFIGURED_MTU,
         "precondition: the clamp must hold the connection's MSS below the MTU, read {mss_mtu}"
@@ -152,7 +153,7 @@ async fn test_tcp_frame_larger_than_the_local_mss_but_within_the_configured_mtu_
     drop(unclamped);
     assert!(
         wait_until(
-            || t.pool.try_lock().is_ok_and(|p| p.is_empty()),
+            || t.pool.lock().table().total() == 0,
             Duration::from_secs(2)
         )
         .await,

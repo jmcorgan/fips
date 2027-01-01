@@ -78,6 +78,7 @@ use tor::control::TorMonitoringInfo;
 use udp::UdpTransport;
 
 pub(crate) mod framing;
+mod pool;
 pub(crate) mod stream;
 
 #[cfg(test)]
@@ -908,10 +909,6 @@ pub struct TransportCongestion {
 // Background Connects
 // ============================================================================
 
-/// What a background connect task yields: the connected stream and the MTU
-/// to use on it.
-pub(crate) type ConnectOutcome = Result<(tokio::net::TcpStream, u16), TransportError>;
-
 /// Take the background connect for `addr` out of `connecting` if its task
 /// has finished, and return what it produced.
 ///
@@ -920,9 +917,9 @@ pub(crate) type ConnectOutcome = Result<(tokio::net::TcpStream, u16), TransportE
 pub(crate) fn take_finished_connect<E>(
     connecting: &mut std::collections::HashMap<TransportAddr, E>,
     addr: &TransportAddr,
-) -> Option<ConnectOutcome>
+) -> Option<stream::ConnectOutcome>
 where
-    E: AsMut<tokio::task::JoinHandle<ConnectOutcome>>,
+    E: AsMut<tokio::task::JoinHandle<stream::ConnectOutcome>>,
 {
     use futures::FutureExt;
 
@@ -1027,8 +1024,9 @@ impl TransportHandle {
 
     /// Send data only over a connection that already exists.
     ///
-    /// On TCP, Tor and Nym, a background connect that has finished is taken
-    /// into the pool and used; otherwise the call fails at once with
+    /// On TCP, a connection is there to use from the moment a background connect
+    /// has opened it. On Tor and Nym, a connect that has finished is taken into
+    /// the pool here and used. With no connection the call fails at once with
     /// [`TransportError::NotConnected`] and opens nothing. BLE answers the same
     /// when it holds no connection, but also starts a connect in the
     /// background, so a later send can find one. Connectionless transports
@@ -1069,14 +1067,15 @@ impl TransportHandle {
     /// Whether a connection to `addr` is already pooled: true exactly when
     /// [`send_existing`](Self::send_existing) would find one there.
     ///
-    /// Changes nothing. Unlike
-    /// [`connection_state`](Self::connection_state), it does not move a
-    /// finished background connect into the pool, start a connect, or report
-    /// a connection absent because the pool lock was busy. A finished connect
-    /// that has not been pooled yet is reported false, although
-    /// `send_existing` would promote it and send. Connectionless transports
-    /// have no connection to look up and report true, as `connection_state`
-    /// does.
+    /// Starts nothing and takes nothing. On TCP a connection is pooled as soon
+    /// as a background connect has opened it, and is reported from then on. On
+    /// Tor and Nym a finished connect is pooled by the first
+    /// [`connection_state`](Self::connection_state) or send that finds it, not
+    /// by this: until then it is reported false, although `send_existing` would
+    /// promote it and send. Unlike `connection_state` on those two, this never
+    /// reports a connection absent because the pool lock was busy.
+    /// Connectionless transports have no connection to look up and report true,
+    /// as `connection_state` does.
     pub async fn has_connection(&self, addr: &TransportAddr) -> bool {
         match self {
             TransportHandle::Udp(_) => true,
@@ -1487,6 +1486,11 @@ impl TransportHandle {
     /// task to establish the connection. For connectionless transports
     /// (UDP, Ethernet), this is a no-op that returns Ok immediately.
     ///
+    /// A caller that no longer wants the connection closes it, once it has
+    /// opened, with [`close_connection`](Self::close_connection). On TCP one that
+    /// nobody asks about or sends on is also closed by a later call to the
+    /// transport, after 30 s, or the connect timeout if that is longer.
+    ///
     /// Poll `connection_state()` to check when the connection is ready.
     pub async fn connect(&self, addr: &TransportAddr) -> Result<(), TransportError> {
         match self {
@@ -1507,7 +1511,13 @@ impl TransportHandle {
     ///
     /// For connectionless transports, always returns `ConnectionState::Connected`
     /// (they are always "connected"). For connection-oriented transports, returns
-    /// the current state of the background connection attempt.
+    /// the current state of the background connection attempt. A failed one is
+    /// reported once. On TCP that includes a connection that has opened and was
+    /// closed by the far end before anyone asked.
+    ///
+    /// On Tor and Nym, `Connecting` can also mean that the pool was in use and
+    /// the question has to be asked again. TCP waits for the moment that takes,
+    /// so there it always means that a connect is running.
     pub fn connection_state(&self, addr: &TransportAddr) -> ConnectionState {
         match self {
             TransportHandle::Udp(_) => ConnectionState::Connected,
@@ -1827,6 +1837,7 @@ mod exit_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::stream::ConnectOutcome;
     use super::*;
 
     /// A connecting-pool entry holding only its connect task.

@@ -371,10 +371,11 @@ penalizes TCP links (higher SRTT leads to higher link cost). ETX will be
 ### Architecture
 
 Unlike UDP (one socket serves all peers), TCP requires one `TcpStream` per
-peer. The transport maintains two pools: a `ConnectingPool` for background
-connection attempts in progress, and an established connection pool
-(`HashMap<TransportAddr, TcpConnection>`) for active connections, plus an
-optional `TcpListener` for inbound connections.
+peer. The transport keeps the established connections and the background
+connection attempts in progress together behind one lock, plus an optional
+`TcpListener` for inbound connections. A table of the connections, which is
+in `fips-core` (`transport/stream/table.rs`) and holds no socket, decides who
+may join and which connection a peer's address stands for.
 
 | Property | Value |
 | -------- | ----- |
@@ -410,13 +411,23 @@ which spawns a background tokio task to perform the TCP handshake and socket
 configuration (TCP_NODELAY, keepalive, buffer sizes, TCP_MAXSEG query). The
 call returns immediately without blocking the event loop.
 
+A connection joins the pool the moment it opens: the stream is split into
+read and write halves, its receive and writer tasks start, and a send to the
+address uses it from then on. If the far end closes it before anyone has
+looked, its reader notices, and the connect counts as failed.
+
 The node tracks each pending connection in a `PendingConnect` entry. On
 every tick, `poll_pending_connects()` calls `connection_state(addr)` to
-check progress. When the transport reports `Connected`, the completed
-connection is promoted to the established pool (stream split into
-read/write halves, per-connection receive task spawned), and the node
+check progress. When the transport reports `Connected`, the node
 initiates the Noise IK link handshake. If the transport reports `Failed`,
 the node schedules a retry with exponential backoff.
+
+The node may give an attempt up while it runs, and then nobody asks about
+it again. What it came to, a connection or a failure, is kept for 30
+seconds, or for `connect_timeout_ms` if that is longer. After that the next
+call to the transport drops it, and closes the connection. Asking how it
+stands or sending on it makes the connection the caller's, to keep and to
+close.
 
 Only `connect(addr)` opens a connection. `send(addr, data)` never dials:
 with no connection to the address, it fails at once with `NotConnected`,
@@ -476,11 +487,10 @@ address semantics (.onion vs IP:port), and has significantly different
 latency characteristics. It reuses the FMP header-based stream reader
 (`transport/framing.rs`) for packet framing on the underlying TCP connection.
 
-The transport maintains two pools (same pattern as TCP): a
-`ConnectingPool` for background SOCKS5 connection attempts, and an
-established pool of `TorConnection` entries. Each `TorConnection` holds
-a write half, a per-connection receive task, the negotiated MTU, and
-a connection timestamp.
+The transport maintains two pools: a `ConnectingPool` for background
+SOCKS5 connection attempts, and an established pool of `TorConnection`
+entries. Each `TorConnection` holds a write half, a per-connection
+receive task, the negotiated MTU, and a connection timestamp.
 
 | Property | Value |
 | -------- | ----- |

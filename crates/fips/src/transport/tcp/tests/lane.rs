@@ -10,7 +10,8 @@
 use super::*;
 use crate::transport::stream::park_writer;
 use crate::transport::test_dial::connected;
-use crate::transport::{Lane, TransportHandle, packet_channel};
+use crate::transport::{TransportHandle, packet_channel};
+use fips_core::transport::stream::{PATH_QUEUE_DEPTH, SEND_QUEUE_DEPTH};
 use tokio::io::AsyncReadExt;
 use tokio::time::timeout;
 
@@ -84,10 +85,7 @@ async fn stall(handle: &TransportHandle, listener: &TcpListener) -> (TcpStream, 
             }
             Err(_) => panic!("a send waited on a peer that stopped reading"),
         },
-        async || {
-            let pool = t.pool.lock().await;
-            key_for_remote(&pool, &to).and_then(|key| pool.get(&key).map(|c| c.send_tx.capacity()))
-        },
+        async || t.pool.lock().table().room(&to, Lane::Data),
     )
     .await;
     (far, queued)

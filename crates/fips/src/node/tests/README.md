@@ -244,7 +244,9 @@ it holds the node to. In outline:
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
-- **Transports at node level:** `tcp.rs`, `ble.rs`, `ble_address.rs`
+- **Transports at node level:** `tcp.rs`, `late_connect.rs` (a TCP connect
+  that opens after the node has given its dial up, or whose connection has
+  closed again before the node looks), `ble.rs`, `ble_address.rs`
   (which radio and which link address a configured BLE peer address
   resolves to) and `ble_lifecycle.rs`.
 - **Diagnostics:** `probe.rs` (probes of a direct peer, and of a target two
