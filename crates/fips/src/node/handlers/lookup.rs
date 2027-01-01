@@ -906,10 +906,7 @@ impl Node {
             );
         }
         let at_bound = self.lookup.backoff.entry_count() >= MAX_BACKOFF_ENTRIES;
-        if let Some(evicted) = self
-            .backoff_bound_log
-            .tick(at_bound, crate::time::mono_now())
-        {
+        if let Some(evicted) = self.backoff_bound_log.tick(at_bound, HostClock.now()) {
             info!(
                 evicted,
                 "Lookup failure table below its bound again; entries evicted while it was full"
@@ -921,10 +918,7 @@ impl Node {
         // flood that stops would hold the latch.
         self.lookup.forward_limiter.prune(now);
         let at_bound = self.lookup.forward_limiter.entry_count() >= MAX_FORWARD_ENTRIES;
-        if let Some(evicted) = self
-            .forward_bound_log
-            .tick(at_bound, crate::time::mono_now())
-        {
+        if let Some(evicted) = self.forward_bound_log.tick(at_bound, HostClock.now()) {
             info!(
                 evicted,
                 "Lookup forward limiter below its bound again; entries evicted while it was full"

@@ -1,6 +1,8 @@
 //! Small shared value types used across the protocol cores.
 
 #[doc(hidden)]
+pub mod bound_log;
+#[doc(hidden)]
 pub mod hash;
 pub mod index;
 #[doc(hidden)]

@@ -62,8 +62,7 @@ here bind to the host clock.
   which picks a hop for a diagnostic without touching the coordinate cache; the
   `NodeRoutingView` seam handed to the routing core), snapshot publication, the
   app-owned TUN, UDP socket and BLE radio seams, and the link send path
-  (`send_via`, `send_path`, `send_nowait`). Its inline `bound_log_tests` cover
-  `BoundLog`.
+  (`send_via`, `send_path`, `send_nowait`).
 - `context.rs`: `NodeContext`, the effectively immutable fields
   (configuration, identity, startup epoch, limits) behind one `Arc`. It is
   their only store; a change builds a new context and swaps the `Arc`. It

@@ -33,8 +33,8 @@ pub use core::{
 pub(crate) use core::plan_forward;
 #[doc(hidden)]
 pub use limits::{
-    BackoffEntry, LookupBackoff, LookupForwardRateLimiter, MAX_BACKOFF_ENTRIES,
-    MAX_FORWARD_ENTRIES, MAX_RECENT_LOOKUP_REQUESTS,
+    BackoffEntry, LookupBackoff, LookupForwardRateLimiter, LookupSignRateLimiter,
+    MAX_BACKOFF_ENTRIES, MAX_FORWARD_ENTRIES, MAX_RECENT_LOOKUP_REQUESTS,
 };
 #[cfg(test)]
 pub(crate) use state::MAX_RELAYED_DIGESTS;

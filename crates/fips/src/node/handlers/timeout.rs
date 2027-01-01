@@ -636,7 +636,7 @@ impl Node {
 
         let at_bound =
             self.pending_tun_packets.len() >= self.config().node.session.pending_max_destinations;
-        if let Some(refused) = self.pending_tun_bound_log.tick(at_bound, now) {
+        if let Some(refused) = self.pending_tun_bound_log.tick(at_bound, now.into()) {
             info!(
                 refused,
                 "Held-packet destination table below its bound again; packets to new destinations were refused while it was full"

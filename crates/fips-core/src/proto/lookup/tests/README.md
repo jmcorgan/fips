@@ -1,7 +1,7 @@
 # crates/fips-core/src/proto/lookup/tests
 
 Unit tests for mesh lookups, declared from `lookup/mod.rs` as
-`#[cfg(test)] mod tests;`, with one exception noted below.
+`#[cfg(test)] mod tests;`, with two exceptions noted below.
 
 - `mod.rs`: declares the test files.
 - `util.rs`: shared fixtures.
@@ -16,3 +16,5 @@ Unit tests for mesh lookups, declared from `lookup/mod.rs` as
   `#[cfg(test)] #[path = "tests/core_dedup_eviction.rs"] mod
   dedup_eviction_tests;`, so it reaches the policy's private items and
   its tests are named `proto::lookup::core::dedup_eviction_tests::...`.
+- `limits_sign.rs`: the signing budget, attached to `limits.rs` in the same way
+  as `sign_limiter_tests`.

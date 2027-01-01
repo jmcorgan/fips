@@ -45,8 +45,9 @@ they return.
   request with its target, the peers it was forwarded to and the proof
   digests of the responses relayed for it.
 - `limits.rs`: `LookupBackoff`, the forward rate limiter (keyed on the
-  link peer a request came from and its target), and the caps on the
-  dedup cache, the backoff table and the forward limiter.
+  link peer a request came from and its target), the signing budget (a
+  token bucket per link peer), and the caps on the dedup cache, the
+  backoff table and the forward limiter.
 - `wire.rs`: `LookupRequest` and `LookupResponse` and their codecs.
 - `tests/`: the unit tests; its README describes it.
 

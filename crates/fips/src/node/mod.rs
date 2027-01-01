@@ -51,7 +51,7 @@ pub(crate) mod worker_set;
 #[cfg(test)]
 use self::order::Mark;
 use self::peer_budget::PeerBudget;
-use self::rate_limit::{HandshakeRateLimiter, LookupSignRateLimiter, SessionSetupRateLimiter};
+use self::rate_limit::{HandshakeRateLimiter, SessionSetupRateLimiter};
 
 /// Half-range of the symmetric jitter applied to the per-session rekey timer.
 /// Each session draws an offset uniformly from `[-REKEY_JITTER_SECS,
@@ -85,7 +85,9 @@ use crate::proto::fmp::wire::{
 };
 use crate::proto::fsp::Fsp;
 use crate::proto::fsp::quorum::LinkQuorum;
-use crate::proto::lookup::{Lookup, LookupBackoff, LookupForwardRateLimiter};
+use crate::proto::lookup::{
+    Lookup, LookupBackoff, LookupForwardRateLimiter, LookupSignRateLimiter,
+};
 use crate::proto::mmp::Mmp;
 use crate::proto::probe::{NextHopFacts, NoHopReason};
 use crate::proto::routing::{self, RouteClass, Router, RoutingErrorRateLimiter};
@@ -105,6 +107,7 @@ use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
 use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
+use fips_core::utils::bound_log::BoundLog;
 use rand::Rng;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
@@ -435,121 +438,6 @@ fn tree_role_of(
     diag::TreeRole::None
 }
 
-/// How long a bounded table must stay below its bound before its log latch
-/// clears.
-const BOUND_LOG_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Holds the log for one bounded table to two lines a minute.
-///
-/// The first refusal at the bound sets the latch, and the caller logs one
-/// `warn!`. While latched, refusals are only counted. The latch clears once
-/// the table has stayed below its bound for [`BOUND_LOG_HOLD`], and the caller
-/// logs one `info!` carrying the count. It decides and returns; it never logs.
-#[derive(Default)]
-pub(in crate::node) struct BoundLog {
-    latched: bool,
-    refused: u64,
-    below_since: Option<std::time::Instant>,
-}
-
-impl BoundLog {
-    /// Note `n` refusals; true when this note sets the latch, and the caller
-    /// logs one `warn!`.
-    pub(in crate::node) fn refused(&mut self, n: u64) -> bool {
-        if n == 0 {
-            return false;
-        }
-        self.refused = self.refused.saturating_add(n);
-        self.below_since = None;
-        let newly = !self.latched;
-        self.latched = true;
-        newly
-    }
-
-    /// Note the table's state on a tick; `Some(refused)` when the latch
-    /// clears, and the caller logs one `info!`.
-    pub(in crate::node) fn tick(&mut self, at_bound: bool, now: std::time::Instant) -> Option<u64> {
-        if !self.latched {
-            return None;
-        }
-        if at_bound {
-            self.below_since = None;
-            return None;
-        }
-        let since = *self.below_since.get_or_insert(now);
-        if now.saturating_duration_since(since) < BOUND_LOG_HOLD {
-            return None;
-        }
-        self.latched = false;
-        self.below_since = None;
-        Some(std::mem::take(&mut self.refused))
-    }
-}
-
-#[cfg(test)]
-mod bound_log_tests {
-    use super::{BOUND_LOG_HOLD, BoundLog};
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn a_thousand_refusals_set_the_latch_once() {
-        let mut log = BoundLog::default();
-        let latches = (0..1000).filter(|_| log.refused(1)).count();
-        assert_eq!(latches, 1);
-        assert!(!log.refused(0), "no refusals is not a note");
-    }
-
-    #[test]
-    fn the_latch_clears_only_after_a_full_hold_below_the_bound_with_the_count() {
-        let mut log = BoundLog::default();
-        let t0 = Instant::now();
-        assert!(log.refused(1000));
-        assert_eq!(log.tick(true, t0), None);
-        assert_eq!(log.tick(false, t0), None, "the hold starts here");
-        assert_eq!(
-            log.tick(false, t0 + BOUND_LOG_HOLD - Duration::from_millis(1)),
-            None,
-            "59,999 ms below the bound must not clear the latch"
-        );
-        assert_eq!(log.tick(false, t0 + BOUND_LOG_HOLD), Some(1000));
-        assert_eq!(
-            log.tick(false, t0 + BOUND_LOG_HOLD * 2),
-            None,
-            "cleared once"
-        );
-        assert!(log.refused(1), "a refusal after the clear latches again");
-    }
-
-    #[test]
-    fn a_return_to_the_bound_inside_the_hold_restarts_the_wait_without_a_second_latch() {
-        let mut log = BoundLog::default();
-        let t0 = Instant::now();
-        assert!(log.refused(1));
-        assert_eq!(log.tick(false, t0), None);
-        assert_eq!(log.tick(true, t0 + Duration::from_secs(30)), None);
-        assert!(!log.refused(1), "still latched: no second warn");
-        assert_eq!(log.tick(false, t0 + Duration::from_secs(40)), None);
-        assert_eq!(
-            log.tick(
-                false,
-                t0 + Duration::from_secs(40) + BOUND_LOG_HOLD - Duration::from_millis(1)
-            ),
-            None,
-            "the wait restarted when the table returned to its bound"
-        );
-        assert_eq!(
-            log.tick(false, t0 + Duration::from_secs(40) + BOUND_LOG_HOLD),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn an_unlatched_log_never_clears() {
-        let mut log = BoundLog::default();
-        assert_eq!(log.tick(false, Instant::now() + BOUND_LOG_HOLD), None);
-    }
-}
-
 /// A running FIPS node instance.
 ///
 /// This is the top-level container holding all node state.
@@ -663,7 +551,7 @@ pub struct Node {
     /// packets to destinations no filter reaches held rather than answered.
     routing_hold: handlers::session::RoutingHold,
     /// Log latch for `pending_tun_packets` at its destination bound.
-    pending_tun_bound_log: BoundLog,
+    pending_tun_bound_log: BoundLog<crate::time::HostInstant>,
 
     /// Native API registry: which local ports are held, and where an inbound
     /// datagram goes. Reached only from the `rx_loop`, so it takes no lock.
@@ -682,15 +570,12 @@ pub struct Node {
     /// lookups, originator-side backoff, and transit-side forward limiter.
     lookup: Lookup<crate::time::HostInstant>,
     /// Signing budget for lookups we answer about ourselves (target-side),
-    /// keyed on the link peer the request arrived over. Held here rather than
-    /// inside `lookup` because it is an `Instant`-based limiter and the
-    /// `proto` tree is clockless.
-    discovery_sign_limiter: LookupSignRateLimiter,
-    /// Log latch for the lookup failure table at its bound. Held here rather
-    /// than inside `lookup` because the shell logs it on the monotonic clock.
-    backoff_bound_log: BoundLog,
+    /// keyed on the link peer the request arrived over.
+    discovery_sign_limiter: LookupSignRateLimiter<crate::time::HostInstant>,
+    /// Log latch for the lookup failure table at its bound.
+    backoff_bound_log: BoundLog<crate::time::HostInstant>,
     /// Log latch for the lookup forward limiter at `MAX_FORWARD_ENTRIES`.
-    forward_bound_log: BoundLog,
+    forward_bound_log: BoundLog<crate::time::HostInstant>,
 
     // === Diagnostics ===
     /// In-flight `probe` jobs plus their per-target ownership claims. Driven

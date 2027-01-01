@@ -28,8 +28,8 @@ changing anything here.
 - `identity/`: node and peer identity types and their encodings. Its own
   README describes it.
 - `node/`: node-level bookkeeping that is not a protocol layer: the
-  handshake, session-setup and lookup-signing rate limiters, and the
-  stats history. Its own README describes it.
+  handshake and session-setup rate limiters, and the stats history. Its
+  own README describes it.
 - `noise/`: the Noise handshakes, the transport sessions, the replay
   window, the cipher state and the AEAD under it, and the fixed sizes of
   the handshake messages. Its own README describes it.
@@ -44,8 +44,9 @@ changing anything here.
   README describes it.
 - `utils/`: small shared value types: the session index and its
   allocator, which draws from the host's entropy source, the hash
-  map for keys a peer can choose, keyed from that source, and the set
-  of this node's interface prefixes.
+  map for keys a peer can choose, keyed from that source, the set of
+  this node's interface prefixes, and the latch that holds the log of a
+  full table to two lines.
   Its own README describes it.
 - `tests/`: the unit tests of the files at this level, attached from
   each file by `#[path]`. Its own README describes it.

@@ -15,11 +15,9 @@ is the home that state machine moves into later.
   limiter with a stranger bucket, an established-link bucket and a shared
   pending-handshake count (`PendingHandshake` releases a slot on drop);
   `derive_established_bucket`, which sizes the established-link bucket
-  from configuration; `SessionSetupRateLimiter`, two buckets per FMP link
-  peer for inbound FSP SessionSetup; and `LookupSignRateLimiter`, a
-  bucket per link peer for the signatures this node makes answering
-  lookups for itself. The module doc says why the msg1 limiter is
-  unkeyed and the setup limiter is keyed on the link peer.
+  from configuration; and `SessionSetupRateLimiter`, two buckets per FMP
+  link peer for inbound FSP SessionSetup. The module doc says why the msg1
+  limiter is unkeyed and the setup limiter is keyed on the link peer.
 - `stats_history.rs`: `StatsHistory`, a fast ring (1 s x 3600) and a
   slow ring (1 min x 1440) per node-level metric, and the same per
   tracked peer, with NaN for gaps and `Series` serializing NaN as JSON

@@ -9,6 +9,3 @@ pub(crate) type HandshakeRateLimiter =
 /// The per-link session-setup rate limiter, on the host clock.
 pub(crate) type SessionSetupRateLimiter =
     fips_core::node::rate_limit::SessionSetupRateLimiter<crate::time::HostClock>;
-/// The lookup signing budget, on the host clock.
-pub(crate) type LookupSignRateLimiter =
-    fips_core::node::rate_limit::LookupSignRateLimiter<crate::time::HostClock>;

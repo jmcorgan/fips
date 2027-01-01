@@ -2,6 +2,10 @@
 
 Unit tests for the files one level up.
 
+- `bound_log.rs`: tests for `bound_log.rs`, attached from there with
+  `#[cfg(test)] #[path = "tests/bound_log.rs"] mod tests;` (names
+  `utils::bound_log::tests::...`). They check that the latch is set once, and
+  cleared once, only after a full minute below the bound.
 - `hash.rs`: tests for `hash.rs`, attached from there with
   `#[cfg(test)] #[path = "tests/hash.rs"] mod tests;` (names
   `utils::hash::tests::...`). They check that a `KeyedHasher` takes its

@@ -42,9 +42,10 @@ same way, as rekey's `Ladder<I>`, `SetupFacts<I>` and `Carry<I>`,
 `proto::path::PathSet<I, D>`, `cache::CoordCache<E, I>` and
 `CacheEntry<I>`, the routing-error limits (`Router<I>`,
 `RoutingErrorRateLimiter<I>`, `rate_limit::PerAddrRateLimiter<I>`),
-`proto::fsp::quorum::LinkQuorum<I>` and the lookup state
-(`proto::lookup::Lookup<I>` and the backoff and forward limiter it holds)
-are.
+`proto::fsp::quorum::LinkQuorum<I>`, the lookup state
+(`proto::lookup::Lookup<I>` and the backoff and forward limiter it holds),
+the lookup signing budget (`proto::lookup::LookupSignRateLimiter<I>`) and
+the log latch `utils::bound_log::BoundLog<I>` are.
 The fips-mesh crate fixes `I` with an alias over its `HostClock`'s instant;
 the core's tests use `testutil::TestInstant`.
 
