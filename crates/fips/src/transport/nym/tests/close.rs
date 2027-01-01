@@ -1,9 +1,11 @@
 //! How a connection ends, and what that takes out of the pool.
 
-use super::test_common::{build_msg1_frame, make_config, nym_via_mock_proxy};
+use super::test_common::{make_config, nym_via_mock_proxy};
 use super::*;
 use crate::testutil::wait_until;
+use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
+use crate::transport::test_dial::connected;
 
 /// A connection displaced from the pool by a newer one at the same address
 /// must not remove the newer one when its own receive loop ends.
@@ -67,13 +69,13 @@ async fn nym_displaced_connection_cannot_remove_its_successor() {
     );
 }
 
-/// A connection built by connect-on-send removes its own entry when the
-/// far side closes.
+/// A connection removes its own entry when the far side closes.
 #[tokio::test]
 async fn nym_connect_teardown_removes_its_own_entry() {
     let (mut dest, mut dest_rx, mut nym, target) = nym_via_mock_proxy().await;
 
     let frame = build_msg1_frame();
+    connected(&nym, &target).await;
     nym.send_async(&target, &frame).await.unwrap();
     let received = tokio::time::timeout(Duration::from_secs(5), dest_rx.recv())
         .await

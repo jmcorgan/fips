@@ -561,26 +561,48 @@ pub(crate) fn in_netns<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Se
     .unwrap()
 }
 
-/// A loopback TCP address nothing listens on, so a connect to it is refused.
+/// A TCP address where every connect fails at once, on every system, whatever else
+/// runs: no listener can have port 0, since binding it gives another port.
 ///
-/// The port comes from a socket that is bound and closed without ever
-/// listening. Libtest runs tests as threads of one process, and a sibling
-/// test that runs a program forks a child holding a copy of every open
-/// descriptor until it execs. A held copy of a listener would accept the
-/// connect and reset it at the exec, so the test would see a reset where it
-/// expects a refusal; a held copy of a socket that never listened accepts
-/// nothing.
-pub(crate) fn closed_tcp_port() -> std::net::SocketAddr {
+/// The TCP transport reports the failure as a refusal, as it does any error of a
+/// connect. Linux does refuse the connection; macOS and Windows reject the address
+/// without trying. For a refusal by a port that could be listening, see
+/// [`refusing_tcp_port`].
+pub(crate) const REFUSED: std::net::SocketAddr = std::net::SocketAddr::V4(
+    std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+);
+
+/// A TCP socket bound to a loopback port of its own, and its address.
+fn bound_tcp_socket() -> (socket2::Socket, std::net::SocketAddr) {
     use socket2::{Domain, Socket, Type};
     let socket = Socket::new(Domain::IPV4, Type::STREAM, None).expect("open a TCP socket");
     socket
         .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
         .expect("bind a loopback port");
-    socket
-        .local_addr()
-        .expect("bound address")
-        .as_socket()
-        .expect("an IP address")
+    let addr = socket.local_addr().expect("bound address");
+    (socket, addr.as_socket().expect("an IP address"))
+}
+
+/// A loopback TCP address whose port the system refuses connections to for as long
+/// as the two sockets beside it are kept. Windows takes about two seconds to say so,
+/// because it tries again first.
+///
+/// The two are the ends of one open connection, and the first of them has the port,
+/// so no listener of another test can be given it. A socket that is only bound would
+/// keep the port as well, but macOS answers nothing at all there, and a connect waits
+/// until its time is over.
+pub(crate) fn refusing_tcp_port() -> ([socket2::Socket; 2], std::net::SocketAddr) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen on loopback");
+    let (socket, addr) = bound_tcp_socket();
+    let to = listener.local_addr().expect("the listener's address");
+    socket.connect(&to.into()).expect("open a connection");
+    loop {
+        // Another test may dial this port, meaning one that was free before.
+        let (far, from) = listener.accept().expect("accept the connection");
+        if from == addr {
+            return ([socket, far.into()], addr);
+        }
+    }
 }
 
 /// A process out of file descriptors, for the tests of the accept loops.

@@ -1,11 +1,13 @@
 //! Dialling through the proxy: the background connect, what it counts, and how a
 //! finished one is taken into the pool.
 
-use super::test_common::{build_msg1_frame, tor_behind_mock_proxy};
+use super::test_common::tor_behind_mock_proxy;
 use super::*;
 use crate::testutil::wait_until;
+use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
+use crate::transport::test_dial::failed;
 
 #[tokio::test]
 async fn test_socks5_proxy_down() {
@@ -20,13 +22,11 @@ async fn test_socks5_proxy_down() {
     transport.start_async().await.unwrap();
 
     let addr = TransportAddr::from_string("192.168.1.1:2121");
-    let result = transport.send_async(&addr, &build_msg1_frame()).await;
-    assert!(result.is_err());
+    failed(&transport, &addr).await;
 }
 
 /// A SOCKS5 server that actively refuses the CONNECT (REP=0x05) must
-/// increment `connect_refused`, not `socks5_errors`. Drives the
-/// synchronous connect path via `send_async`.
+/// increment `connect_refused`, not `socks5_errors`.
 #[tokio::test]
 async fn test_connect_refused_increments_refused_counter() {
     // The mock never proxies on the refusal path, so the target addr is
@@ -48,8 +48,7 @@ async fn test_connect_refused_increments_refused_counter() {
     transport.start_async().await.unwrap();
 
     let addr = TransportAddr::from_string("192.168.1.1:2121");
-    let result = transport.send_async(&addr, &build_msg1_frame()).await;
-    assert!(result.is_err(), "refused connect should fail");
+    failed(&transport, &addr).await;
 
     let snap = transport.stats().snapshot();
     assert_eq!(snap.connect_refused, 1, "connect_refused should be 1");
@@ -78,8 +77,7 @@ async fn test_socks5_general_failure_increments_error_counter() {
     transport.start_async().await.unwrap();
 
     let addr = TransportAddr::from_string("192.168.1.1:2121");
-    let result = transport.send_async(&addr, &build_msg1_frame()).await;
-    assert!(result.is_err(), "failed connect should fail");
+    failed(&transport, &addr).await;
 
     let snap = transport.stats().snapshot();
     assert_eq!(snap.socks5_errors, 1, "socks5_errors should be 1");
@@ -100,8 +98,7 @@ async fn test_connect_timeout() {
     transport.start_async().await.unwrap();
 
     let addr = TransportAddr::from_string("10.0.0.1:2121");
-    let result = transport.send_async(&addr, &build_msg1_frame()).await;
-    assert!(result.is_err());
+    failed(&transport, &addr).await;
 }
 
 /// `has_connection` reports only what the pool holds. A finished
@@ -204,13 +201,10 @@ async fn send_existing_promotes_a_finished_background_connect_and_sends_on_it() 
 /// failed connect, and `connect_async` can start a new attempt.
 #[tokio::test]
 async fn send_existing_after_a_failed_background_connect_drops_it_so_a_new_one_can_start() {
-    // A proxy port nothing listens on: every connect through it fails.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let proxy_addr = closed.local_addr().unwrap();
-    drop(closed);
     let (tx, _rx) = packet_channel(32);
     let config = TorConfig {
-        socks5_addr: Some(proxy_addr.to_string()),
+        // No proxy can listen there: every connect to it fails at once.
+        socks5_addr: Some(crate::testutil::REFUSED.to_string()),
         ..Default::default()
     };
     let mut t = TorTransport::new(TransportId::new(200), None, config, tx);

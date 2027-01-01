@@ -462,12 +462,11 @@ async fn test_tcp_oriented_connect_success_reaches_handshake() {
     cleanup_nodes(&mut nodes).await;
 }
 
-/// Connection-oriented outbound connect to a closed port fails and tears down
-/// the link.
+/// Connection-oriented outbound connect that fails tears down the link.
 ///
-/// The dial targets a closed loopback port (`closed_tcp_port`, which says why
-/// the port does not come from a dropped listener). `initiate_connection` is
-/// non-blocking, so it still queues a `PendingConnect` and a `Connecting` link;
+/// The dial targets an address where every connect fails at once (`REFUSED`),
+/// which no other test's listener can have. `initiate_connection` is
+/// non-blocking, so it still queues a `PendingConnect` and a `Connecting` link.
 /// `poll_pending_connects` observes the background task's `Failed` result and
 /// routes through the failure arm (`remove_link` + `note_handshake_timeout`).
 /// The observable is the removed link and the absent `pending_outbound` entry —
@@ -476,7 +475,7 @@ async fn test_tcp_oriented_connect_success_reaches_handshake() {
 async fn test_tcp_oriented_connect_failure_tears_down_link() {
     let mut nodes = vec![make_test_node_tcp().await];
 
-    let target_addr = TransportAddr::from_string(&crate::testutil::closed_tcp_port().to_string());
+    let target_addr = TransportAddr::from_socket_addr(crate::testutil::REFUSED);
     let target_identity = make_peer_identity();
     let transport_id = nodes[0].transport_id;
 

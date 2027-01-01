@@ -1,10 +1,11 @@
 //! Sending: which connection carries a frame, and what a sender is told when
 //! none does or when the peer has stopped reading.
 
-use super::test_common::{make_config, make_outbound_config, msg1_frame, msg2_frame};
+use super::test_common::{make_config, make_outbound_config};
 use super::*;
-use crate::transport::framing::build_msg1_frame;
+use crate::transport::framing::{build_established_frame, build_msg1_frame, build_msg2_frame};
 use crate::transport::packet_channel;
+use crate::transport::test_dial::connected;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
@@ -31,25 +32,11 @@ async fn test_send_recv() {
     t1.start_async().await.unwrap();
     t2.start_async().await.unwrap();
 
-    let addr2 = t2.local_addr().unwrap();
+    let remote = TransportAddr::from_string(&t2.local_addr().unwrap().to_string());
 
-    // Build a valid FMP established frame to send
-    // [ver+phase:1][flags:1][payload_len:2 LE][12 bytes header][payload bytes][16 bytes tag]
-    let payload_len = 4u16;
-    let total = 4 + 12 + payload_len as usize + 16;
-    let mut frame = vec![0u8; total];
-    frame[0] = 0x00; // ver=0, phase=0 (established)
-    frame[1] = 0x00; // flags
-    frame[2..4].copy_from_slice(&payload_len.to_le_bytes());
-    // Fill the rest with a recognizable pattern
-    for (i, byte) in frame[4..total].iter_mut().enumerate() {
-        *byte = ((4 + i) & 0xFF) as u8;
-    }
-
-    let bytes_sent = t1
-        .send_async(&TransportAddr::from_string(&addr2.to_string()), &frame)
-        .await
-        .unwrap();
+    let frame = build_established_frame(4);
+    connected(&t1, &remote).await;
+    let bytes_sent = t1.send_async(&remote, &frame).await.unwrap();
     assert_eq!(bytes_sent, frame.len());
 
     // Receive on t2
@@ -75,19 +62,15 @@ async fn test_bidirectional() {
     t1.start_async().await.unwrap();
     t2.start_async().await.unwrap();
 
-    let addr1 = t1.local_addr().unwrap();
-    let addr2 = t2.local_addr().unwrap();
+    let addr1 = TransportAddr::from_string(&t1.local_addr().unwrap().to_string());
+    let addr2 = TransportAddr::from_string(&t2.local_addr().unwrap().to_string());
 
     // Build valid FMP msg1 frame (114 bytes)
-    let mut msg1_frame = vec![0xAA; 114];
-    msg1_frame[0] = 0x01; // phase=msg1
-    msg1_frame[1] = 0x00;
-    msg1_frame[2..4].copy_from_slice(&110u16.to_le_bytes()); // payload_len = 110
+    let msg1_frame = build_msg1_frame();
 
     // Send from t1 to t2
-    t1.send_async(&TransportAddr::from_string(&addr2.to_string()), &msg1_frame)
-        .await
-        .unwrap();
+    connected(&t1, &addr2).await;
+    t1.send_async(&addr2, &msg1_frame).await.unwrap();
 
     let packet = timeout(Duration::from_secs(2), rx2.recv())
         .await
@@ -96,15 +79,11 @@ async fn test_bidirectional() {
     assert_eq!(packet.data, msg1_frame);
 
     // Build valid FMP msg2 frame (69 bytes)
-    let mut msg2_frame = vec![0xBB; 69];
-    msg2_frame[0] = 0x02; // phase=msg2
-    msg2_frame[1] = 0x00;
-    msg2_frame[2..4].copy_from_slice(&65u16.to_le_bytes()); // payload_len = 65
+    let msg2_frame = build_msg2_frame();
 
     // Send from t2 to t1
-    t2.send_async(&TransportAddr::from_string(&addr1.to_string()), &msg2_frame)
-        .await
-        .unwrap();
+    connected(&t2, &addr1).await;
+    t2.send_async(&addr1, &msg2_frame).await.unwrap();
 
     let packet = timeout(Duration::from_secs(2), rx1.recv())
         .await
@@ -148,6 +127,7 @@ async fn a_peer_that_stops_reading_cannot_block_the_sender() {
         drop(stream);
     });
     let remote = TransportAddr::from_string(&listen_addr.to_string());
+    connected(&t1, &remote).await;
 
     // Enough to overrun any plausible socket buffer plus the queue behind
     // it, so the blocking case cannot be missed by sending too little.
@@ -183,8 +163,7 @@ async fn a_peer_that_stops_reading_cannot_block_the_sender() {
 ///
 /// An inbound entry is keyed by the four-tuple, but a caller answering a
 /// received packet knows only the remote address it came from. The pool has
-/// to resolve that address to the entry; if it does not, the send falls
-/// through to connect-on-send against the peer's ephemeral port and fails.
+/// to resolve that address to the entry; if it does not, the send fails.
 #[tokio::test]
 async fn a_reply_to_an_inbound_peer_uses_the_connection_it_arrived_on() {
     let (tx, mut rx) = packet_channel(100);
@@ -199,10 +178,7 @@ async fn a_reply_to_an_inbound_peer_uses_the_connection_it_arrived_on() {
         .expect("timeout waiting for the inbound frame")
         .expect("packet channel closed");
 
-    let mut reply = vec![0xBB; 69];
-    reply[0] = 0x02;
-    reply[1] = 0x00;
-    reply[2..4].copy_from_slice(&65u16.to_le_bytes());
+    let reply = build_msg2_frame();
     transport
         .send_async(&packet.remote_addr, &reply)
         .await
@@ -235,7 +211,7 @@ async fn send_existing_without_connection_fails_fast_and_dials_nothing() {
     // Reachable, so a send that dialed would succeed.
     let remote = TransportAddr::from_string(&t2.local_addr().unwrap().to_string());
 
-    let result = t1.send_existing(&remote, &msg1_frame()).await;
+    let result = t1.send_existing(&remote, &build_msg1_frame()).await;
 
     assert!(
         matches!(result, Err(TransportError::NotConnected)),
@@ -288,7 +264,7 @@ async fn has_connection_reports_a_pooled_connection_whose_queue_is_full_or_close
 
     assert!(
         matches!(
-            t.send_existing(&remote, &msg1_frame()).await,
+            t.send_existing(&remote, &build_msg1_frame()).await,
             Err(TransportError::SendFailed(_))
         ),
         "a full queue fails the enqueue, not the lookup"
@@ -301,7 +277,7 @@ async fn has_connection_reports_a_pooled_connection_whose_queue_is_full_or_close
     drop(send_rx);
     assert!(
         matches!(
-            t.send_existing(&remote, &msg1_frame()).await,
+            t.send_existing(&remote, &build_msg1_frame()).await,
             Err(TransportError::SendFailed(_))
         ),
         "a gone writer fails the enqueue, not the lookup"
@@ -326,14 +302,15 @@ async fn send_existing_replies_on_a_live_inbound_connection() {
     t2.start_async().await.unwrap();
     let remote = TransportAddr::from_string(&t2.local_addr().unwrap().to_string());
 
-    t1.send_async(&remote, &msg1_frame()).await.unwrap();
+    connected(&t1, &remote).await;
+    t1.send_async(&remote, &build_msg1_frame()).await.unwrap();
     let inbound = timeout(Duration::from_secs(2), rx2.recv())
         .await
         .expect("timeout")
         .expect("channel closed");
     // The frame is only forwarded once the accept loop has pooled the
     // connection, so a reply to its address finds it.
-    let reply = msg2_frame();
+    let reply = build_msg2_frame();
     t2.send_existing(&inbound.remote_addr, &reply)
         .await
         .unwrap();

@@ -3,8 +3,8 @@
 use super::*;
 use crate::config::TcpConfig;
 use crate::testutil::wait_until;
+use crate::transport::packet_channel;
 use crate::transport::tcp::TcpTransport;
-use crate::transport::{ConnectionState, packet_channel};
 use fips_core::transport::TransportId;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -79,6 +79,7 @@ pub(super) async fn a_frame_queued_just_before_a_close_reaches_the_peer() {
     let (near, _near_rx) = transport(1, SMALL_MTU, false).await;
     let (far, far_rx) = transport(2, SMALL_MTU, true).await;
     let remote = listen_addr(&far);
+    connected(&near, &remote).await;
     super::a_frame_queued_just_before_a_close_reaches_the_peer(Pair {
         near,
         _near_rx,
@@ -271,15 +272,7 @@ async fn dialled_by_the_receiver(background: bool) -> Link {
     let (sender, mut sender_rx) = transport(2, LARGE_MTU, true).await;
     let at = listen_addr(&sender);
     if background {
-        receiver.connect_async(&at).await.unwrap();
-        assert!(
-            wait_until(
-                || receiver.connection_state_sync(&at) == ConnectionState::Connected,
-                Duration::from_secs(2)
-            )
-            .await,
-            "precondition: the background connect is promoted"
-        );
+        connected(&receiver, &at).await;
         receiver.send_existing(&at, &frame(64)).await.unwrap();
     } else {
         // No connection exists, so this send dials.
@@ -307,6 +300,7 @@ pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_hig
     let (receiver, rx) = transport(1, SMALL_MTU, true).await;
     let (sender, _sender_rx) = transport(2, LARGE_MTU, false).await;
     let to = listen_addr(&receiver);
+    connected(&sender, &to).await;
     let mut link = Link {
         sender,
         _sender_rx,

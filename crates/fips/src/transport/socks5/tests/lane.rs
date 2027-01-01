@@ -15,6 +15,7 @@ use crate::transport::nym::NymTransport;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::socks5::{PATH_QUEUE_DEPTH, SEND_QUEUE_DEPTH};
 use crate::transport::stream::{PARK_ROUNDS, PARK_SETTLE};
+use crate::transport::test_dial::connected;
 use crate::transport::tor::TorTransport;
 use crate::transport::{Lane, TransportHandle, packet_channel};
 use fips_core::transport::{TransportAddr, TransportId};
@@ -115,10 +116,9 @@ async fn offer(handle: &TransportHandle, to: &TransportAddr) -> bool {
     .is_ok()
 }
 
-/// Dial `to` with one data frame, then fill the connection's data queue
-/// until the writer is parked in `write_all`. Returns the far end, which the
-/// test has not read, and how many data frames were queued in all, the
-/// dialling one included.
+/// Connect to `to`, then fill the connection's data queue until the writer is
+/// parked in `write_all`. Returns the far end, which the test has not read,
+/// and how many data frames were queued in all.
 ///
 /// The writer is parked when a data frame is still refused after a settle
 /// interval with nothing sending: the writer took no frame from the full
@@ -130,15 +130,12 @@ async fn stall(
     listener: &TcpListener,
     to: &TransportAddr,
 ) -> (TcpStream, usize) {
-    handle
-        .send(to, &frame(DATA))
-        .await
-        .expect("precondition: the dial carries the first frame");
+    connected(handle, to).await;
     let (far, _) = timeout(Duration::from_secs(5), listener.accept())
         .await
         .expect("precondition: the proxy reaches the listener")
         .unwrap();
-    let mut queued = 1usize;
+    let mut queued = 0usize;
     for _ in 0..PARK_ROUNDS {
         while queued < OFFER_LIMIT && offer(handle, to).await {
             queued += 1;

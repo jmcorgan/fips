@@ -12,6 +12,12 @@ private items.
   The lifecycle rules every connection-oriented transport keeps, written
   once and run against TCP, Tor, Nym and BLE, with a listing that fails the
   build when a transport kind has no entry. Its README states the rules.
+- `dial.rs`: declared from `mod.rs` as `pub(crate) mod test_dial`, and holds
+  no test. How a test opens a TCP, Tor or Nym connection, here and in those
+  transports' own tests: `connected` connects, waits until the connection is
+  pooled and fails with the reason when it is not, and `failed` expects a
+  connect to fail and returns the reason. A test sends only afterwards, as the
+  node does.
 - `error.rs`: declared as `mod error_tests`, because `mod.rs` already has
   an inline `tests` module. It covers the unreachable class of
   `TransportError`: `is_unreachable` is true for `Unreachable` and for an

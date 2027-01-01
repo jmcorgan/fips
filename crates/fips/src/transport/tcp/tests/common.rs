@@ -4,6 +4,7 @@ use super::pool::PoolMap;
 use super::*;
 use crate::testutil::wait_until;
 use crate::transport::stream::park_writer;
+use crate::transport::test_dial::connected;
 use tokio::time::timeout;
 
 /// The pooled connection for `remote`, whatever key it sits under.
@@ -43,14 +44,15 @@ pub(super) fn capped_deaf_listener() -> TcpListener {
     socket.listen(8).unwrap()
 }
 
-/// Fill `remote`'s send queue behind a peer that does not read until the
-/// writer is parked in `write_all`, and return how many frames were
+/// Connect to `remote`, a peer that does not read, and fill its send queue
+/// until the writer is parked in `write_all`. Returns how many frames were
 /// queued. The fill and the parked-writer check are `park_writer`'s.
 pub(super) async fn park_tcp_writer(
     t: &TcpTransport,
     remote: &TransportAddr,
     frame: &[u8],
 ) -> usize {
+    connected(t, remote).await;
     park_writer(
         async || match timeout(Duration::from_secs(2), t.send_async(remote, frame)).await {
             Ok(Ok(_)) => true,
@@ -81,7 +83,9 @@ pub(super) async fn read_to_eof(stream: &mut TcpStream, limit: Duration) -> Opti
 }
 
 /// Wait until the background connect to `remote` has finished, leaving
-/// it unpromoted in the connecting map.
+/// it unpromoted in the connecting map. The connects waited for here end at once,
+/// or within a short timeout of their test's own; the limit leaves a busy host
+/// room.
 pub(super) async fn wait_connect_finished(t: &TcpTransport, remote: &TransportAddr) {
     let finished = wait_until(
         || {
@@ -89,7 +93,7 @@ pub(super) async fn wait_connect_finished(t: &TcpTransport, remote: &TransportAd
                 .try_lock()
                 .is_ok_and(|c| c.get(remote).is_some_and(|e| e.task.is_finished()))
         },
-        Duration::from_secs(3),
+        Duration::from_secs(10),
     )
     .await;
     assert!(finished, "background connect to {remote} never finished");
@@ -118,22 +122,4 @@ pub(super) fn field(line: &str, name: &str) -> String {
     crate::testutil::log_field(line, name)
         .unwrap_or_else(|| panic!("no field {name} on {line}"))
         .to_string()
-}
-
-/// A minimal msg1-phase frame the receive loop accepts.
-pub(super) fn msg1_frame() -> Vec<u8> {
-    let mut frame = vec![0xAA; 114];
-    frame[0] = 0x01;
-    frame[1] = 0x00;
-    frame[2..4].copy_from_slice(&110u16.to_le_bytes());
-    frame
-}
-
-/// A minimal msg2-phase frame the receive loop accepts.
-pub(super) fn msg2_frame() -> Vec<u8> {
-    let mut frame = vec![0xBB; 69];
-    frame[0] = 0x02;
-    frame[1] = 0x00;
-    frame[2..4].copy_from_slice(&65u16.to_le_bytes());
-    frame
 }

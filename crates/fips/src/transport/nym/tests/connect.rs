@@ -1,9 +1,10 @@
 //! Dialling through the proxy: the background connect, what it counts, and how a
 //! finished one is taken into the pool.
 
-use super::test_common::{build_msg1_frame, nym_via_mock_proxy};
+use super::test_common::nym_via_mock_proxy;
 use super::*;
 use crate::testutil::wait_until;
+use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
 

@@ -7,6 +7,7 @@ use super::*;
 use crate::testutil::wait_until;
 use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
+use crate::transport::test_dial::connected;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
@@ -255,8 +256,8 @@ async fn tcp_receive_teardown_leaves_a_newer_connection_at_the_same_address() {
     );
 }
 
-/// A connection built by connect-on-send removes its own entry when its
-/// receive loop ends.
+/// A connection this end opened removes its own entry when its receive loop
+/// ends.
 #[tokio::test]
 async fn tcp_connect_teardown_removes_its_own_entry() {
     use tokio::io::AsyncReadExt;
@@ -267,6 +268,7 @@ async fn tcp_connect_teardown_removes_its_own_entry() {
     let remote = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
     let frame = build_msg1_frame();
 
+    connected(&t1, &remote).await;
     t1.send_async(&remote, &frame).await.unwrap();
     let (mut server, _) = listener.accept().await.unwrap();
     let mut buf = vec![0u8; frame.len()];

@@ -71,8 +71,8 @@ second channel.
 - `mod.rs`: everything listed above, plus `take_finished_connect` for the
   background connects of the stream transports, and the module
   declarations with their platform gates. It declares `conformance`,
-  `error_tests` and `exit_tests` from `tests/` and still carries an inline `mod tests`
-  block.
+  `error_tests`, `exit_tests` and the `test_dial` helpers from `tests/`, and
+  still carries an inline `mod tests` block.
 - `framing.rs`: `read_fmp_packet`, which recovers frame boundaries from a
   byte stream using the 4-byte FMP prefix (version and phase, flags,
   payload length), for TCP, Tor, Nym and BLE. `RECV_CEILING` (`u16::MAX`)

@@ -1829,6 +1829,10 @@ pub(crate) fn family_name(addr: SocketAddr) -> &'static str {
 // ============================================================================
 
 #[cfg(test)]
+#[path = "tests/dial.rs"]
+pub(crate) mod test_dial;
+
+#[cfg(test)]
 #[path = "tests/error.rs"]
 mod error_tests;
 

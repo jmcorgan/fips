@@ -1,13 +1,14 @@
 //! How a connection ends, by a close, a failed write or its receive loop, and
 //! what that takes out of the pool.
 
-use super::test_common::{build_msg1_frame, make_config};
+use super::test_common::make_config;
 use super::*;
 use crate::config::TcpConfig;
 use crate::testutil::wait_until;
 use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::tcp::TcpTransport;
+use crate::transport::test_dial::connected;
 
 #[tokio::test]
 async fn test_close_connection() {
@@ -33,9 +34,8 @@ async fn test_close_connection() {
     let mut tor = TorTransport::new(TransportId::new(200), None, tor_config, tor_tx);
     tor.start_async().await.unwrap();
 
-    // Send to establish a connection
     let target = TransportAddr::from_string(&dest_addr.to_string());
-    tor.send_async(&target, &build_msg1_frame()).await.unwrap();
+    connected(&tor, &target).await;
 
     // Verify pool has the connection
     {
@@ -87,7 +87,7 @@ async fn test_recv_exit_and_close_decrement_pool_once() {
 
     // Establish an outbound connection: pool_outbound == 1.
     let target = TransportAddr::from_string(&dest_addr.to_string());
-    tor.send_async(&target, &build_msg1_frame()).await.unwrap();
+    connected(&tor, &target).await;
     assert_eq!(tor.stats().snapshot().pool_outbound, 1);
 
     // Drop the destination so the recv loop hits EOF and runs its

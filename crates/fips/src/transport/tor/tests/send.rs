@@ -1,12 +1,14 @@
 //! Sending: which connection carries a frame, and what a sender is told when
 //! there is none.
 
-use super::test_common::{build_msg1_frame, make_config, tor_behind_mock_proxy};
+use super::test_common::{make_config, tor_behind_mock_proxy};
 use super::*;
 use crate::config::TcpConfig;
+use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
 use crate::transport::socks5::mock::MockSocks5Server;
 use crate::transport::tcp::TcpTransport;
+use crate::transport::test_dial::connected;
 
 #[tokio::test]
 async fn test_send_not_started() {
@@ -47,6 +49,7 @@ async fn test_send_recv_via_socks5() {
     // Send a valid FMP frame (msg1) through the Tor transport
     let frame = build_msg1_frame();
     let target = TransportAddr::from_string(&dest_addr.to_string());
+    connected(&tor, &target).await;
     tor.send_async(&target, &frame).await.unwrap();
 
     // Receive it on the destination

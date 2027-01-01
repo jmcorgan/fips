@@ -1,10 +1,10 @@
 //! Connections an onion service accepts: the inbound cap, the first-frame and
 //! idle deadlines, and a peer address that is used again.
 
-use super::test_common::build_msg1_frame;
 use super::*;
 use crate::config::DirectoryServiceConfig;
 use crate::testutil::wait_until;
+use crate::transport::framing::{build_established_frame, build_msg1_frame};
 use crate::transport::packet_channel;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
@@ -101,7 +101,7 @@ async fn byte_dripped_first_onion_frame_past_deadline_is_dropped() {
 /// The smallest frame the reader accepts as established, which the node
 /// drops without closing the transport when it names no session.
 fn squatter_frame() -> Vec<u8> {
-    let frame = crate::transport::framing::build_established_frame(0);
+    let frame = build_established_frame(0);
     assert_eq!(frame.len(), crate::proto::fmp::wire::ENCRYPTED_MIN_SIZE);
     frame
 }

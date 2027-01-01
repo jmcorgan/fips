@@ -23,6 +23,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::transport::framing::{RECV_CEILING, build_established_frame, build_msg1_frame};
+use crate::transport::test_dial::connected;
 use crate::transport::{PacketRx, ReceivedPacket, TransportError};
 use fips_core::transport::TransportAddr;
 

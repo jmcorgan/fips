@@ -2,12 +2,13 @@
 
 use super::test_common::{
     capped_deaf_listener, conn_for, field, lines_with, make_config, make_outbound_config,
-    msg1_frame, msg2_frame, park_tcp_writer, read_to_eof, wait_connect_finished,
+    park_tcp_writer, read_to_eof, wait_connect_finished,
 };
 use super::*;
 use crate::testutil::wait_until;
-use crate::transport::framing::build_msg1_frame;
+use crate::transport::framing::{build_msg1_frame, build_msg2_frame};
 use crate::transport::packet_channel;
+use crate::transport::test_dial::connected;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
@@ -25,13 +26,7 @@ async fn test_close_connection() {
     let addr2 = t2.local_addr().unwrap();
     let remote = TransportAddr::from_string(&addr2.to_string());
 
-    // Build valid msg1 frame to establish connection
-    let mut msg1 = vec![0xAA; 114];
-    msg1[0] = 0x01;
-    msg1[1] = 0x00;
-    msg1[2..4].copy_from_slice(&110u16.to_le_bytes());
-
-    t1.send_async(&remote, &msg1).await.unwrap();
+    connected(&t1, &remote).await;
 
     // Connection should exist
     {
@@ -66,20 +61,17 @@ async fn test_connection_drop_and_reconnect() {
     let addr2 = t2.local_addr().unwrap();
     let remote = TransportAddr::from_string(&addr2.to_string());
 
-    // Build valid msg1 frame
-    let mut msg1 = vec![0xAA; 114];
-    msg1[0] = 0x01;
-    msg1[1] = 0x00;
-    msg1[2..4].copy_from_slice(&110u16.to_le_bytes());
+    let msg1 = build_msg1_frame();
 
-    // First send establishes connection
+    connected(&t1, &remote).await;
     t1.send_async(&remote, &msg1).await.unwrap();
     let _ = timeout(Duration::from_secs(1), rx2.recv()).await;
 
     // Force-close the connection
     t1.close_connection_async(&remote).await;
 
-    // Second send should reconnect (connect-on-send)
+    // A new connect opens another connection, which carries the send
+    connected(&t1, &remote).await;
     t1.send_async(&remote, &msg1).await.unwrap();
 
     let packet = timeout(Duration::from_secs(2), rx2.recv())
@@ -427,7 +419,7 @@ async fn a_connection_that_falls_silent_after_a_frame_logs_an_idle_close() {
     let (logs, guard) = crate::testutil::capture_logs_scoped();
 
     let mut client = TcpStream::connect(listen).await.unwrap();
-    client.write_all(&msg1_frame()).await.unwrap();
+    client.write_all(&build_msg1_frame()).await.unwrap();
     let remote = client.local_addr().unwrap().to_string();
     let line = close_line(&logs, &remote).await;
     drop(guard);
@@ -449,16 +441,16 @@ async fn an_inbound_connection_answered_with_a_msg2_logs_msg2_sent_when_the_remo
     let (logs, guard) = crate::testutil::capture_logs_scoped();
 
     let mut answered = TcpStream::connect(listen).await.unwrap();
-    answered.write_all(&msg1_frame()).await.unwrap();
+    answered.write_all(&build_msg1_frame()).await.unwrap();
     let packet = timeout(Duration::from_secs(2), rx.recv())
         .await
         .expect("timeout waiting for the msg1")
         .expect("packet channel closed");
     transport
-        .send_async(&packet.remote_addr, &msg2_frame())
+        .send_async(&packet.remote_addr, &build_msg2_frame())
         .await
         .unwrap();
-    let mut reply = vec![0u8; msg2_frame().len()];
+    let mut reply = vec![0u8; build_msg2_frame().len()];
     timeout(
         Duration::from_secs(2),
         tokio::io::AsyncReadExt::read_exact(&mut answered, &mut reply),
@@ -470,7 +462,7 @@ async fn an_inbound_connection_answered_with_a_msg2_logs_msg2_sent_when_the_remo
     drop(answered);
 
     let mut unanswered = TcpStream::connect(listen).await.unwrap();
-    unanswered.write_all(&msg1_frame()).await.unwrap();
+    unanswered.write_all(&build_msg1_frame()).await.unwrap();
     timeout(Duration::from_secs(2), rx.recv())
         .await
         .expect("timeout waiting for the second msg1")
@@ -500,7 +492,7 @@ async fn a_connection_closed_by_the_node_logs_a_local_close() {
     let (logs, guard) = crate::testutil::capture_logs_scoped();
 
     let mut client = TcpStream::connect(listen).await.unwrap();
-    client.write_all(&msg1_frame()).await.unwrap();
+    client.write_all(&build_msg1_frame()).await.unwrap();
     let packet = timeout(Duration::from_secs(2), rx.recv())
         .await
         .expect("timeout waiting for the frame")
@@ -549,7 +541,7 @@ async fn a_connection_whose_node_stopped_receiving_logs_a_channel_closed_close()
     let (logs, guard) = crate::testutil::capture_logs_scoped();
 
     let mut client = TcpStream::connect(listen).await.unwrap();
-    client.write_all(&msg1_frame()).await.unwrap();
+    client.write_all(&build_msg1_frame()).await.unwrap();
     let remote = client.local_addr().unwrap().to_string();
     let line = close_line(&logs, &remote).await;
     drop(guard);
@@ -560,8 +552,8 @@ async fn a_connection_whose_node_stopped_receiving_logs_a_channel_closed_close()
     transport.stop_async().await.unwrap();
 }
 
-/// Connections this node dialled log their close too, whether opened by a
-/// send or by a background connect.
+/// Connections this node dialled log their close too, whether the answer to
+/// how the connect stands or the first send put them in the pool.
 #[tokio::test]
 async fn outbound_connections_log_their_close_with_the_outbound_direction() {
     let (tx, _rx) = packet_channel(100);
@@ -569,32 +561,33 @@ async fn outbound_connections_log_their_close_with_the_outbound_direction() {
     t.start_async().await.unwrap();
     let (logs, guard) = crate::testutil::capture_logs_scoped();
 
-    // Opened by a send.
+    // Pooled by the answer.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let on_send = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
-    t.send_async(&on_send, &msg1_frame()).await.unwrap();
+    let asked = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+    connected(&t, &asked).await;
+    t.send_existing(&asked, &build_msg1_frame()).await.unwrap();
     let (accepted, _) = timeout(Duration::from_secs(2), listener.accept())
         .await
         .unwrap()
         .unwrap();
     drop(accepted);
-    let line = close_line(&logs, &on_send.to_string()).await;
+    let line = close_line(&logs, &asked.to_string()).await;
     assert_eq!(field(&line, "direction"), "Outbound", "{line}");
     assert_eq!(field(&line, "reason"), "remote-closed", "{line}");
     assert_eq!(field(&line, "frames"), "0", "{line}");
 
-    // Opened by a background connect, then promoted by a send.
+    // Pooled by the send.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let background = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
-    t.connect_async(&background).await.unwrap();
-    wait_connect_finished(&t, &background).await;
-    t.send_existing(&background, &msg1_frame()).await.unwrap();
+    let sent = TransportAddr::from_string(&listener.local_addr().unwrap().to_string());
+    t.connect_async(&sent).await.unwrap();
+    wait_connect_finished(&t, &sent).await;
+    t.send_existing(&sent, &build_msg1_frame()).await.unwrap();
     let (accepted, _) = timeout(Duration::from_secs(2), listener.accept())
         .await
         .unwrap()
         .unwrap();
     drop(accepted);
-    let line = close_line(&logs, &background.to_string()).await;
+    let line = close_line(&logs, &sent.to_string()).await;
     drop(guard);
     assert_eq!(field(&line, "direction"), "Outbound", "{line}");
     assert_eq!(field(&line, "reason"), "remote-closed", "{line}");

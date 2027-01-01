@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::transport::stream::park_writer;
+use crate::transport::test_dial::connected;
 use crate::transport::{Lane, TransportHandle, packet_channel};
 use tokio::io::AsyncReadExt;
 use tokio::time::timeout;
@@ -59,16 +60,12 @@ fn tcp(handle: &TransportHandle) -> &TcpTransport {
     }
 }
 
-/// Dial `listener` with one data frame, then fill the connection's data
-/// queue until the writer is parked in `write_all`. Returns the far end,
-/// which the test has not read, and how many data frames were queued in
-/// all, the dialling one included.
+/// Connect to `listener`, then fill the connection's data queue until the
+/// writer is parked in `write_all`. Returns the far end, which the test has
+/// not read, and how many data frames were queued in all.
 async fn stall(handle: &TransportHandle, listener: &TcpListener) -> (TcpStream, usize) {
     let to = addr(listener);
-    handle
-        .send(&to, &frame(DATA))
-        .await
-        .expect("precondition: the dial carries the first frame");
+    connected(handle, &to).await;
     let (far, _) = listener.accept().await.unwrap();
     let t = tcp(handle);
     let queued = park_writer(
@@ -87,7 +84,7 @@ async fn stall(handle: &TransportHandle, listener: &TcpListener) -> (TcpStream, 
         },
     )
     .await;
-    (far, queued + 1)
+    (far, queued)
 }
 
 /// The address `listener` is dialled at.

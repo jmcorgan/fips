@@ -196,7 +196,7 @@ pub async fn read_fmp_packet<R: AsyncRead + Unpin>(
 /// Layout: [ver+phase:1][flags:1][payload_len:2 LE][12 bytes header][payload_len bytes][16 bytes tag]
 ///
 /// Lives at module scope so the transport modules that share this reader
-/// (tcp, tor) can build wire-shaped frames in their own tests.
+/// (tcp, tor, nym) can build wire-shaped frames in their own tests.
 #[cfg(test)]
 pub(crate) fn build_established_frame(payload_len: u16) -> Vec<u8> {
     let total = PREFIX_SIZE + ESTABLISHED_REMAINING_HEADER + payload_len as usize + AEAD_TAG_SIZE;
@@ -221,6 +221,16 @@ pub(crate) fn build_msg1_frame() -> Vec<u8> {
     frame
 }
 
+/// Build a msg2 frame (69 bytes total).
+#[cfg(test)]
+pub(crate) fn build_msg2_frame() -> Vec<u8> {
+    let mut frame = vec![0xBB; MSG2_WIRE_SIZE];
+    frame[0] = 0x02; // ver=0, phase=2
+    frame[1] = 0x00; // flags
+    frame[2..4].copy_from_slice(&MSG2_PAYLOAD_LEN.to_le_bytes());
+    frame
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -229,15 +239,6 @@ pub(crate) fn build_msg1_frame() -> Vec<u8> {
 mod tests {
     use super::*;
     use std::io::Cursor;
-
-    /// Build a msg2 frame (69 bytes total).
-    fn build_msg2_frame() -> Vec<u8> {
-        let mut frame = vec![0xBB; MSG2_WIRE_SIZE];
-        frame[0] = 0x02; // ver=0, phase=2
-        frame[1] = 0x00; // flags
-        frame[2..4].copy_from_slice(&MSG2_PAYLOAD_LEN.to_le_bytes());
-        frame
-    }
 
     /// States in executable form that the constants above are sourced from the
     /// FMP wire module rather than restated here.

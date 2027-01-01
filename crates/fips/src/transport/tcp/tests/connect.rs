@@ -1,11 +1,12 @@
 //! Dialling: the addresses tried, the background connect and its results, and
 //! how a finished one is taken into the pool.
 
-use super::test_common::{make_config, make_outbound_config, msg1_frame, wait_connect_finished};
+use super::test_common::{make_config, make_outbound_config, wait_connect_finished};
 use super::*;
 use crate::testutil::{Blackhole, wait_until};
 use crate::transport::framing::{build_msg1_frame, read_fmp_packet};
 use crate::transport::packet_channel;
+use crate::transport::test_dial::{connected, failed};
 use tokio::time::timeout;
 
 #[tokio::test]
@@ -143,14 +144,7 @@ async fn test_connect_timeout() {
     transport.start_async().await.unwrap();
 
     // Try to connect to a non-routable address (should timeout)
-    let result = transport
-        .send_async(
-            &TransportAddr::from_string("192.0.2.1:2121"),
-            b"\x00\x00\x04\x00test1234567890123456789012345678",
-        )
-        .await;
-
-    assert!(result.is_err());
+    failed(&transport, &TransportAddr::from_string("192.0.2.1:2121")).await;
 
     transport.stop_async().await.unwrap();
 }
@@ -183,10 +177,7 @@ async fn test_connect_async_success() {
     assert_eq!(state, ConnectionState::Connected);
 
     // Now send should work (connection already established)
-    let mut msg1 = vec![0xAA; 114];
-    msg1[0] = 0x01;
-    msg1[1] = 0x00;
-    msg1[2..4].copy_from_slice(&110u16.to_le_bytes());
+    let msg1 = build_msg1_frame();
 
     t1.send_async(&remote, &msg1).await.unwrap();
 
@@ -285,11 +276,7 @@ async fn test_connect_async_then_send_recv() {
         ConnectionState::Connected
     );
 
-    // Build valid FMP msg1 frame
-    let mut msg1 = vec![0xAA; 114];
-    msg1[0] = 0x01;
-    msg1[1] = 0x00;
-    msg1[2..4].copy_from_slice(&110u16.to_le_bytes());
+    let msg1 = build_msg1_frame();
 
     // Send using the pre-established connection
     t1.send_async(&remote, &msg1).await.unwrap();
@@ -334,12 +321,10 @@ async fn test_connect_ip_string() {
 
     let port2 = t2.local_addr().unwrap().port();
 
-    // Connect using IP string — build a valid FMP frame (114 bytes)
+    // Connect using IP string
     let addr = TransportAddr::from_string(&format!("127.0.0.1:{}", port2));
-    let mut frame = vec![0xAA; 114];
-    frame[0] = 0x01; // ver=0, phase=1
-    frame[1] = 0x00; // flags
-    frame[2..4].copy_from_slice(&110u16.to_le_bytes()); // payload_len
+    let frame = build_msg1_frame();
+    connected(&t1, &addr).await;
     t1.send_async(&addr, &frame).await.unwrap();
 
     // Receive on t2
@@ -408,7 +393,7 @@ async fn send_existing_promotes_a_finished_background_connect_and_sends_on_it() 
 
     t1.connect_async(&remote).await.unwrap();
     wait_connect_finished(&t1, &remote).await;
-    let frame = msg1_frame();
+    let frame = build_msg1_frame();
     let sent = t1.send_existing(&remote, &frame).await.unwrap();
     assert_eq!(sent, frame.len());
 
@@ -473,7 +458,9 @@ async fn has_connection_reports_the_pool_and_never_promotes_a_finished_connect()
         "the query promoted the finished connect"
     );
 
-    t1.send_existing(&remote, &msg1_frame()).await.unwrap();
+    t1.send_existing(&remote, &build_msg1_frame())
+        .await
+        .unwrap();
     assert!(
         t1.has_connection(&remote).await,
         "the promoted connection is pooled"
@@ -499,12 +486,11 @@ async fn send_existing_after_a_failed_background_connect_drops_it_so_a_new_one_c
     let (tx, _rx) = packet_channel(100);
     let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
     t.start_async().await.unwrap();
-    // A port nothing listens on: the connect is refused.
-    let remote = TransportAddr::from_string(&crate::testutil::closed_tcp_port().to_string());
+    let remote = TransportAddr::from_socket_addr(crate::testutil::REFUSED);
 
     t.connect_async(&remote).await.unwrap();
     wait_connect_finished(&t, &remote).await;
-    let result = t.send_existing(&remote, &msg1_frame()).await;
+    let result = t.send_existing(&remote, &build_msg1_frame()).await;
 
     assert!(
         matches!(result, Err(TransportError::NotConnected)),
@@ -556,23 +542,32 @@ async fn background_connect_timeout_is_counted() {
     t.stop_async().await.unwrap();
 }
 
-/// A background connect that is refused is counted in `connect_refused`,
-/// as an inline one is.
+/// A background connect that is refused is counted in `connect_refused`. Here a
+/// port of this system refuses it, which may take the system some seconds.
 #[tokio::test]
 async fn background_connect_refusal_is_counted() {
     let (tx, _rx) = packet_channel(100);
-    let mut t = TcpTransport::new(TransportId::new(1), None, make_outbound_config(), tx);
+    let config = TcpConfig {
+        connect_timeout_ms: Some(30_000),
+        ..make_outbound_config()
+    };
+    let mut t = TcpTransport::new(TransportId::new(1), None, config, tx);
     t.start_async().await.unwrap();
-    // A port nothing listens on: the connect is refused.
-    let remote = TransportAddr::from_string(&crate::testutil::closed_tcp_port().to_string());
+    let (_held, refusing) = crate::testutil::refusing_tcp_port();
+    let remote = TransportAddr::from_string(&refusing.to_string());
 
     t.connect_async(&remote).await.unwrap();
+    let refused = || t.stats().snapshot().connect_refused >= 1;
+    assert!(
+        wait_until(refused, Duration::from_secs(20)).await,
+        "the refusal was not counted"
+    );
     wait_connect_finished(&t, &remote).await;
 
     let stats = t.stats().snapshot();
-    assert_eq!(stats.connect_refused, 1, "the refusal was not counted");
+    assert_eq!(stats.connect_refused, 1, "the refusal was counted twice");
     assert_eq!(stats.connect_timeouts, 0);
-    let result = t.send_existing(&remote, &msg1_frame()).await;
+    let result = t.send_existing(&remote, &build_msg1_frame()).await;
     assert!(matches!(result, Err(TransportError::NotConnected)));
     assert_eq!(
         t.stats().snapshot().connect_refused,

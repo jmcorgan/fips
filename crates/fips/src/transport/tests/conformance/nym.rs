@@ -95,12 +95,14 @@ impl Closing for Pair {
 pub(super) async fn a_frame_queued_just_before_a_close_reaches_the_peer() {
     let (far, far_rx, listen) = tcp_listener(100, SMALL_MTU).await;
     let (near, _near_rx) = dialler(200, SMALL_MTU, listen).await;
+    let remote = TransportAddr::from_string(&listen.to_string());
+    connected(&near, &remote).await;
     super::a_frame_queued_just_before_a_close_reaches_the_peer(Pair {
         near,
         _near_rx,
         far,
         far_rx,
-        remote: TransportAddr::from_string(&listen.to_string()),
+        remote,
     })
     .await;
 }
@@ -189,6 +191,7 @@ pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_hig
     let (sender, mut sender_rx, listen) = tcp_listener(1, LARGE_MTU).await;
     let (receiver, rx) = dialler(2, SMALL_MTU, listen).await;
     let dialled = TransportAddr::from_string(&listen.to_string());
+    connected(&receiver, &dialled).await;
     receiver.send_async(&dialled, &frame(64)).await.unwrap();
     let to = next(&mut sender_rx)
         .await
@@ -240,6 +243,7 @@ pub(super) async fn a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming
     let (receiver, rx) = dialler(1, SMALL_MTU, listen).await;
     let dialled = TransportAddr::from_string(&listen.to_string());
     let opening = frame(64);
+    connected(&receiver, &dialled).await;
     receiver.send_async(&dialled, &opening).await.unwrap();
     let (mut far, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
         .await
