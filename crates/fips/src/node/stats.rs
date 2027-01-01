@@ -466,7 +466,16 @@ pub struct BloomStatsSnapshot {
     pub unknown_peer: u64,
     pub stale: u64,
     pub fill_exceeded: u64,
+    /// Always 0. The announces it counted are stored now, and counted in
+    /// `child_returns`; the key is kept so a series read across versions does
+    /// not break.
     pub child_role_rejected: u64,
+    /// Announces of a tree child that return a filter this node sent it, or
+    /// that follow one and still claim this node's side. They are stored, and
+    /// counted in `accepted` too.
+    pub child_returns: u64,
+    /// Pauses in merging what comes from children with a loop below them.
+    pub child_pauses: u64,
     pub accepted: u64,
     pub sent: u64,
     pub debounce_suppressed: u64,

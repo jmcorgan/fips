@@ -65,7 +65,7 @@ fipsctl stats metrics | jq -r 'del(.discovery) | to_entries[]
 
 ```text
 bloom.accepted 41
-bloom.child_role_rejected 0
+bloom.child_returns 0
 bloom.debounce_suppressed 0
 ```
 

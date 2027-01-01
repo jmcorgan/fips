@@ -9,6 +9,7 @@ use crate::ipv6tun::link::PeerKey;
 use crate::node::reject::DiscoveryReject;
 use crate::node::{Node, diag};
 use crate::peer::ActivePeer;
+use crate::proto::bloom::{BloomState, Standing};
 use crate::proto::fsp::should_apply_path_mtu;
 use crate::proto::lookup::{
     LookupAction, LookupRequest, LookupResponse, MAX_BACKOFF_ENTRIES, MAX_FORWARD_ENTRIES,
@@ -28,14 +29,14 @@ use tracing::{debug, info, trace, warn};
 /// core's `RoutingView` read seam. Lives in `node` so it can read `Node`'s
 /// private `peers` map and tree state.
 ///
-/// It borrows only the peer table, the tree state and the transports, not
-/// the whole node, so the transit forward can hand the core `&mut
-/// self.lookup` beside it.
-struct NodeRoutingView<'a> {
+/// It borrows only the peer table, the tree and filter state and the
+/// transports, not the whole node, so the transit forward can hand the core
+/// `&mut self.lookup` beside it.
+pub(in crate::node) struct NodeRoutingView<'a> {
     peers: &'a HashMap<NodeAddr, ActivePeer>,
     tree_state: &'a TreeState,
+    bloom_state: &'a BloomState,
     transports: &'a HashMap<TransportId, TransportHandle>,
-    my_addr: NodeAddr,
     profile: crate::proto::fmp::NodeProfile,
 }
 
@@ -43,12 +44,12 @@ impl<'a> NodeRoutingView<'a> {
     /// The view over `node`, for callers that do not also borrow
     /// `node.lookup` mutably; one that does builds the struct literal instead,
     /// so the borrows stay disjoint.
-    fn of(node: &'a Node) -> Self {
+    pub(in crate::node) fn of(node: &'a Node) -> Self {
         Self {
             peers: &node.peers,
             tree_state: &node.tree_state,
+            bloom_state: &node.bloom_state,
             transports: &node.transports,
-            my_addr: *node.node_addr(),
             profile: node.node_profile(),
         }
     }
@@ -89,8 +90,10 @@ impl LookupInitiateOutcome {
 }
 
 impl crate::proto::lookup::RoutingView for NodeRoutingView<'_> {
+    /// A child that is known to be elsewhere is a peer outside the tree.
     fn is_tree_peer(&self, addr: &NodeAddr) -> bool {
-        crate::node::is_tree_peer_of(self.tree_state, &self.my_addr, addr)
+        crate::node::is_tree_peer_of(self.tree_state, self.bloom_state.own_node_addr(), addr)
+            && self.bloom_state.child_standing(addr) != Some(Standing::Elsewhere)
     }
     fn peers_reaching(&self, target: &NodeAddr) -> Vec<NodeAddr> {
         self.peers
@@ -668,8 +671,8 @@ impl Node {
         let rv = NodeRoutingView {
             peers: &self.peers,
             tree_state: &self.tree_state,
+            bloom_state: &self.bloom_state,
             transports: &self.transports,
-            my_addr: *self.node_addr(),
             profile: self.node_profile(),
         };
         let outcome = crate::proto::lookup::plan_transit_forward(

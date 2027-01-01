@@ -1227,11 +1227,11 @@ fn change_detection_compares_with_the_newest_sent_filter_only() {
 }
 
 #[test]
-fn only_the_first_echo_refusal_from_a_peer_in_each_interval_is_a_warning() {
+fn only_the_first_finding_about_a_peer_in_each_interval_is_a_warning() {
     let mut state = BloomState::new(make_node_addr(0));
     let peer = make_node_addr(1);
 
-    assert!(state.warn_echo(&peer, 1_000), "the first refusal warns");
+    assert!(state.warn_echo(&peer, 1_000), "the first finding warns");
     assert!(!state.warn_echo(&peer, 1_000), "a second at once does not");
     assert!(!state.warn_echo(&peer, 1_000 + ECHO_WARN_MS - 1));
     assert!(
@@ -1242,7 +1242,7 @@ fn only_the_first_echo_refusal_from_a_peer_in_each_interval_is_a_warning() {
 }
 
 #[test]
-fn the_first_echo_refusal_from_a_node_in_its_first_millisecond_is_a_warning() {
+fn the_first_finding_of_a_node_in_its_first_millisecond_is_a_warning() {
     let mut state = BloomState::new(make_node_addr(0));
     let peer = make_node_addr(1);
 
@@ -1254,7 +1254,7 @@ fn the_first_echo_refusal_from_a_node_in_its_first_millisecond_is_a_warning() {
 }
 
 #[test]
-fn echo_refusal_warnings_are_spaced_per_peer() {
+fn warnings_about_returns_are_spaced_per_peer() {
     let mut state = BloomState::new(make_node_addr(0));
     let (a, b) = (make_node_addr(1), make_node_addr(2));
 
@@ -1264,7 +1264,7 @@ fn echo_refusal_warnings_are_spaced_per_peer() {
 }
 
 #[test]
-fn an_echo_refusal_read_before_the_last_warning_warns_and_restamps() {
+fn a_finding_read_before_the_last_warning_warns_and_restamps() {
     let mut state = BloomState::new(make_node_addr(0));
     let peer = make_node_addr(1);
 

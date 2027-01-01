@@ -624,7 +624,7 @@ Controls tree construction and parent selection.
 |-----------|------|---------|-------------|
 | `node.bloom.update_debounce_ms` | u64 | `500` | Least interval between two filter updates to one peer. At least 500: a smaller value is raised to 500, with a warning at start naming the key, the configured value and the value used |
 | `node.bloom.max_inbound_fpr` | f64 | `0.20` | Antipoison cap: reject inbound `FilterAnnounce` frames whose advertised false-positive rate exceeds this value. A value below `0.20`, at or above `1.0`, or NaN runs as `0.20`, with a warning at start naming the key, the configured value and the value used. The default `0.20` corresponds to fill 0.7248 at k=5 (≈2,114 entries on the 1 KB filter); a saturated/poisoned filter is still ~100% FPR and rejected. Senders send their outgoing filter whatever its false-positive rate, so this cap alone decides whether a filter is kept |
-| `node.bloom.child_echo_threshold` | f64 | `0.8` | Child echo guard: reject a `FilterAnnounce` from a tree child, keeping its previous filter, when the filter contains more than this share of any of the last four distinct filters sent to that child beyond what its own fill explains by chance (overlap above `fill + threshold × (1 − fill)`). Applies only when the child already has a stored filter, and to each of those sent filters only when it has at least 128 set bits; an echo of a filter older than the last four passes. An honest child under which a large part of the mesh has just moved can be refused too, until the filters it matches have left those four and it announces again, which on a quiet mesh can take until the mesh changes again. At least `0.8`: a smaller value would refuse honest children's filters, and is raised to `0.8`, with a warning at start naming the key, the configured value and the value used. `1.0` or above, or NaN, disables the guard. Rejections are counted in `bloom.child_role_rejected` |
+| `node.bloom.child_echo_threshold` | f64 | `0.8` | Guard against tree children whose filter gives back what this node sent them ([how it works](../design/fips-bloom-filters.md#child-echo-guard)). Below `1.0` the guard is on, and the value has no other effect. `1.0` or above, or NaN, turns it off. A value below `0.8` is raised to `0.8`, with a warning at start naming the key, the configured value and the value used. Returns are counted in `bloom.child_returns` |
 
 Bloom filter size (1 KB), hash count (5), and size classes are protocol
 constants and not configurable.
@@ -1745,7 +1745,7 @@ node:
   bloom:
     update_debounce_ms: 500
     max_inbound_fpr: 0.20            # antipoison cap on inbound FilterAnnounce FPR
-    child_echo_threshold: 0.8        # reject a tree child's filter that returns ours (1.0 = off)
+    child_echo_threshold: 0.8        # guard against tree children that return our filter (1.0 = off)
   session:
     default_ttl: 64
     pending_packets_per_dest: 16

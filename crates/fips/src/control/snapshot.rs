@@ -344,6 +344,8 @@ pub(crate) struct BloomPeerRow {
     pub filter_sequence: u64,
     /// The peer's place in the spanning tree.
     pub tree_role: crate::node::diag::TreeRole,
+    /// What is concluded about a tree child whose filter gives ours back.
+    pub returns: Option<crate::proto::bloom::Standing>,
     /// Present only when the peer has supplied an inbound filter.
     pub filter: Option<BloomPeerFilter>,
 }
