@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use secp256k1::{PublicKey, XOnlyPublicKey};
 
 use crate::ipv6tun::link::{FromMesh, HostLink, PeerKey};
+use crate::node::session::SessionEntry;
 use fips_core::identity::NodeAddr;
 use fips_core::identity::NodePrefix;
 
@@ -93,6 +94,49 @@ impl IdentityCache {
         {
             feed.removed.insert(key);
         }
+    }
+
+    /// Store the key of `addr`, stamped as used at `now`, and past `max`
+    /// entries drop the one least lately used. Never the one just stored:
+    /// stamps are in milliseconds, so it can tie with the oldest.
+    pub(crate) fn register(&mut self, addr: NodeAddr, pubkey: PublicKey, now: u64, max: usize) {
+        let prefix = addr.prefix();
+        self.insert(prefix, (addr, pubkey, now));
+        if self.entries.len() > max
+            && let Some(oldest) = self
+                .iter()
+                .filter(|(key, _)| **key != prefix)
+                .min_by_key(|(_, (_, _, used))| *used)
+                .map(|(key, _)| *key)
+        {
+            self.remove(&oldest);
+        }
+    }
+
+    /// The node whose address has `prefix` and its key, stamped as used at
+    /// `now`: `Node::lookup_by_fips_prefix`, for a caller that has another
+    /// part of the node to change. A key only a session in `sessions` holds
+    /// is registered, with `max` as [`Self::register`] takes it.
+    pub(crate) fn resolve(
+        &mut self,
+        prefix: &NodePrefix,
+        sessions: &HashMap<NodeAddr, SessionEntry>,
+        now: u64,
+        max: usize,
+    ) -> Option<(NodeAddr, PublicKey)> {
+        if let Some(found) = self.touch(prefix, now) {
+            return Some(found);
+        }
+        let (addr, pubkey) = sessions.iter().find_map(|(addr, entry)| {
+            if addr.prefix() != *prefix {
+                return None;
+            }
+            entry
+                .peer_key()
+                .map(|key| (*addr, key.public_key(secp256k1::Parity::Even)))
+        })?;
+        self.register(addr, pubkey, now, max);
+        Some((addr, pubkey))
     }
 
     /// The entry under `prefix`, stamped as used at `now`.

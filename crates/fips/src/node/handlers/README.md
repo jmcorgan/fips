@@ -97,8 +97,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
 - `lookup.rs`: LookupRequest and LookupResponse, forwarded to tree peers
   whose filter holds the target (or matching non-tree peers when no tree
   peer does), with request-id dedup and TTL; lookup initiation, retries
-  and backoff; and the path MTU folded into responses and seeded for
-  direct peers (`seed_path_mtu_for_link_peer`, `effective_mtu`).
+  and backoff; and the path MTU folded into responses, from the link
+  sizes in `../path_mtu.rs`.
 - `path.rs`: the node's side of each link's path machine (FRC-1203):
   transport facts and parameters (`path_params`), path messages
   (`path_message`), the executor of the machine's decisions (`step_path`,

@@ -58,7 +58,8 @@ here bind to the host clock.
   node and takes every setting from the config; `new`, which takes the identity
   from `Config::create_identity`; and `leaf_only`), accessors and counters,
   link, handshake, peer and session bookkeeping entry points, the identity cache
-  and pending-packet accessors, routing reads (`find_next_hop`, the
+  and pending-packet accessors, routing reads (`find_next_hop`; `preview_next_hop`,
+  which picks a hop for a diagnostic without touching the coordinate cache; the
   `NodeRoutingView` seam handed to the routing core), snapshot publication, the
   app-owned TUN, UDP socket and BLE radio seams, and the link send path
   (`send_via`, `send_path`, `send_nowait`). Its inline `bound_log_tests` cover
@@ -96,7 +97,11 @@ here bind to the host clock.
 - `path_mtu.rs`: per-destination path MTU state, each change pushed to the
   adapter while one is attached. An entry a lookup response supplied
   carries the route-clock instant it was learned at, and expires a cache
-  TTL later.
+  TTL later. Also the size a direct link carries (`effective_mtu`,
+  `next_mtu`), the seeding of a direct peer's entry from it
+  (`seed_path_mtu_for_link_peer`, `seed_mtu`), and the lowering of the
+  sessions routed over a link (`tighten_via`). The seed's log lines name
+  `fips::node::handlers::lookup` as their module.
 - `tree.rs` and `bloom.rs`: sending and receiving TreeAnnounce and
   FilterAnnounce, with root refresh, rate-limited propagation and debounced
   filter announces.

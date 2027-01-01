@@ -2893,6 +2893,47 @@ async fn test_seed_path_mtu_noop_for_unknown_transport() {
     );
 }
 
+/// Every line a seed logs prints under the lookup handler's module, which is
+/// not the module the code is in, so a log filter that names it goes on
+/// matching.
+#[tokio::test]
+async fn every_line_of_a_path_mtu_seed_is_logged_under_the_lookup_handlers_module() {
+    let mut node = make_node();
+    // Too narrow for a TCP payload byte, so the seed warns as well.
+    let udp = make_udp_transport_with_mtu(1, 100).await;
+    node.runtime.transports.insert(TransportId::new(1), udp);
+    let (peer, key) = seed_peer();
+    let addr = TransportAddr::from_string("10.0.0.13:2121");
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
+
+    // No such transport; then the first seed, and one that changes nothing.
+    for transport in [99, 1, 1] {
+        node.seed_path_mtu_for_link_peer(&peer, key, TransportId::new(transport), &addr);
+    }
+    drop(guard);
+
+    let lines: Vec<_> = logs
+        .records()
+        .into_iter()
+        .map(|(_, target, message)| (target, message))
+        .collect();
+    let warned = "Link MTU leaves no room for a TCP payload byte; TCP to this peer \
+                  will not work until the link or the transport's mtu setting changes";
+    let want = [
+        "seed_path_mtu_for_link_peer: transport not registered, skipping seed",
+        warned,
+        "seed_path_mtu_for_link_peer: wrote link MTU",
+        warned,
+        "seed_path_mtu_for_link_peer: keeping tighter existing value",
+    ]
+    .map(|message| ("fips::node::handlers::lookup", message.to_string()));
+    assert_eq!(lines, want, "defect: the module a seed's lines print under");
+
+    for transport in node.runtime.transports.values_mut() {
+        transport.stop().await.ok();
+    }
+}
+
 /// The upgrade case, and the reason the seeding transport is tracked.
 ///
 /// A peer first reachable only over a narrow link, then moving to a wider

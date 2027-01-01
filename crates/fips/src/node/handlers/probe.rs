@@ -21,10 +21,9 @@ use tracing::{debug, info};
 use crate::node::Node;
 use crate::node::session::{SessionEntry, SessionInstant};
 use crate::proto::probe::{
-    Budgets, LeftIntact, LookupOutcomeKind, MAX_CONCURRENT_PROBES, NextHopFacts, NoHopReason,
-    Observation, Preflight, Probe, ProbeAction, REAP_MS, RttCounters, describe_path,
+    Budgets, LeftIntact, LookupOutcomeKind, MAX_CONCURRENT_PROBES, NoHopReason, Observation,
+    Preflight, Probe, ProbeAction, REAP_MS, RttCounters, describe_path,
 };
-use crate::proto::routing::{self, RouteClass};
 use fips_core::identity::{NodeAddr, PeerIdentity};
 
 /// Why a live session entry is not the probe's to remove.
@@ -531,69 +530,5 @@ impl Node {
             self.probes.claims.remove(&job.target);
             job.holds_claim = false;
         }
-    }
-
-    /// Non-touching mirror of [`Node::find_next_hop`]: the same five steps in
-    /// the same order, but reading the coord cache without the LRU touch and
-    /// taking `route_now` as a parameter instead of reading the clock inline.
-    /// A diagnostic must not perturb the state it reports on.
-    pub(in crate::node) fn preview_next_hop(
-        &self,
-        dest: &NodeAddr,
-        route_now: crate::time::HostInstant,
-    ) -> (Option<NextHopFacts>, Option<NoHopReason>) {
-        if dest == self.node_addr() {
-            return (None, Some(NoHopReason::Local));
-        }
-        if self.peers.contains_key(dest) {
-            return (
-                Some(NextHopFacts {
-                    node_addr: *dest,
-                    class: RouteClass::DirectPeer,
-                    direct_peer: true,
-                    leaves_tree_walk: false,
-                }),
-                None,
-            );
-        }
-        let Some(dest_coords) = self.coord_cache.get(dest, route_now).cloned() else {
-            return (None, Some(NoHopReason::NoCoords));
-        };
-
-        let selected = {
-            let view = crate::node::NodeRoutingView {
-                coord_cache: &self.coord_cache,
-                peers: &self.peers,
-                tree_state: &self.tree_state,
-                congested: false,
-            };
-            routing::select_best_candidate(&view, dest, &dest_coords, self.tree_state.my_coords())
-        }
-        .or_else(|| {
-            self.tree_state
-                .find_next_hop(&dest_coords, &std::collections::BTreeSet::new())
-        });
-
-        let Some(hop) = selected else {
-            return (None, Some(NoHopReason::NoCloserPeer));
-        };
-        if !self.peers.contains_key(&hop) {
-            return (None, Some(NoHopReason::HopNotSendReady));
-        }
-        let class = self.classify_forward(dest, &hop);
-        (
-            Some(NextHopFacts {
-                node_addr: hop,
-                class,
-                direct_peer: hop == *dest,
-                leaves_tree_walk: matches!(
-                    class,
-                    RouteClass::TreeDownCross
-                        | RouteClass::CrosslinkDescend
-                        | RouteClass::CrosslinkAscend
-                ),
-            }),
-            None,
-        )
     }
 }

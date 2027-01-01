@@ -87,7 +87,8 @@ use crate::proto::fsp::Fsp;
 use crate::proto::fsp::quorum::LinkQuorum;
 use crate::proto::lookup::{Lookup, LookupBackoff, LookupForwardRateLimiter};
 use crate::proto::mmp::Mmp;
-use crate::proto::routing::{self, Router, RoutingErrorRateLimiter};
+use crate::proto::probe::{NextHopFacts, NoHopReason};
+use crate::proto::routing::{self, RouteClass, Router, RoutingErrorRateLimiter};
 use crate::proto::stp::TreeState;
 use crate::time::{HostClock, WallStamp};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -3879,22 +3880,9 @@ impl Node {
 
     /// Register a node in the identity cache for Ipv6Address → NodeAddr lookup.
     pub(crate) fn register_identity(&mut self, node_addr: NodeAddr, pubkey: secp256k1::PublicKey) {
-        let prefix = node_addr.prefix();
-        self.identity_cache
-            .insert(prefix, (node_addr, pubkey, Self::now_ms()));
-        // LRU eviction, never of the entry just registered: stamps are in
-        // milliseconds, so it can tie with the oldest.
         let max = self.config().node.cache.identity_size;
-        if self.identity_cache.len() > max
-            && let Some(oldest_key) = self
-                .identity_cache
-                .iter()
-                .filter(|(key, _)| **key != prefix)
-                .min_by_key(|(_, (_, _, ts))| *ts)
-                .map(|(k, _)| *k)
-        {
-            self.identity_cache.remove(&oldest_key);
-        }
+        self.identity_cache
+            .register(node_addr, pubkey, Self::now_ms(), max);
     }
 
     /// Look up a destination by Ipv6Address prefix (bytes 1-15 of the IPv6 address).
@@ -3908,19 +3896,9 @@ impl Node {
         &mut self,
         prefix: &fips_core::identity::NodePrefix,
     ) -> Option<(NodeAddr, secp256k1::PublicKey)> {
-        if let Some(found) = self.identity_cache.touch(prefix, Self::now_ms()) {
-            return Some(found);
-        }
-        let (addr, pubkey) = self.sessions.iter().find_map(|(addr, entry)| {
-            if addr.prefix() != *prefix {
-                return None;
-            }
-            entry
-                .peer_key()
-                .map(|key| (*addr, key.public_key(secp256k1::Parity::Even)))
-        })?;
-        self.register_identity(addr, pubkey);
-        Some((addr, pubkey))
+        let max = self.config().node.cache.identity_size;
+        self.identity_cache
+            .resolve(prefix, &self.sessions, Self::now_ms(), max)
     }
 
     /// Check if a node's identity is in the cache (without LRU touch).
@@ -4260,6 +4238,70 @@ impl Node {
             .find_next_hop(&dest_coords, &BTreeSet::new())?;
 
         self.peers.get(&next_hop_id)
+    }
+
+    /// Non-touching mirror of [`Node::find_next_hop`]: the same five steps in
+    /// the same order, but reading the coord cache without the LRU touch and
+    /// taking `route_now` as a parameter instead of reading the clock inline.
+    /// A diagnostic must not perturb the state it reports on.
+    pub(in crate::node) fn preview_next_hop(
+        &self,
+        dest: &NodeAddr,
+        route_now: crate::time::HostInstant,
+    ) -> (Option<NextHopFacts>, Option<NoHopReason>) {
+        if dest == self.node_addr() {
+            return (None, Some(NoHopReason::Local));
+        }
+        if self.peers.contains_key(dest) {
+            return (
+                Some(NextHopFacts {
+                    node_addr: *dest,
+                    class: RouteClass::DirectPeer,
+                    direct_peer: true,
+                    leaves_tree_walk: false,
+                }),
+                None,
+            );
+        }
+        let Some(dest_coords) = self.coord_cache.get(dest, route_now).cloned() else {
+            return (None, Some(NoHopReason::NoCoords));
+        };
+
+        let selected = {
+            let view = crate::node::NodeRoutingView {
+                coord_cache: &self.coord_cache,
+                peers: &self.peers,
+                tree_state: &self.tree_state,
+                congested: false,
+            };
+            routing::select_best_candidate(&view, dest, &dest_coords, self.tree_state.my_coords())
+        }
+        .or_else(|| {
+            self.tree_state
+                .find_next_hop(&dest_coords, &std::collections::BTreeSet::new())
+        });
+
+        let Some(hop) = selected else {
+            return (None, Some(NoHopReason::NoCloserPeer));
+        };
+        if !self.peers.contains_key(&hop) {
+            return (None, Some(NoHopReason::HopNotSendReady));
+        }
+        let class = self.classify_forward(dest, &hop);
+        (
+            Some(NextHopFacts {
+                node_addr: hop,
+                class,
+                direct_peer: hop == *dest,
+                leaves_tree_walk: matches!(
+                    class,
+                    RouteClass::TreeDownCross
+                        | RouteClass::CrosslinkDescend
+                        | RouteClass::CrosslinkAscend
+                ),
+            }),
+            None,
+        )
     }
 
     /// Classify a transit forward by route class from tree coordinates.

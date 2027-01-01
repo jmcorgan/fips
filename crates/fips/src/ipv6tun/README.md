@@ -169,7 +169,7 @@ function that holds no adapter state, so it adds no run-time crossing:
   (`effective_ipv6_mtu`), the MSS ceiling it publishes (`mss_ceiling`) and
   how far the bound transports fall short of the IPv6 minimum, which it
   warns about; `handlers/host_link.rs` starts its MTU feed at the IPv6
-  minimum. `handlers/lookup.rs` calls `mss_ceiling` on a link MTU to warn
+  minimum. `path_mtu.rs` calls `mss_ceiling` on a link MTU to warn
   when a link leaves no room for a TCP payload byte; the warning stays in
   the node because it fires on every link seed and logs the raw link MTU,
   where the adapter is sent only a payload limit. `crates/fips/src/config/transport.rs`
