@@ -156,9 +156,9 @@ faults! {
     /// Removing a peer at a restart keeps the path MTU clamp entry its
     /// promotion seeded.
     RestartKeepsClamp,
-    /// Removing an unheard peering keeps its end-to-end session but leaves
-    /// it in place while the path MTU state is released, so the release
-    /// resets the estimate the session made of its own path.
+    /// Removing an unheard peering keeps its end-to-end session but tells it
+    /// that its path is gone, as the release of the path MTU state does for
+    /// any other, so it forgets the estimate it made of its own path.
     KeptSessionNotSetAside,
     /// An initiator's promotion does not tell the transport which link the
     /// new peer uses, so on BLE the link stays unverified until the

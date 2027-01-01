@@ -557,7 +557,7 @@ async fn assert_signal_discarded_then_judged(faulty: &[u8], what: &str) {
     node.handle_session_payload(&reporter, &reporter, faulty, 1280, false)
         .await;
     assert_eq!(
-        node.stats().session.unknown_session,
+        node.sessions.stats().unknown_session,
         0,
         "a CoordsRequired with {what} must be discarded before it is judged"
     );
@@ -565,7 +565,7 @@ async fn assert_signal_discarded_then_judged(faulty: &[u8], what: &str) {
     node.handle_session_payload(&reporter, &reporter, &conforming, 1280, false)
         .await;
     assert_eq!(
-        node.stats().session.unknown_session,
+        node.sessions.stats().unknown_session,
         1,
         "control: the conforming CoordsRequired is judged"
     );

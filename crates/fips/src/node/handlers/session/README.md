@@ -12,7 +12,8 @@ session opens. The module is `node::handlers::session`.
   datagrams through `send_outbound`, `../native.rs` its datagrams through
   `send_session_data`, `../lookup.rs` retries a session once a lookup is
   answered, and the tick runs `check_session_mmp_reports`.
-- **Who decides.** A session's handshakes, keys and epochs are held by its
+- **Who decides.** Which sessions there are and who may open one is `Sessions`'
+  (`../../session/`). A session's handshakes, keys and epochs are held by its
   rekey machine (`fips_core::proto::rekey`), which its `SessionEntry`
   (`../../session/`) owns. The outputs of a step are carried out in
   `../rekey.rs`.
@@ -35,8 +36,8 @@ session opens. The module is `node::handlers::session`.
   a peer reports.
 - `signals.rs`: CoordsRequired, PathBroken and MtuExceeded, the test each must
   pass to be believed (`signal_verdict`), and the lookup a lost route starts.
-- `admit.rs`: the session table cap, for every session, and the half-open
-  share, for received setups only.
+- `admit.rs`: the lines for a session or a setup the table refuses. Who may
+  open one is decided by `Sessions`.
 - `open.rs`: `initiate_session`, an attempt beside a peer's setups, and the
   retry once a lookup has found the route.
 - `send.rs`: application data, piggybacked coordinates and warmups, on a worker

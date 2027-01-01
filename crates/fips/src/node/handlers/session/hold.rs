@@ -14,9 +14,10 @@
 use super::send::shim_body;
 use crate::ipv6tun::link::{PeerKey, Refusal};
 use crate::ipv6tun::mtu::mss_ceiling;
-use crate::node::handlers::host_link::{Toward, sent_limit};
+use crate::node::handlers::host_link::sent_limit;
 use crate::node::path_mtu::payload_limit;
 use crate::node::runtime::Fitted;
+use crate::node::session::Toward;
 use crate::node::{Node, NodeError};
 use crate::time::{HostInstant, mono_now};
 use fips_core::identity::NodeAddr;
@@ -367,12 +368,7 @@ impl Node {
     /// native API flow, may be sent as: the node's own payload limit, or the
     /// session's path MTU as a payload limit when that is smaller.
     pub(in crate::node) fn dest_limit(&self, dest_addr: &NodeAddr) -> u16 {
-        let path_mtu = self
-            .sessions
-            .get(dest_addr)
-            .and_then(|entry| entry.mmp())
-            .map(|mmp| mmp.path_mtu.current_mtu());
-        sent_limit(self.native_max_payload(), path_mtu)
+        sent_limit(self.native_max_payload(), self.sessions.path_mtu(dest_addr))
     }
 
     /// Send a host's datagram on an established session as it fits `limit`

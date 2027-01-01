@@ -14,7 +14,7 @@ use secp256k1::{Keypair, Secp256k1, SecretKey};
 const DATA: u8 = crate::proto::fsp::SessionMessageType::DataPacket as u8;
 
 /// Deterministic keypair from a single seed byte.
-fn keypair(seed: u8) -> Keypair {
+pub(super) fn keypair(seed: u8) -> Keypair {
     let secp = Secp256k1::new();
     let mut bytes = [1u8; 32];
     bytes[0] = seed;
@@ -26,7 +26,7 @@ fn keypair(seed: u8) -> Keypair {
 /// responder_session)` — a paired sender/receiver. Every call makes fresh
 /// ephemerals, so two calls with the same seeds give two key epochs of one
 /// pair of peers, which is what the epochs of one session are.
-fn xk_pair(init_seed: u8, resp_seed: u8) -> (NoiseSession, NoiseSession) {
+pub(super) fn xk_pair(init_seed: u8, resp_seed: u8) -> (NoiseSession, NoiseSession) {
     let init_kp = keypair(init_seed);
     let resp_kp = keypair(resp_seed);
     let mut initiator = HandshakeState::new_xk_initiator(init_kp, resp_kp.public_key());
@@ -64,12 +64,12 @@ fn entry_with_current(session: NoiseSession) -> SessionEntry {
 
 /// This node's keys as a machine call borrows them: the responder side of
 /// [`xk_pair`], whose static a peer's rekey setup is written to.
-fn local() -> NodeKeys {
+pub(super) fn local() -> NodeKeys {
     NodeKeys::new(keypair(2), [0; 8])
 }
 
 /// The coordinates every handshake message in these tests carries.
-fn coords() -> TreeCoordinate {
+pub(super) fn coords() -> TreeCoordinate {
     TreeCoordinate::root(NodeAddr::from_bytes([7u8; 16]))
 }
 
@@ -122,7 +122,7 @@ fn sent(out: SessionOutputs) -> Option<Vec<u8>> {
 
 /// Build a `SessionEntry` whose `current` slot is `session`, made by a
 /// first handshake this node started when `initiator` is set.
-fn entry_as(session: NoiseSession, initiator: bool) -> SessionEntry {
+pub(super) fn entry_as(session: NoiseSession, initiator: bool) -> SessionEntry {
     let addr = NodeAddr::from_bytes([7u8; 16]);
     SessionEntry::keyed(addr, session, session_at(1_000), initiator)
 }

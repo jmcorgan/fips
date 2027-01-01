@@ -3,7 +3,7 @@
 
 use crate::node::Node;
 use crate::node::handlers::mmp::format_throughput;
-use crate::node::reject::{RejectReason, SessionReject};
+use crate::node::reject::SessionReject;
 use crate::node::session::SessionEntry;
 use crate::proto::fsp::SessionMessageType;
 use crate::proto::mmp::{
@@ -286,8 +286,9 @@ impl Node {
             Some(e) => e,
             None => {
                 debug!(src = %peer_name, "SessionReceiverReport for unknown session");
-                self.stats_mut()
-                    .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+                self.sessions
+                    .stats_mut()
+                    .record_reject(SessionReject::UnknownSession);
                 return;
             }
         };
@@ -362,8 +363,9 @@ impl Node {
             Some(e) => e,
             None => {
                 debug!(src = %peer_name, "PathMtuNotification for unknown session");
-                self.stats_mut()
-                    .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+                self.sessions
+                    .stats_mut()
+                    .record_reject(SessionReject::UnknownSession);
                 return;
             }
         };

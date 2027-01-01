@@ -47,6 +47,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `remove_bootstrap_transport`. Nothing replaces them.
   `Node::adopt_established_traversal` is unchanged.
 
+- **Source-breaking for consumers of the library crate**: what `Node::stats`
+  returns no longer has the field `session`. The node's sessions keep those
+  counts themselves, and the library has nothing in its place. They are still
+  in the `session` object of the control socket's `show_metrics`, which
+  `fipsctl stats metrics` prints. The embedder migration guide,
+  [docs/how-to/migrate-an-embedder-to-v0.7.md](docs/how-to/migrate-an-embedder-to-v0.7.md),
+  says so too.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a

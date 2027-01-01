@@ -696,7 +696,7 @@ async fn a_peer_whose_session_frames_reach_a_session_not_yet_established_after_e
     let mut l = Looping::new(false, Multipath::Off).await;
     let was = counters(&l.pair);
     let session = |l: &Looping| {
-        let s = l.pair.nodes[1].node.stats().session.snapshot(0);
+        let s = l.pair.nodes[1].node.sessions.stats().snapshot(0);
         (s.bad_state, s.unknown_session)
     };
     let (unanswered, unknown) = session(&l);

@@ -186,13 +186,7 @@ impl Node {
                     }
                 }
                 Unsent::Session { dest, tag, counter } => {
-                    if let Some(mmp) = self
-                        .sessions
-                        .get_mut(&dest)
-                        .and_then(|entry| entry.epoch_mmp(tag))
-                    {
-                        mmp.metrics.record_unsent(counter);
-                    }
+                    self.sessions.unsent(&dest, tag, counter);
                 }
             }
         }

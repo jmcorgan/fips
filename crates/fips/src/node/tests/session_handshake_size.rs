@@ -19,7 +19,7 @@ async fn take(message: Vec<u8>, line: &str) -> (Vec<String>, u64) {
     assert_eq!(node.session_count(), 0, "no such message opens a session");
     let lines = logs.lines_with(line);
     let len = |line: &String| log_field(line, "len").unwrap_or("none").to_string();
-    let unknown = node.stats().session.unknown_session;
+    let unknown = node.sessions.stats().unknown_session;
     (lines.iter().map(len).collect(), unknown)
 }
 

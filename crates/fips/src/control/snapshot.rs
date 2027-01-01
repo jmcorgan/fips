@@ -13,7 +13,7 @@
 //!   `peer_aliases` (copied from the node's display-name map on each tick;
 //!   it changes when `update_peers` replaces the peer list), and
 //! - the handshake, session, MMP and transport reject counters, which
-//!   `NodeStats` keeps on the rx_loop as plain integers, copied so
+//!   the node keeps on the rx_loop as plain integers, copied so
 //!   `show_metrics` can serve them, and
 //! - the publish timestamp (`published_ms`), the wall-clock time of the
 //!   tick that published it, which `show_status` reports as
@@ -90,7 +90,7 @@ pub(crate) struct StatsSnapshot {
     /// `NodeStats` rather than in the shared atomic registry, copied at
     /// publish time for `show_metrics`.
     pub handshake: HandshakeStatsSnapshot,
-    /// The FSP session reject counters, copied from `NodeStats` at publish
+    /// The FSP session reject counters, copied from the sessions at publish
     /// time for `show_metrics`, as `handshake` is.
     pub session: SessionStatsSnapshot,
     /// The MMP report reject counters, copied from `NodeStats` at publish

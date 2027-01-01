@@ -5,7 +5,10 @@
 //! is being rejected via stats counters rather than via log scraping.
 //! Where a reason is recorded depends on its family:
 //!
-//! - Session, handshake, MMP and transport reasons are wrapped in a
+//! - Session reasons are counted by the node's sessions
+//!   (`crate::node::session`), in their own
+//!   [`SessionStats`](crate::node::stats::SessionStats).
+//! - Handshake, MMP and transport reasons are wrapped in a
 //!   [`RejectReason`] and passed to
 //!   [`NodeStats::record_reject`](crate::node::stats::NodeStats::record_reject),
 //!   which dispatches into the matching `NodeStats` sub-structure.
@@ -21,7 +24,8 @@
 //! door open for additions without semver concerns from any future
 //! external crates.
 
-/// Typed rejection reason for any silent-rejection site in the node.
+/// Typed rejection reason for any silent-rejection site in the node but those
+/// of the sessions, which count a [`SessionReject`] themselves.
 ///
 /// Each top-level variant maps to a protocol layer or major subsystem;
 /// the nested second-level enum classifies the specific reason within
@@ -38,8 +42,6 @@ pub enum RejectReason {
     Discovery(DiscoveryReject),
     /// Noise handshake state-machine rejection.
     Handshake(HandshakeReject),
-    /// FSP session state-machine rejection.
-    Session(SessionReject),
     /// MMP link-layer rejection.
     Mmp(MmpReject),
     /// Forwarding-path rejection (no-route, TTL, MTU).

@@ -86,12 +86,11 @@ use crate::proto::fmp::wire::{
     ESTABLISHED_HEADER_SIZE, FLAG_CE, FLAG_KEY_EPOCH, FLAG_SP, build_encrypted,
     build_established_header, prepend_inner_header,
 };
-use crate::proto::fsp::Fsp;
 use crate::proto::fsp::quorum::LinkQuorum;
 use crate::proto::lookup::{LookupBackoff, LookupForwardRateLimiter, Lookups};
 use crate::proto::mmp::Mmp;
 use crate::proto::probe::{NextHopFacts, NoHopReason};
-use crate::proto::routing::{self, RouteClass, Router, RoutingErrorRateLimiter};
+use crate::proto::routing::{self, RouteClass, Router};
 use crate::proto::stp::TreeState;
 use crate::time::{HostClock, WallStamp};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -519,9 +518,9 @@ pub struct Node {
     peers: settle::PeerMap,
 
     // === End-to-End Sessions ===
-    /// Session table for end-to-end encrypted sessions.
-    /// Keyed by remote NodeAddr.
-    sessions: HashMap<NodeAddr, SessionEntry>,
+    /// The end-to-end encrypted sessions, with who may open one and what they
+    /// count.
+    sessions: session::Sessions,
 
     // === Identity Cache ===
     /// Maps Ipv6Address prefix bytes (bytes 1-15) to (NodeAddr, PublicKey).
@@ -560,8 +559,8 @@ pub struct Node {
     next_link_id: u64,
 
     // === Node Statistics ===
-    /// Session, handshake, MMP and transport counters; the other families
-    /// live on `metrics`.
+    /// Handshake, MMP and transport counters; the sessions count their own, and
+    /// the other families live on `metrics`.
     stats: stats::NodeStats,
 
     /// Lock-free atomic counters for the forwarding, lookup, tree, bloom,
@@ -636,8 +635,6 @@ pub struct Node {
     // === Rate Limiting ===
     /// Rate limiter for msg1 processing (DoS protection).
     msg1_rate_limiter: HandshakeRateLimiter,
-    /// Rate limiter for inbound FSP SessionSetup, keyed on the link peer.
-    setup_rate_limiter: SessionSetupRateLimiter,
     /// The clock [`Self::setup_now`] reads instead of [`HostClock`], so a
     /// test can drive the setup limiter's refill.
     #[cfg(test)]
@@ -657,14 +654,9 @@ pub struct Node {
     /// FMP connection-lifecycle decision anchor (stateless; drives the
     /// tick-poll maintain/teardown decisions).
     fmp: Fmp,
-    /// FSP session-lifecycle decision anchor (stateless; drives the rekey /
-    /// epoch-reaction decisions).
-    fsp: Fsp,
     /// MMP reporting decision anchor (stateless; drives the report-fan-out /
     /// liveness / heartbeat decisions).
     mmp: Mmp,
-    /// Rate limiter for source-side CoordsRequired/PathBroken responses.
-    coords_response_rate_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
     /// Distinct links that recently delivered a PathBroken naming a
     /// destination whose coordinates a lookup verified. A verified entry is
     /// demoted only when this reaches its quorum; any number of reports over
@@ -716,7 +708,7 @@ pub struct Node {
     #[cfg(unix)]
     pub(crate) decrypt_registered_sessions: std::collections::HashSet<u32>,
 
-    /// The buffer the rekey machines open frames into, kept across frames
+    /// The buffer the links' rekey machines open frames into, kept across frames
     /// so an open reuses its allocation. Its contents mean nothing between
     /// calls.
     open_buf: Vec<u8>,
@@ -860,7 +852,7 @@ impl Node {
             config.node.cache.coord_ttl() * 1000,
         );
         let msg1_rate_limiter = build_msg1_rate_limiter(&config);
-        let setup_rate_limiter = build_setup_rate_limiter(&config);
+        let setups = build_setup_rate_limiter(&config);
 
         let max_connections = config.node.limits.max_connections;
         let max_peers = config.node.limits.max_peers;
@@ -907,7 +899,7 @@ impl Node {
             links: settle::LinkTable::default(),
             handshakes: settle::HandshakeMap::default(),
             peers: settle::PeerMap::default(),
-            sessions: HashMap::new(),
+            sessions: session::Sessions::new(setups, coords_response_interval_ms),
             identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
             tun_hold: TunHold::new(),
             native_hold: NativeHold::new(),
@@ -937,18 +929,13 @@ impl Node {
             link_records: handlers::rekey::link_records(&config.node.limits),
             paths: handlers::path::PathDriver::default(),
             msg1_rate_limiter,
-            setup_rate_limiter,
             #[cfg(test)]
             setup_clock: None,
             peer_error_budget: PeerBudget::new(),
             coord_hint_budget: PeerBudget::coord_hints(),
             routing: Router::new(),
             fmp: Fmp::new(),
-            fsp: Fsp::new(),
             mmp: Mmp::new(),
-            coords_response_rate_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                coords_response_interval_ms,
-            ),
             broken_quorum: LinkQuorum::new(),
             probes: probes::Probes::new(),
             lookups,
@@ -1428,7 +1415,7 @@ impl Node {
         if let Some(peer) = self.peers.get(addr) {
             return peer.short_npub().to_string();
         }
-        if sessions && let Some(key) = self.sessions.get(addr).and_then(SessionEntry::peer_key) {
+        if sessions && let Some(key) = self.sessions.peer_key(addr) {
             return PeerIdentity::from_pubkey(key).short_npub();
         }
         addr.short_hex()
@@ -1801,6 +1788,12 @@ impl Node {
         &self.stats
     }
 
+    /// The sessions' counts, for a test outside the node module.
+    #[cfg(test)]
+    pub(crate) fn session_stats_mut(&mut self) -> &mut stats::SessionStats {
+        self.sessions.stats_mut()
+    }
+
     /// Get mutable node statistics.
     pub(crate) fn stats_mut(&mut self) -> &mut stats::NodeStats {
         &mut self.stats
@@ -1973,7 +1966,7 @@ impl Node {
             barred: self.barred_peers(),
             peer_meta: std::sync::Arc::new(peer_meta),
             handshake: self.stats.handshake.snapshot(),
-            session: self.stats.session.snapshot(self.tun_hold.refused()),
+            session: self.sessions.stats().snapshot(self.tun_hold.refused()),
             mmp: self.stats.mmp.snapshot(),
             transport: self.stats.transport.snapshot(),
             published_ms: Self::now_ms(),
@@ -3710,7 +3703,7 @@ impl Node {
             .values()
             .find(|entry| entry.0.prefix() == dest.prefix())
             .map(|entry| entry.1.x_only_public_key().0)
-            .or_else(|| self.sessions.get(&dest).and_then(|s| s.key()))
+            .or_else(|| self.sessions.key(&dest))
             .expect("the destination's key is cached or held by its session; use test_hold");
         self.test_hold(
             dest,

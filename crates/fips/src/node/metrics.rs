@@ -9,8 +9,8 @@
 //! The forwarding, discovery, tree, bloom, congestion, error, native and
 //! dataplane families live here exclusively and are both written and served
 //! from the registry.
-//! The remaining families (session, handshake, mmp, transport) stay on
-//! `NodeStats`.
+//! The remaining families are plain integers on the loop: handshake, mmp and
+//! transport on `NodeStats`, session on the node's sessions.
 
 use portable_atomic::{AtomicU64, Ordering};
 
@@ -780,8 +780,8 @@ impl DataplaneMetrics {
 ///
 /// Sole storage for the forwarding, discovery, tree, bloom, congestion,
 /// error, native and dataplane counter families; the first six were migrated
-/// off `NodeStats`, which now holds only the session, handshake, mmp, and
-/// transport families.
+/// off `NodeStats`, which now holds only the handshake, mmp, and transport
+/// families.
 #[derive(Default)]
 pub struct MetricsRegistry {
     pub forwarding: ForwardingMetrics,

@@ -32,6 +32,7 @@ use crate::ipv6tun::tun::IPV6_MIN_MTU;
 #[cfg(test)]
 use crate::node::order::Mark;
 use crate::node::path_mtu::payload_limit;
+use crate::node::session::Toward;
 use crate::node::{Node, NodeError};
 use fips_core::identity::NodeAddr;
 
@@ -209,11 +210,8 @@ impl Node {
         if feeds.identity {
             // A session that holds its peer's key answers for the cache, so
             // the adapter is told of those keys too.
-            let held: Vec<_> = self
-                .sessions
-                .iter()
-                .filter_map(|(addr, entry)| entry.key().map(|key| (key, *addr)))
-                .collect();
+            let known = self.sessions.known();
+            let held: Vec<_> = known.map(|(addr, key)| (key, addr)).collect();
             ordered!(
                 Mark::Part("identity feed"),
                 for news in self.identity_cache.attach(held) {
@@ -290,25 +288,6 @@ pub(in crate::node) fn sent_limit(limit: u16, path_mtu: Option<u16>) -> u16 {
     path_mtu.map_or(limit, |mtu| limit.min(payload_limit(mtu)))
 }
 
-/// What a host datagram's destination session is, read once for the checks
-/// and the send.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::node) enum Toward {
-    /// An established session, with the path MTU its MMP has learned, if it
-    /// runs MMP.
-    Established {
-        /// The session's current path MTU.
-        path_mtu: Option<u16>,
-    },
-    /// A session still being set up.
-    Opening {
-        /// Whether this node initiated it.
-        initiating: bool,
-    },
-    /// No session.
-    Absent,
-}
-
 impl Node {
     /// Send, queue or refuse one of the adapter's datagrams, in the order
     /// the TUN path always has: the node-wide limit, the destination's
@@ -344,7 +323,7 @@ impl Node {
             return;
         };
 
-        let toward = self.toward(&dest_addr);
+        let toward = self.sessions.toward(&dest_addr);
 
         // The path MTU an established session has learned. The first
         // oversized packet is forwarded normally and triggers the
@@ -368,19 +347,6 @@ impl Node {
 
         self.send_outbound(dest_addr, dest_pubkey, peer, payload, limit, toward)
             .await;
-    }
-
-    /// What the session toward `dest_addr` is, for one host datagram.
-    fn toward(&self, dest_addr: &NodeAddr) -> Toward {
-        match self.sessions.get(dest_addr) {
-            Some(entry) if entry.is_established() => Toward::Established {
-                path_mtu: entry.mmp().map(|mmp| mmp.path_mtu.current_mtu()),
-            },
-            Some(entry) => Toward::Opening {
-                initiating: entry.is_initiating(),
-            },
-            None => Toward::Absent,
-        }
     }
 
     /// Our own mesh address, the one the attach gives the adapter and the

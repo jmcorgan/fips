@@ -245,10 +245,7 @@ impl Node {
     /// `target`, if one is established.
     fn reset_warmup(&mut self, target: &NodeAddr) {
         let n = self.config().node.session.coords_warmup_packets;
-        if let Some(entry) = self.sessions.get_mut(target)
-            && entry.is_established()
-        {
-            entry.set_coords_warmup_remaining(n);
+        if self.sessions.rewarm(target, n) {
             debug!(
                 dest = %self.peer_display_name(target),
                 warmup_packets = n,

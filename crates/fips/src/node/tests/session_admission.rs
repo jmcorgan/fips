@@ -64,7 +64,7 @@ async fn a_native_flow_to_a_new_destination_is_refused_when_the_session_table_is
         nodes[0].node.sessions.contains_key(&node1),
         "healthy path: the first native flow starts a session under the cap"
     );
-    let table_full = nodes[0].node.stats().session.table_full;
+    let table_full = nodes[0].node.sessions.stats().table_full;
     let lookups = nodes[0].node.metrics().lookup.req_initiated.get();
 
     nodes[0]
@@ -79,7 +79,7 @@ async fn a_native_flow_to_a_new_destination_is_refused_when_the_session_table_is
     );
     assert!(!nodes[0].node.sessions.contains_key(&node2));
     assert_eq!(
-        nodes[0].node.stats().session.table_full,
+        nodes[0].node.sessions.stats().table_full,
         table_full + 1,
         "the refusal is counted as a full table"
     );
@@ -179,13 +179,13 @@ async fn capped_victim(cap: usize, edges: &[(usize, usize)]) -> Vec<TestNode> {
 /// Forge setups to node 1 over its link to node 0 until one is refused for
 /// the half-open share, and check that the table still has room.
 async fn use_up_half_open_share(nodes: &mut [TestNode], cap: usize) {
-    let refused = nodes[1].node.stats().session.half_open_full;
+    let refused = nodes[1].node.sessions.stats().half_open_full;
     let open = nodes[1].node.sessions.len();
     for _ in 0..=cap / 2 {
         deliver_forged_setup_over_link(nodes).await;
     }
     assert_eq!(
-        nodes[1].node.stats().session.half_open_full,
+        nodes[1].node.sessions.stats().half_open_full,
         refused + 1,
         "precondition: the half-open share is used up"
     );
@@ -318,10 +318,10 @@ async fn own_sessions_stop_at_a_full_table_and_strangers_stay_inside_the_half_op
     assert_eq!(own(&nodes), 0, "forged setups start no session of our own");
 
     send_ipv6(&mut nodes, 1, 2).await;
-    let refused = nodes[1].node.stats().session.half_open_full;
+    let refused = nodes[1].node.sessions.stats().half_open_full;
     deliver_forged_setup_over_link(&mut nodes).await;
     assert_eq!(
-        nodes[1].node.stats().session.half_open_full,
+        nodes[1].node.sessions.stats().half_open_full,
         refused + 1,
         "a stranger's setup is still held to the half-open share"
     );
@@ -329,7 +329,7 @@ async fn own_sessions_stop_at_a_full_table_and_strangers_stay_inside_the_half_op
 
     send_ipv6(&mut nodes, 1, 3).await;
     assert_eq!((nodes[1].node.sessions.len(), own(&nodes)), (SMALL, 2));
-    assert_eq!(nodes[1].node.stats().session.table_full, 0);
+    assert_eq!(nodes[1].node.sessions.stats().table_full, 0);
 
     send_ipv6(&mut nodes, 1, 4).await;
     assert_eq!(
@@ -337,6 +337,6 @@ async fn own_sessions_stop_at_a_full_table_and_strangers_stay_inside_the_half_op
         (SMALL, 2),
         "the node's own sessions stop at max_sessions"
     );
-    assert_eq!(nodes[1].node.stats().session.table_full, 1);
+    assert_eq!(nodes[1].node.sessions.stats().table_full, 1);
     cleanup_nodes(&mut nodes).await;
 }

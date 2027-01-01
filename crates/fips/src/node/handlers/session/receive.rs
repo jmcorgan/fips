@@ -5,7 +5,7 @@ use crate::ipv6tun::inbound;
 use crate::ipv6tun::lifecycle::Delivery;
 use crate::ipv6tun::link::Deliver;
 use crate::node::Node;
-use crate::node::reject::{RejectReason, SessionReject};
+use crate::node::reject::SessionReject;
 use crate::node::session::proven_key;
 use crate::proto::fsp::wire::{
     FSP_FLAG_K, FSP_HEADER_SIZE, FSP_PORT_HEADER_SIZE, FSP_PORT_IPV6_SHIM, FspEncryptedHeader,
@@ -101,8 +101,9 @@ impl Node {
                 Some(e) => e,
                 None => {
                     debug!(src = %self.peer_display_name(src_addr), "Encrypted session message for unknown session");
-                    self.stats_mut()
-                        .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+                    self.sessions
+                        .stats_mut()
+                        .record_reject(SessionReject::UnknownSession);
                     self.note_session(src_addr, link_peer, false);
                     return;
                 }
@@ -114,8 +115,9 @@ impl Node {
                     src = %self.peer_display_name(src_addr),
                     "Encrypted message but session not established (awaiting handshake completion)"
                 );
-                self.stats_mut()
-                    .record_reject(RejectReason::Session(SessionReject::BadState));
+                self.sessions
+                    .stats_mut()
+                    .record_reject(SessionReject::BadState);
                 if !node_fault!(SplitSkipsUnestablished) {
                     self.note_session(src_addr, link_peer, false);
                 }
@@ -130,12 +132,6 @@ impl Node {
         let received_k_bit = header.flags & FSP_FLAG_K != 0;
 
         let now = Self::session_now();
-        // The entry is stepped where it lies in the table: it is large, and
-        // moving it out and back cost two copies of it and two lookups.
-        let Some(entry) = self.sessions.get_mut(src_addr) else {
-            return;
-        };
-
         // The session's rekey machine tries every key it holds on the
         // unmodified frame, runs the row of the epoch that authenticated it
         // (a frame under the pending epoch is the cutover; one under the
@@ -143,19 +139,21 @@ impl Node {
         // epoch counts for nothing but itself), and writes the plaintext
         // into the frame's own buffer for delivery. A frame under the
         // current epoch in steady state comes back as its delivery alone,
-        // with no outputs to carry out. The node's cached keys and open
-        // buffer are lent, so the frame copies no keypair and the open
-        // reuses its allocation.
+        // with no outputs to carry out. The node's cached keys are lent, so
+        // the frame copies no keypair.
         let mut frame = payload.to_vec();
-        let framed = entry.step_frame(
+        let framed = self.sessions.open_frame(
+            src_addr,
             &mut frame,
             ciphertext_offset,
             header.counter,
             received_k_bit,
             now,
             &self.context.keys,
-            &mut self.open_buf,
         );
+        let Some(framed) = framed else {
+            return;
+        };
         let mut delivered = None;
         let mut unreadable = false;
         let rest_out = match framed {

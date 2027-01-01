@@ -16,6 +16,7 @@ use crate::native::link::{self, NativeMessage, Outcome, Served};
 use crate::native::registry::FlowKey;
 use crate::node::Node;
 use crate::node::effects::{Answer, NodeEffect};
+use crate::node::session::Toward;
 use crate::node::work::run;
 use fips_core::identity::NodeAddr;
 use fips_core::node::hold::native::{HeldNative, NativeEffect, NativeHold, NativeNote, NativeSent};
@@ -120,8 +121,8 @@ impl Node {
             return;
         }
 
-        if let Some(entry) = self.sessions.get(&key.peer) {
-            if entry.is_established() {
+        match self.sessions.toward(&key.peer) {
+            Toward::Established { .. } => {
                 let bytes = payload.len();
                 if let Err(error) = self
                     .send_session_data(&key.peer, key.local, key.remote, &payload)
@@ -140,13 +141,16 @@ impl Node {
             }
             // As on the TUN path: a session holding only the peer's setups
             // makes this node start its own attempt beside them at once.
-            if !entry.is_initiating() {
-                let pubkey = peer.public_key(secp256k1::Parity::Even);
-                self.cache_flow_key(&key.peer, pubkey);
-                self.initiate_behind_candidates(key.peer, pubkey).await;
+            Toward::Opening { initiating } => {
+                if !initiating {
+                    let pubkey = peer.public_key(secp256k1::Parity::Even);
+                    self.cache_flow_key(&key.peer, pubkey);
+                    self.initiate_behind_candidates(key.peer, pubkey).await;
+                }
+                self.queue_native(key, payload);
+                return;
             }
-            self.queue_native(key, payload);
-            return;
+            Toward::Absent => {}
         }
 
         // No session. Start one and hold the datagram; if there is no route,

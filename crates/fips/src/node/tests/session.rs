@@ -5051,7 +5051,7 @@ async fn test_mtu_exceeded_naming_a_dest_with_no_session_does_not_touch_path_mtu
         None,
         "a signal naming an address with no session must not write the clamp"
     );
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
 
     let errors = &node.metrics().errors;
     assert_eq!(
@@ -5101,7 +5101,7 @@ async fn test_mtu_exceeded_naming_a_dest_whose_entry_is_an_unauthenticated_respo
         None,
         "a half-open entry keyed on a claimed address must not admit the signal"
     );
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
 
     let errors = &node.metrics().errors;
     assert_eq!(
@@ -5195,7 +5195,7 @@ async fn test_path_broken_naming_a_dest_with_no_session_does_not_flush_cached_co
             .is_some(),
         "a signal naming an address with no session must not flush its coords"
     );
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
 
     let errors = &node.metrics().errors;
     assert_eq!(
@@ -5258,7 +5258,7 @@ async fn test_path_broken_naming_a_dest_whose_entry_is_an_unauthenticated_respon
         !node.has_cached_identity(&dest),
         "the placeholder key of a half-open entry must not be cached for the address it claims"
     );
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
 
     let errors = &node.metrics().errors;
     assert_eq!(
@@ -5312,7 +5312,7 @@ async fn test_coords_required_naming_a_dest_with_no_session_is_counted_as_an_unk
 
     let encoded = CoordsRequired::new(dest, reporter).encode();
     node.handle_coords_required(&reporter, &encoded[5..]).await;
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
 
     // A second identical signal is refused the same way. This does not pin
     // the gate's position relative to the response rate limiter: should_send
@@ -5320,7 +5320,7 @@ async fn test_coords_required_naming_a_dest_with_no_session_is_counted_as_an_unk
     // reaches 2 either way. The ordering is pinned by
     // test_coords_required_for_an_unbound_dest_never_reaches_the_response_rate_limiter.
     node.handle_coords_required(&reporter, &encoded[5..]).await;
-    assert_eq!(node.stats().session.unknown_session, 2);
+    assert_eq!(node.sessions.stats().unknown_session, 2);
 
     let errors = &node.metrics().errors;
     assert_eq!(
@@ -5360,7 +5360,7 @@ async fn test_coords_required_for_an_unbound_dest_never_reaches_the_response_rat
     let reporter = NodeAddr::from_bytes([0xBB; 16]);
 
     assert_eq!(
-        node.coords_response_rate_limiter.len(),
+        node.sessions.replies(),
         0,
         "precondition: the response rate limiter holds nothing before the signal"
     );
@@ -5368,9 +5368,9 @@ async fn test_coords_required_for_an_unbound_dest_never_reaches_the_response_rat
     let encoded = CoordsRequired::new(dest, reporter).encode();
     node.handle_coords_required(&reporter, &encoded[5..]).await;
 
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
     assert_eq!(
-        node.coords_response_rate_limiter.len(),
+        node.sessions.replies(),
         0,
         "an inadmissible signal must be refused before should_send can insert \
          the attacker-chosen address into last_sent"
@@ -5391,9 +5391,9 @@ async fn test_coords_required_for_a_bound_dest_does_reach_the_response_rate_limi
     let encoded = CoordsRequired::new(dest, reporter).encode();
     node.handle_coords_required(&reporter, &encoded[5..]).await;
 
-    assert_eq!(node.stats().session.unknown_session, 0);
+    assert_eq!(node.sessions.stats().unknown_session, 0);
     assert_eq!(
-        node.coords_response_rate_limiter.len(),
+        node.sessions.replies(),
         1,
         "an admitted signal must still consult the response rate limiter"
     );
@@ -5419,7 +5419,7 @@ async fn test_mtu_exceeded_whose_claimed_source_is_the_destination_it_names_is_d
         None,
         "a signal whose claimed source is the destination it names must be dropped"
     );
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
 
     let errors = &node.metrics().errors;
     assert_eq!(
@@ -5449,7 +5449,7 @@ async fn test_coords_required_naming_this_node_as_the_destination_counts_a_forge
     let encoded = CoordsRequired::new(dest, reporter).encode();
     node.handle_coords_required(&reporter, &encoded[5..]).await;
 
-    assert_eq!(node.stats().session.unknown_session, 1);
+    assert_eq!(node.sessions.stats().unknown_session, 1);
     let errors = &node.metrics().errors;
     assert_eq!(
         errors.unbound.coords.get(),
@@ -5809,7 +5809,7 @@ async fn test_session_msg3_rejects_spoofed_source_address() {
         0,
         "identity cache must not be poisoned with the spoofed address"
     );
-    assert_eq!(node.stats().session.addr_mismatch, 1);
+    assert_eq!(node.sessions.stats().addr_mismatch, 1);
 }
 
 #[tokio::test]
@@ -5847,7 +5847,7 @@ async fn test_session_msg3_accepts_matching_source_address() {
         "the completion bonds the key its msg3 authenticated"
     );
     assert_eq!(node.identity_cache_len(), 1);
-    assert_eq!(node.stats().session.addr_mismatch, 0);
+    assert_eq!(node.sessions.stats().addr_mismatch, 0);
 }
 
 #[tokio::test]
@@ -5889,7 +5889,7 @@ async fn test_rekey_msg3_rejects_different_static_key() {
         0,
         "the candidate it completed goes"
     );
-    assert_eq!(node.stats().session.rekey_key_mismatch, 1);
+    assert_eq!(node.sessions.stats().rekey_key_mismatch, 1);
 }
 
 #[tokio::test]
@@ -5919,7 +5919,7 @@ async fn test_rekey_msg3_accepts_established_peer_key() {
         entry.is_draining(),
         "the responder must cut over to the peer's rekey at its msg3"
     );
-    assert_eq!(node.stats().session.rekey_key_mismatch, 0);
+    assert_eq!(node.sessions.stats().rekey_key_mismatch, 0);
 }
 
 #[tokio::test]
@@ -5961,7 +5961,7 @@ async fn test_rekey_msg3_accepts_odd_parity_peer_stored_as_even() {
         entry.is_draining(),
         "a parity-normalized stored key must not reject a legitimate rekey"
     );
-    assert_eq!(node.stats().session.rekey_key_mismatch, 0);
+    assert_eq!(node.sessions.stats().rekey_key_mismatch, 0);
 }
 
 /// Install an established entry with a handshake armed beside it by a
@@ -6062,7 +6062,7 @@ async fn test_forged_msg3_against_a_peer_armed_handshake_leaves_the_session_keys
     )
     .await;
     assert_eq!(
-        node.stats().session.rekey_key_mismatch,
+        node.sessions.stats().rekey_key_mismatch,
         1,
         "the kept handshake must still read the msg3 that finishes it"
     );
@@ -6098,7 +6098,7 @@ async fn test_rekey_msg3_from_a_different_static_key_leaves_the_session_keys_int
          session over"
     );
     assert_eq!(
-        node.stats().session.rekey_key_mismatch,
+        node.sessions.stats().rekey_key_mismatch,
         1,
         "the key mismatch must still be counted, so this test also pins that \
          the refusal itself did not move"
@@ -6319,7 +6319,7 @@ async fn test_forged_setup_naming_established_peer_leaves_session_carrying_traff
          for an unrelated reason"
     );
     assert_eq!(
-        nodes[1].node.stats().session.rekey_armed,
+        nodes[1].node.sessions.stats().rekey_armed,
         1,
         "answering an unauthenticated setup must be counted, since the DEBUG \
          line at that site is invisible at the default level"
@@ -6458,7 +6458,7 @@ async fn test_forged_setups_from_one_link_peer_stop_creating_session_entries_onc
         before + BURST as usize,
         "the burst must be admitted, or this test would pass for the wrong reason"
     );
-    assert_eq!(nodes[1].node.stats().session.setup_rate_limited, 0);
+    assert_eq!(nodes[1].node.sessions.stats().setup_rate_limited, 0);
 
     // Every SessionAck the handler emits goes out through
     // `send_session_datagram`, which is the only thing that bumps this
@@ -6477,7 +6477,7 @@ async fn test_forged_setups_from_one_link_peer_stop_creating_session_entries_onc
         "a drained bucket must stop the session table growing"
     );
     assert_eq!(
-        nodes[1].node.stats().session.setup_rate_limited,
+        nodes[1].node.sessions.stats().setup_rate_limited,
         3,
         "each refusal must be counted; the DEBUG line is invisible by default"
     );
@@ -6509,12 +6509,12 @@ async fn test_a_drained_setup_bucket_refills_and_admits_the_next_legitimate_setu
     tokio::time::pause();
     nodes[1].node.setup_clock = Some(paused_now);
 
-    let before = nodes[1].node.stats().session.setup_rate_limited;
+    let before = nodes[1].node.sessions.stats().setup_rate_limited;
     for _ in 0..=BURST {
         deliver_forged_setup_over_link(&mut nodes).await;
     }
     assert_eq!(
-        nodes[1].node.stats().session.setup_rate_limited,
+        nodes[1].node.sessions.stats().setup_rate_limited,
         before + 1,
         "the burst must be admitted and the one setup past it refused"
     );
@@ -6542,7 +6542,7 @@ async fn test_a_drained_stranger_bucket_still_admits_a_setup_naming_an_establish
     deliver_forged_setup_over_link(&mut nodes).await;
     deliver_forged_setup_over_link(&mut nodes).await;
     assert!(
-        nodes[1].node.stats().session.setup_rate_limited > 0,
+        nodes[1].node.sessions.stats().setup_rate_limited > 0,
         "the stranger bucket must be drained before the established class is tested"
     );
 
@@ -6568,7 +6568,7 @@ async fn test_a_drained_stranger_bucket_still_admits_a_setup_naming_an_establish
          setup being answered: suppressed rotation is silent, and the \
          operator's only signal would be a flat rekey_armed"
     );
-    assert_eq!(nodes[1].node.stats().session.rekey_armed, 1);
+    assert_eq!(nodes[1].node.sessions.stats().rekey_armed, 1);
 
     cleanup_nodes(&mut nodes).await;
 }
@@ -6614,7 +6614,7 @@ async fn test_forged_setups_stop_growing_the_session_table_once_the_cap_is_reach
         "the admissible entries must be admitted, or this test would pass for \
          the wrong reason"
     );
-    assert_eq!(nodes[1].node.stats().session.half_open_full, 0);
+    assert_eq!(nodes[1].node.sessions.stats().half_open_full, 0);
 
     // Every SessionAck goes out through `send_session_datagram`, the only
     // thing bumping this counter on a node with no transit traffic. A refused
@@ -6631,7 +6631,7 @@ async fn test_forged_setups_stop_growing_the_session_table_once_the_cap_is_reach
         "a table at its bound must stop growing"
     );
     assert_eq!(
-        nodes[1].node.stats().session.half_open_full,
+        nodes[1].node.sessions.stats().half_open_full,
         4,
         "each refusal must be counted; the DEBUG line is invisible by default"
     );
@@ -6664,7 +6664,7 @@ async fn test_a_setup_that_would_grow_a_full_table_is_refused_and_counted() {
         1,
         "a full table must not grow for a stranger"
     );
-    assert_eq!(nodes[1].node.stats().session.table_full, 1);
+    assert_eq!(nodes[1].node.sessions.stats().table_full, 1);
     assert_eq!(
         nodes[1].node.metrics().forwarding.originated_packets.get(),
         originated,
@@ -6716,7 +6716,7 @@ async fn a_setup_refused_by_the_full_table_costs_the_link_peer_no_token() {
     for _ in 0..3 {
         deliver_forged_setup_over_link(&mut nodes).await;
     }
-    let refused = &nodes[1].node.stats().session;
+    let refused = nodes[1].node.sessions.stats();
     assert_eq!(
         (refused.table_full, refused.setup_rate_limited),
         (3, 0),
@@ -6728,7 +6728,7 @@ async fn a_setup_refused_by_the_full_table_costs_the_link_peer_no_token() {
     deliver_forged_setup_over_link(&mut nodes).await;
 
     assert_eq!(
-        nodes[1].node.stats().session.setup_rate_limited,
+        nodes[1].node.sessions.stats().setup_rate_limited,
         0,
         "defect: a setup the full table refused took a token of its link peer's"
     );
@@ -6751,7 +6751,7 @@ async fn a_setup_refused_on_joining_an_entry_costs_the_link_peer_a_token() {
     );
     deliver_setup_naming(&mut nodes, claimed).await;
     let counts = |nodes: &[TestNode]| {
-        let refused = &nodes[1].node.stats().session;
+        let refused = nodes[1].node.sessions.stats();
         (refused.half_open_full, refused.setup_rate_limited)
     };
     assert_eq!(counts(&nodes), (1, 0), "precondition: the share refused it");
@@ -6776,7 +6776,7 @@ async fn test_a_full_session_table_still_serves_a_setup_naming_an_existing_entry
 
     let node0_addr = *nodes[0].node.node_addr();
     let node1_addr = *nodes[1].node.node_addr();
-    let refused_before = nodes[1].node.stats().session.table_full;
+    let refused_before = nodes[1].node.sessions.stats().table_full;
     let originated = nodes[1].node.metrics().forwarding.originated_packets.get();
 
     // A setup naming the established peer: the shape an inbound rekey has.
@@ -6789,7 +6789,7 @@ async fn test_a_full_session_table_still_serves_a_setup_naming_an_existing_entry
         .await;
 
     assert_eq!(
-        nodes[1].node.stats().session.table_full,
+        nodes[1].node.sessions.stats().table_full,
         refused_before,
         "a setup that cannot grow the table must not be refused by the cap"
     );
@@ -6838,7 +6838,7 @@ async fn test_the_session_table_admits_again_after_the_handshake_reaper_drains_i
         deliver_forged_setup_over_link(&mut nodes).await;
     }
     assert!(
-        nodes[1].node.stats().session.half_open_full > 0,
+        nodes[1].node.sessions.stats().half_open_full > 0,
         "precondition: the table is refusing before the reaper runs"
     );
 
@@ -6881,9 +6881,9 @@ async fn test_half_open_setups_cannot_consume_more_than_their_share_of_the_table
         share,
         "half-open entries must stop at their share, well below the table cap"
     );
-    assert_eq!(nodes[1].node.stats().session.half_open_full, 2);
+    assert_eq!(nodes[1].node.sessions.stats().half_open_full, 2);
     assert_eq!(
-        nodes[1].node.stats().session.table_full,
+        nodes[1].node.sessions.stats().table_full,
         0,
         "the table itself is not full, so the refusals must be attributed to \
          the share rather than to the cap"
@@ -6974,7 +6974,7 @@ async fn test_forged_session_ack_leaves_the_initiation_able_to_complete_on_the_g
          spray would keep a dead entry alive"
     );
     assert_eq!(
-        nodes[0].node.stats().session.ack_handshake_failed,
+        nodes[0].node.sessions.stats().ack_handshake_failed,
         1,
         "the refusal must be counted; its DEBUG line is invisible at the \
          default log level"
@@ -7262,7 +7262,7 @@ async fn a_resent_msg3_reaching_an_established_responder_is_refused_and_the_sess
     nodes[1].node.install_tun(tun1_tx);
     let fips0 = fips_core::identity::Ipv6Address::from_node_addr(&node0_addr);
     let fips1 = fips_core::identity::Ipv6Address::from_node_addr(&node1_addr);
-    let before = nodes[1].node.stats().session.bad_state;
+    let before = nodes[1].node.sessions.stats().bad_state;
 
     nodes[0]
         .node
@@ -7276,7 +7276,7 @@ async fn a_resent_msg3_reaching_an_established_responder_is_refused_and_the_sess
     pump_until_quiet(&mut nodes).await;
 
     assert_eq!(
-        nodes[1].node.stats().session.bad_state,
+        nodes[1].node.sessions.stats().bad_state,
         before + 1,
         "the duplicate msg3 must be refused as a bad-state reject"
     );
@@ -7342,7 +7342,7 @@ async fn a_setup_while_the_first_msg3_is_unconfirmed_is_never_answered_with_that
             .initiate_session(x_addr, x_pubkey)
             .await
             .expect("initiation must start");
-        let pending_before = nodes[x].node.stats().session.rekey_pending;
+        let pending_before = nodes[x].node.sessions.stats().rekey_pending;
         assert_eq!(process_available_packets(&mut nodes[x..=x]).await, 1);
 
         if smaller {
@@ -7352,7 +7352,7 @@ async fn a_setup_while_the_first_msg3_is_unconfirmed_is_never_answered_with_that
                 "the smaller node must answer the setup with nothing at all"
             );
             assert_eq!(
-                nodes[x].node.stats().session.rekey_pending - pending_before,
+                nodes[x].node.sessions.stats().rekey_pending - pending_before,
                 1,
                 "the refusal must be counted"
             );
@@ -7516,7 +7516,7 @@ async fn test_forged_session_ack_leaves_the_rekey_able_to_complete_on_the_genuin
         "the rekey must still be in flight after an ack that did not read"
     );
     assert_eq!(
-        nodes[0].node.stats().session.ack_handshake_failed,
+        nodes[0].node.sessions.stats().ack_handshake_failed,
         1,
         "the refusal must be counted"
     );
@@ -8257,11 +8257,11 @@ async fn test_an_answered_rekey_setup_with_no_msg3_expires_at_its_candidate_life
         "expiring the candidate must leave the session intact"
     );
     assert_eq!(
-        node.stats().session.rekey_expired,
+        node.sessions.stats().rekey_expired,
         1,
         "the expired candidate must be counted"
     );
-    assert_eq!(node.stats().session.pending_replaced, 0);
+    assert_eq!(node.sessions.stats().pending_replaced, 0);
 }
 
 /// Forge a SessionSetup addressed to `node` from an unrelated identity,
@@ -8352,13 +8352,13 @@ async fn test_setup_naming_peer_with_pending_session_is_dropped_and_counted() {
         "the pending session must survive the refused setup"
     );
     assert_eq!(
-        node.stats().session.rekey_pending,
+        node.sessions.stats().rekey_pending,
         1,
         "the refused setup must be counted, since its DEBUG line is \
          invisible at the default log level"
     );
     assert_eq!(
-        node.stats().session.rekey_armed,
+        node.sessions.stats().rekey_armed,
         0,
         "nothing was answered, so the answer counter must not move"
     );
@@ -8398,8 +8398,8 @@ async fn test_setup_after_the_confirmation_deadline_is_answered_before_the_tick_
     );
     assert_eq!(
         (
-            node.stats().session.rekey_pending,
-            node.stats().session.rekey_armed
+            node.sessions.stats().rekey_pending,
+            node.sessions.stats().rekey_armed
         ),
         (0, 1),
         "the setup must be counted as answered, not refused"
@@ -8439,7 +8439,7 @@ async fn test_setup_naming_a_session_its_overdue_poll_ends_is_admitted_against_t
         Node::session_now(),
     );
     node.sessions.insert(forger, forged);
-    let refused_before = node.stats().session.half_open_full;
+    let refused_before = node.sessions.stats().half_open_full;
 
     let setup = forge_setup_for(&node);
     node.handle_session_payload(&target_addr, &stub_link_peer(), &setup, 1280, false)
@@ -8450,7 +8450,7 @@ async fn test_setup_naming_a_session_its_overdue_poll_ends_is_admitted_against_t
         "a setup reopening a session its poll ended must not bypass the half-open share"
     );
     assert_eq!(
-        node.stats().session.half_open_full - refused_before,
+        node.sessions.stats().half_open_full - refused_before,
         1,
         "the refusal must be counted"
     );
@@ -8607,7 +8607,7 @@ async fn test_a_rekey_whose_session_acks_were_all_lost_resends_its_setup_until_i
         "the setup must be resent on its ladder, from a 1 s first rung"
     );
     assert_eq!(
-        nodes[1].node.stats().session.rekey_armed,
+        nodes[1].node.sessions.stats().rekey_armed,
         1,
         "each copy is answered from the candidate it matches, not held again"
     );
@@ -8621,7 +8621,7 @@ async fn test_a_rekey_whose_session_acks_were_all_lost_resends_its_setup_until_i
          the trigger stays vetoed for good"
     );
     assert_eq!(
-        nodes[0].node.stats().session.rekey_unanswered,
+        nodes[0].node.sessions.stats().rekey_unanswered,
         1,
         "the abandoned rekey must be counted once"
     );
@@ -8632,7 +8632,7 @@ async fn test_a_rekey_whose_session_acks_were_all_lost_resends_its_setup_until_i
     );
     pump_all(&mut nodes).await;
     assert_eq!(
-        nodes[1].node.stats().session.rekey_armed,
+        nodes[1].node.sessions.stats().rekey_armed,
         2,
         "the retried setup must reach node 1 and be answered"
     );
@@ -8640,7 +8640,7 @@ async fn test_a_rekey_whose_session_acks_were_all_lost_resends_its_setup_until_i
         holds_new_keys(&nodes[0], &node1_addr) && holds_new_keys(&nodes[1], &node0_addr),
         "the retried rekey must complete on both nodes"
     );
-    assert_eq!(nodes[1].node.stats().session.rekey_unanswered, 0);
+    assert_eq!(nodes[1].node.sessions.stats().rekey_unanswered, 0);
 
     cleanup_nodes(&mut nodes).await;
 }
@@ -8659,12 +8659,12 @@ async fn test_a_rekey_whose_session_acks_were_all_lost_resends_its_setup_until_i
 async fn forge_rekey_setup(nodes: &mut [TestNode], claimed: usize, victim: usize) -> bool {
     let claimed_addr = *nodes[claimed].node.node_addr();
     let forged = forge_setup_naming(&nodes[claimed], &nodes[victim]);
-    let answered = nodes[victim].node.stats().session.rekey_armed;
+    let answered = nodes[victim].node.sessions.stats().rekey_armed;
     nodes[victim]
         .node
         .handle_session_payload(&claimed_addr, &claimed_addr, &forged, 1280, false)
         .await;
-    nodes[victim].node.stats().session.rekey_armed > answered
+    nodes[victim].node.sessions.stats().rekey_armed > answered
 }
 
 /// Forged setups naming each end of an established pair, delivered to the
@@ -8844,7 +8844,7 @@ async fn a_rekey_whose_session_ack_was_lost_completes_on_the_stored_ack_its_rese
     start_rekey(&mut nodes, 0).await;
     let first = deliver_keeping_setups(&mut nodes, 1, &node0_addr).await;
     assert_eq!(first.len(), 1, "node 0's setup must reach node 1");
-    assert_eq!(nodes[1].node.stats().session.rekey_armed, 1);
+    assert_eq!(nodes[1].node.sessions.stats().rekey_armed, 1);
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(
         drop_queued(&mut nodes[0]) > 0,
@@ -8882,7 +8882,7 @@ async fn a_rekey_whose_session_ack_was_lost_completes_on_the_stored_ack_its_rese
         "the resend must be wrapped with the coordinates of the moment"
     );
     assert_eq!(
-        nodes[1].node.stats().session.rekey_armed,
+        nodes[1].node.sessions.stats().rekey_armed,
         1,
         "the copy is answered from the candidate it matches, not held again"
     );
@@ -9056,7 +9056,7 @@ async fn rekey_with_window_forgery(forgery: WindowForgery) -> (WindowOutcome, St
     tokio::time::sleep(Duration::from_millis(20)).await;
     process_available_packets(&mut nodes[resp..=resp]).await;
     assert_eq!(
-        nodes[resp].node.stats().session.rekey_armed,
+        nodes[resp].node.sessions.stats().rekey_armed,
         1,
         "the responder must have answered the setup"
     );
@@ -9101,7 +9101,7 @@ async fn rekey_with_window_forgery(forgery: WindowForgery) -> (WindowOutcome, St
                 .handle_session_payload(&init_addr, &init_addr, &forged, 1280, false)
                 .await;
             assert_eq!(
-                nodes[resp].node.stats().session.rekey_armed,
+                nodes[resp].node.sessions.stats().rekey_armed,
                 2,
                 "the forged setup must have been held beside the genuine \
                  candidate, or the test measures nothing"
@@ -9147,7 +9147,7 @@ async fn rekey_with_window_forgery(forgery: WindowForgery) -> (WindowOutcome, St
         && session_frame_decodes(&mut nodes, resp, init).await
         && session_frame_decodes(&mut nodes, init, resp).await;
 
-    let stats = &nodes[resp].node.stats().session;
+    let stats = nodes[resp].node.sessions.stats();
     let note = format!(
         "the responder refused {} msg3s and yielded {} times",
         stats.bad_state, stats.rekey_yielded
@@ -9341,8 +9341,8 @@ async fn every_msg3_lost_loses_no_frame() {
     assert!(rotated, "a later rekey must complete at both ends");
     assert_eq!(
         (
-            nodes[1].node.stats().session.rekey_held,
-            nodes[0].node.stats().session.rekey_unanswered
+            nodes[1].node.sessions.stats().rekey_held,
+            nodes[0].node.sessions.stats().rekey_unanswered
         ),
         (0, 0),
         "the repair node 0 starts at its confirmation deadline must reach node 1 \
@@ -9390,7 +9390,7 @@ async fn a_rekey_confirms_on_the_responders_prompt_with_no_reverse_traffic() {
         "node 0 must cut over on node 1's prompt, with no timer run"
     );
 
-    let refused = nodes[1].node.stats().session.bad_state;
+    let refused = nodes[1].node.sessions.stats().bad_state;
     for _ in 0..32 {
         crate::time::advance(Duration::from_secs(1));
         session_tick(&mut nodes[0]).await;
@@ -9398,7 +9398,7 @@ async fn a_rekey_confirms_on_the_responders_prompt_with_no_reverse_traffic() {
         pump_all(&mut nodes).await;
     }
     assert_eq!(
-        nodes[1].node.stats().session.bad_state,
+        nodes[1].node.sessions.stats().bad_state,
         refused,
         "node 0 must resend no msg3 once it has heard node 1 under the new keys"
     );
@@ -9899,7 +9899,7 @@ async fn test_forged_session_acks_do_not_hold_an_unanswered_rekey_open_past_its_
         .node
         .handle_session_payload(&node1_addr, &node1_addr, &forged, 1280, false)
         .await;
-    assert_eq!(nodes[0].node.stats().session.ack_handshake_failed, 1);
+    assert_eq!(nodes[0].node.sessions.stats().ack_handshake_failed, 1);
     assert!(
         rekey_initiated(&nodes[0], &node1_addr),
         "the unreadable ack must leave the rekey in flight"
@@ -9913,7 +9913,7 @@ async fn test_forged_session_acks_do_not_hold_an_unanswered_rekey_open_past_its_
          node initiated"
     );
     assert_eq!(
-        nodes[0].node.stats().session.rekey_unanswered,
+        nodes[0].node.sessions.stats().rekey_unanswered,
         1,
         "the abandoned rekey must be counted once"
     );
@@ -10065,7 +10065,7 @@ async fn restart_beside_a_waiting_rekey(larger: bool) {
         .expect("re-initiate_session failed");
     pump_all(&mut nodes).await;
 
-    let stats = &nodes[waits].node.stats().session;
+    let stats = nodes[waits].node.sessions.stats();
     if larger {
         assert_eq!(
             (stats.pending_replaced, stats.rekey_yielded),
@@ -10171,7 +10171,7 @@ async fn fsp_completion_that_reports_a_restart_keeps_the_session_and_delivers_th
         .get_session(&addr1)
         .expect("the session must survive the restart");
     assert_eq!(
-        nodes[0].node.stats().session.peer_restarted,
+        nodes[0].node.sessions.stats().peer_restarted,
         1,
         "the restart must be counted"
     );
@@ -10680,7 +10680,7 @@ async fn a_forged_setup_does_not_stop_the_owners_setup_completing() {
         .expect("the owner's initiation must start");
     drain_to_quiescence(&mut nodes).await;
 
-    let owner_ack_failures = nodes[0].node.stats().session.ack_handshake_failed;
+    let owner_ack_failures = nodes[0].node.sessions.stats().ack_handshake_failed;
     assert!(
         nodes[0]
             .node
@@ -10942,7 +10942,7 @@ async fn a_forger_completing_its_own_candidate_does_not_drop_the_owners() {
     )
     .await;
     assert_eq!(
-        node.stats().session.addr_mismatch,
+        node.sessions.stats().addr_mismatch,
         1,
         "precondition: the forger's msg3 authenticated with a key that does \
          not derive the address"
@@ -11075,7 +11075,7 @@ async fn adding_a_candidate_to_an_existing_entry_checks_the_half_open_share() {
         2,
         "precondition: two candidates fill the half-open share"
     );
-    let refused_before = nodes[1].node.stats().session.half_open_full;
+    let refused_before = nodes[1].node.sessions.stats().half_open_full;
 
     // A third, over another link, so the link's own quota of two is not
     // what refuses it.
@@ -11093,7 +11093,7 @@ async fn adding_a_candidate_to_an_existing_entry_checks_the_half_open_share() {
          share like one opening an entry"
     );
     assert_eq!(
-        nodes[1].node.stats().session.half_open_full - refused_before,
+        nodes[1].node.sessions.stats().half_open_full - refused_before,
         1,
         "the refusal must be counted"
     );
@@ -11108,7 +11108,7 @@ async fn adding_a_candidate_to_an_existing_entry_checks_the_half_open_share() {
     assert_eq!(
         (
             nodes[1].node.metrics().forwarding.originated_packets.get() - originated,
-            nodes[1].node.stats().session.half_open_full - refused_before,
+            nodes[1].node.sessions.stats().half_open_full - refused_before,
         ),
         (1, 1),
         "a copy of a held setup must draw its stored ack under a full share"
@@ -11223,8 +11223,8 @@ async fn simultaneous_initiation_converges_with_no_rekey_armed() {
     }
     assert_eq!(
         (
-            nodes[winner].node.stats().session.rekey_armed,
-            nodes[loser].node.stats().session.rekey_armed
+            nodes[winner].node.sessions.stats().rekey_armed,
+            nodes[loser].node.sessions.stats().rekey_armed
         ),
         (0, 0),
         "no setup may reach an established end"

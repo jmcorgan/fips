@@ -152,26 +152,20 @@ impl Node {
         // the mesh and owes this link nothing. A replayed msg1 can promote
         // and replace such a peering as often as the replay memory allows,
         // and ending the session each time would let a replayer end it that
-        // often. The session stays, set aside while the path MTU release
-        // below runs so the estimate it made of its own path is kept too.
+        // often. The session stays, and with it the estimate it made of its
+        // own path: the release below takes only what the peer's link gave.
         //
         // Either way the IPv6 adapter's packets held for the node stay. The
         // node may still be reachable through another peer, or be back at
         // once when this removal is a replacement or a restart, so the next
         // session to it sends them; the held-packet backstop answers them
         // with no route if nothing can reach it.
-        let kept_session = if departed.heard {
-            if let Some(session_entry) = self.sessions.remove(node_addr)
-                && let Some(mmp) = session_entry.mmp()
-            {
-                Self::log_session_mmp_teardown(&peer_name, mmp);
-            }
-            None
-        } else if node_fault!(KeptSessionNotSetAside) {
-            None
-        } else {
-            self.sessions.remove(node_addr)
-        };
+        if departed.heard
+            && let Some(gone) = self.sessions.end(node_addr)
+            && let Some(mmp) = &gone.mmp
+        {
+            Self::log_session_mmp_teardown(&peer_name, mmp);
+        }
 
         // Release the path MTU state this peer's promotion seeded: the link it
         // measured has just gone. The other callers all fire on session state,
@@ -181,11 +175,15 @@ impl Node {
         // above, so no reseed follows and the two go together, which is what
         // keeps a peer returning over a wider link from being clamped to the
         // one it left.
+        let kept = !departed.heard && !node_fault!(KeptSessionNotSetAside);
         if !node_fault!(RestartKeepsClamp) {
-            self.path_mtu_lookup_release(node_addr);
-        }
-        if let Some(entry) = kept_session {
-            self.sessions.insert(*node_addr, entry);
+            if kept {
+                // The node is named without the session that stays.
+                let name = self.display_name(node_addr, false);
+                self.release_path_mtu(node_addr, &name);
+            } else {
+                self.path_mtu_lookup_release(node_addr);
+            }
         }
 
         // Hand back every path's driver slot. A removal the core decided

@@ -7,6 +7,7 @@
 //! and rotates them.
 
 mod host;
+mod table;
 
 use crate::config::SessionMmpConfig;
 use crate::identity::OsEntropy;
@@ -35,6 +36,7 @@ pub(crate) use host::{GlobalTags, SessionClock, SessionInstant, ThreadJitter, se
 use host::{millis, with_env, with_scratch};
 #[cfg(test)]
 pub(crate) use host::{session_after, session_at};
+pub(in crate::node) use table::{Refused, Sessions, Toward, Warmup};
 
 /// The rekey machine of one session: its first handshake (this node's own
 /// attempt, the peer's setups held as candidates, the retained msg3), then
@@ -1141,5 +1143,5 @@ fn seal_refusal(refusal: SealRefusal) -> SealFailure {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/entry.rs"]
 mod overlapping_epoch_tests;

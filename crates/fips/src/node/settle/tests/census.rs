@@ -1,9 +1,9 @@
 //! The census of the node's state, and the scan that keeps a peer's record
 //! closed.
 //!
-//! Every field of `Node`, of the probes, of the supervisor, of the names, of
-//! the path driver, and of the runtime and its parts is listed here with what
-//! holds it: one of this module's per-peer map wrappers, the facets of the
+//! Every field of `Node`, of the probes, of the sessions, of the supervisor, of
+//! the names, of the path driver, and of the runtime and its parts is listed
+//! here with what holds it: one of this module's per-peer map wrappers, the facets of the
 //! transition table whose rows it holds, or an exemption with its reason. The
 //! fields of an owner in `fips-core` are listed in `fips_core::scan` in the
 //! same way and read against its source by that crate's tests; here its facets
@@ -55,6 +55,8 @@ const BY_DEST: &str =
     "keyed by a destination, a link peer or not; no change to a held peer writes it";
 const BUDGET: &str = "a rate budget that refills on its own clock; no change to a peer clears it";
 const HELD: &str = "held for the destination's next session, which a removal keeps";
+const OPEN_BUF: &str =
+    "working memory a rekey machine opens one frame into; it means nothing between calls";
 const FROM_FILES: &str = "loaded from the configuration and its files, not from a peering";
 
 /// Every field of `Node`, with what holds it.
@@ -118,15 +120,12 @@ const NODE: &[(&str, Held)] = &[
         ]),
     ),
     ("msg1_rate_limiter", Exempt(BUDGET)),
-    ("setup_rate_limiter", Exempt(BUDGET)),
     ("setup_clock", Exempt(TEST)),
     ("peer_error_budget", Exempt(BUDGET)),
     ("coord_hint_budget", Exempt(BUDGET)),
     ("routing", Exempt(BY_DEST)),
     ("fmp", Exempt(ANCHOR)),
-    ("fsp", Exempt(ANCHOR)),
     ("mmp", Exempt(ANCHOR)),
-    ("coords_response_rate_limiter", Exempt(BY_DEST)),
     ("broken_quorum", Exempt(BY_DEST)),
     ("peering", Facets(&[Facet::Reconnect])),
     ("last_parent_reeval", Exempt(PACING)),
@@ -142,12 +141,7 @@ const NODE: &[(&str, Held)] = &[
              session, dropped at its revoke",
         ),
     ),
-    (
-        "open_buf",
-        Exempt(
-            "working memory a rekey machine opens one frame into; it means nothing between calls",
-        ),
-    ),
+    ("open_buf", Exempt(OPEN_BUF)),
 ];
 
 /// Every field of the node's probes, with what holds it.
@@ -155,6 +149,15 @@ const PROBES: &[(&str, Held)] = &[
     ("jobs", Exempt(BY_DEST)),
     ("claims", Exempt(BY_DEST)),
     ("next_id", Exempt("an allocator's next value")),
+];
+
+/// Every field of the node's sessions, with what holds it.
+const SESSIONS: &[(&str, Held)] = &[
+    ("table", Facets(&[Facet::Session])),
+    ("setups", Exempt(BUDGET)),
+    ("replies", Exempt(BY_DEST)),
+    ("open_buf", Exempt(OPEN_BUF)),
+    ("stats", Exempt(COUNTS)),
 ];
 
 /// Every field of the lifecycle supervisor, with what holds it.
@@ -333,6 +336,8 @@ static NODE_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("..
 static SUPERVISOR_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../lifecycle/supervisor.rs")));
 static PROBES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../probes.rs")));
+static SESSIONS_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../session/table/mod.rs")));
 static NAMES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../names.rs")));
 static PATH_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../handlers/path.rs")));
@@ -495,8 +500,9 @@ fn every_path_driver_field_has_an_owner() {
 
 #[test]
 fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_planted_one() {
-    let parts: [(&str, &str, List); 13] = [
+    let parts: [(&str, &str, List); 14] = [
         (&PROBES_SOURCE, "Probes", PROBES),
+        (&SESSIONS_SOURCE, "Sessions", SESSIONS),
         (&SUPERVISOR_SOURCE, "Supervisor", SUPERVISOR),
         (&NAMES_SOURCE, "Names", NAMES),
         (&RUNTIME_SOURCE, "Runtime", RUNTIME),
@@ -567,6 +573,7 @@ fn an_owner_in_the_core_and_the_field_that_holds_it_name_the_same_facets() {
 fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
     for (outer, field, inner) in [
         (("Node", NODE), "probes", ("Probes", PROBES)),
+        (("Node", NODE), "sessions", ("Sessions", SESSIONS)),
         (("Node", NODE), "supervisor", ("Supervisor", SUPERVISOR)),
         (("Node", NODE), "names", ("Names", NAMES)),
         (("Node", NODE), "paths", ("PathDriver", PATH_DRIVER)),
@@ -617,6 +624,7 @@ fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_ta
     for (field, held) in NODE
         .iter()
         .chain(PROBES)
+        .chain(SESSIONS)
         .chain(SUPERVISOR)
         .chain(NAMES)
         .chain(PATH_DRIVER)

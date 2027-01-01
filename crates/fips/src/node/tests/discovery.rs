@@ -3054,10 +3054,10 @@ async fn a_lookup_that_completes_without_starting_a_session_releases_the_held_pa
         ),
     );
     node.queue_pending_tun_packet_for_test(dest, tun_packet(&node, &dest));
-    let full = node.stats().session.table_full;
+    let full = node.sessions.stats().table_full;
     node.retry_session_after_discovery(dest).await;
     assert_eq!(
-        node.stats().session.table_full,
+        node.sessions.stats().table_full,
         full + 1,
         "control: admission must have been refused"
     );

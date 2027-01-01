@@ -1,6 +1,6 @@
 //! Opening a session from this end, now or once a lookup has found the route.
 
-use crate::node::session::SessionEntry;
+use crate::node::session::{SessionEntry, Toward};
 use crate::node::{Node, NodeError};
 use fips_core::identity::NodeAddr;
 use fips_core::node::hold::tun::After;
@@ -27,10 +27,9 @@ impl Node {
         dest_addr: NodeAddr,
         dest_pubkey: PublicKey,
     ) -> Result<(), NodeError> {
-        if let Some(existing) = self.sessions.get(&dest_addr)
-            && (existing.is_established() || existing.is_initiating())
-        {
-            return Ok(());
+        match self.sessions.toward(&dest_addr) {
+            Toward::Established { .. } | Toward::Opening { initiating: true } => return Ok(()),
+            Toward::Opening { initiating: false } | Toward::Absent => {}
         }
         if self.find_next_hop(&dest_addr).is_none() {
             return Err(NodeError::SendFailed {
@@ -130,27 +129,19 @@ impl Node {
             }
         };
 
-        // An established session whose send failed holds its datagrams
-        // behind this lookup: send them now the route is back. The lookup
-        // has ended, so what still cannot be sent is answered.
-        if self
-            .sessions
-            .get(&dest_addr)
-            .is_some_and(|existing| existing.is_established())
-        {
-            self.flush_held(&dest_addr, After::Lookup).await;
-            return;
-        }
-
-        // Skip if this node is already initiating a session; its
-        // establishment or timeout settles the held packets. The peer's
-        // setups alone do not count, as in `initiate_session`.
-        if self
-            .sessions
-            .get(&dest_addr)
-            .is_some_and(|existing| existing.is_initiating())
-        {
-            return;
+        match self.sessions.toward(&dest_addr) {
+            // An established session whose send failed holds its datagrams
+            // behind this lookup: send them now the route is back. The lookup
+            // has ended, so what still cannot be sent is answered.
+            Toward::Established { .. } => {
+                self.flush_held(&dest_addr, After::Lookup).await;
+                return;
+            }
+            // This node is already initiating a session; its establishment
+            // or timeout settles the held packets. The peer's setups alone do
+            // not count, as in `initiate_session`.
+            Toward::Opening { initiating: true } => return,
+            Toward::Opening { initiating: false } | Toward::Absent => {}
         }
 
         if !self.admit_new_session(&dest_addr) {

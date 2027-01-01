@@ -165,15 +165,17 @@ here bind to the host clock.
 - `worker_set.rs` (Unix): the threads behind a pool and whether each is
   still running. It reports facts; `lifecycle/workers.rs` decides what a
   loss means.
-- `stats.rs` and `metrics.rs`: counters. `NodeStats` holds the session,
-  handshake, MMP and transport families as plain `u64` on the loop;
+- `stats.rs` and `metrics.rs`: counters. `NodeStats` holds the handshake, MMP
+  and transport families as plain `u64` on the loop, and `Sessions`
+  (`session/`) the session family in the same way;
   `MetricsRegistry` holds the forwarding, discovery, tree, bloom,
   congestion, error, native and dataplane families as atomics, readable
   off the loop. An owner in the core counts in it through
   `fips_core::utils::counts::Counts`, as the lookups and the held native
   datagrams do.
 - `reject.rs`: `RejectReason`, the typed reason every silent rejection
-  records through `NodeStats::record_reject`, so operators see what is
+  records through `NodeStats::record_reject`, or by its family's own for the
+  families counted elsewhere, so operators see what is
   rejected in the counters rather than the logs.
 - `diag.rs`: the shared field vocabulary of diagnostic log lines, so two
   nodes' logs about one link can be joined, and the log budgets that bound
@@ -211,7 +213,8 @@ here bind to the host clock.
 - `settle/`: one owner per per-peer map, the transition table of what each
   change to a held peer does to its state, the executor of the settlement
   core's plans, and the live audit.
-- `session/`: the end-to-end session table entry and its rekey machine.
+- `session/`: the end-to-end sessions: the table of them, an entry and its rekey
+  machine.
 - `netmon/`: detection of a change in the host's network attachment.
 - `tests/`: node-level tests on real nodes.
 

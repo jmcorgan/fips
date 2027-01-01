@@ -2,28 +2,21 @@
 
 The FIPS Session Protocol: end-to-end sessions between two nodes over
 any number of hops. This module holds the session wire codec, what a
-routing signal does to a destination's coordinates, and in `rekey/`
+report of a broken path does to a destination's coordinates, and in `rekey/`
 the session's profile of the shared rekey machine. The fips-mesh crate's
 `node::session` keeps the session table, and each session's first
 handshake and keys live in a rekey machine on that profile; outside
-`rekey/` this module has no cryptography.
+`rekey/` this module has no cryptography. What a session does about a routing
+signal, and who may open one, is decided by that session table. The path MTU of
+a destination is `node::path_mtus`'s, and what waits for its session is
+`node::hold`'s.
 
 ## Files
 
-- `mod.rs`: declares the files and re-exports their public items.
-  `core` is private, and its items are reached through re-exports.
-  `quorum` and the re-exports of `core` are `#[doc(hidden)]`: a driver
-  steps them, but their shape may still change, so they are outside the
-  crate's semver promise. `wire` and its re-exports, `SessionFlags`
-  among them, are documented.
-- `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: what to do on
-  a `CoordsRequired`, and nothing else. The path MTU
-  of a destination is `node::path_mtus`'s, and the bounded queue of what
-  waits for its session is `node::hold`'s. Marking a delivered IPv6 packet
-  Congestion Experienced is the IPv6 adapter's, in fips-mesh's
-  `ipv6tun::inbound`. The first handshake, with its resends and the
-  decision between crossing handshakes, and every rekey, with its handshake
-  messages, cutovers and drains, are the rekey machine's.
+- `mod.rs`: declares the files and re-exports the public items of `wire`.
+  `quorum` is `#[doc(hidden)]`: a driver steps it, but its shape may still
+  change, so it is outside the crate's semver promise. `wire` and its
+  re-exports, `SessionFlags` among them, are documented.
 - `quorum.rs`: `LinkQuorum<I>`, which decides what a `PathBroken` does to
   the cached coordinates of its destination (`broken`, a `Broken`): unverified
   ones go, and verified ones are demoted once `QUORUM_LINKS` distinct links
@@ -50,8 +43,7 @@ handshake and keys live in a rekey machine on that profile; outside
   handshake and its key rotation are run by the shared machine one level
   up, `proto/rekey/`, which holds keys and takes a clock's instants; the
   session profile that
-  binds it to Noise XK sits in `rekey/` here with the same exemption, and
-  `core.rs` keeps the rule.
+  binds it to Noise XK sits in `rekey/` here with the same exemption.
 - **The session wire is protocol** and does not change on the deployed
   lines.
 - **The shared decoders stay lenient.** A transit reads the coordinates

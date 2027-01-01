@@ -163,8 +163,8 @@ async fn rekey_unseen_keeps_end_to_end_traffic(mp: Multipath) {
     );
     let unknown = |p: &Pair| {
         [
-            p.nodes[0].node.stats().session.unknown_session,
-            p.nodes[1].node.stats().session.unknown_session,
+            p.nodes[0].node.sessions.stats().unknown_session,
+            p.nodes[1].node.sessions.stats().unknown_session,
         ]
     };
     let dropped = unknown(&pair);

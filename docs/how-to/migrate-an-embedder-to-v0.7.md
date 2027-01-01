@@ -60,3 +60,20 @@ it and start it.
 
 **Recorded in** the CHANGELOG's Unreleased section: the Health entry on a
 transport that stops listening.
+
+## `Node::stats()` no longer has the session counts
+
+**What changed.** What `Node::stats` returns has no field `session` any more.
+It held the counts of the session messages a node refused and of the session
+rekeys that were given up or gave way, such as `unknown_session`, `table_full`
+and `rekey_unanswered`. The node's sessions keep these counts themselves now,
+and the library has nothing in its place. The fields `handshake`, `mmp` and
+`transport` are as they were.
+
+**What to do.** Read them from the node's control socket, which is on unless
+`node.control.enabled` is `false`. The query `show_metrics`, whose answer
+`fipsctl stats metrics` prints, has them in its `session` object, under the
+names the fields had and as they were at the node's last tick.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Library surface
+entry on `Node::stats`.

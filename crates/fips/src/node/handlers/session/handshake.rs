@@ -2,12 +2,11 @@
 //! SessionMsg3, and the coordinates the peer states in them.
 
 use crate::node::Node;
-use crate::node::reject::{RejectReason, SessionReject};
+use crate::node::reject::SessionReject;
 use crate::node::session::{SessionEntry, SessionInstant};
 use crate::proto::fsp::{SessionAck, SessionMsg3, SessionSetup};
 use crate::proto::stp::TreeCoordinate;
 use fips_core::identity::NodeAddr;
-use fips_core::node::rate_limit::Msg1Class;
 use fips_core::noise::{XK_HANDSHAKE_MSG1_SIZE, XK_HANDSHAKE_MSG2_SIZE, XK_HANDSHAKE_MSG3_SIZE};
 use fips_core::proto::rekey::{NodeKeys, Output, Reason, Role};
 
@@ -65,57 +64,21 @@ impl Node {
         let now = Self::session_now();
         self.poll_overdue(src_addr, now).await;
 
-        // Meter the setup before anything is spent on it. This sits ahead of
-        // every step of the setup into a session machine, so of every ack it
-        // asks for (the stored ack a resent setup draws, and a new
-        // candidate's alike): a refused msg1 emits nothing at all, which is
-        // what bounds the ack amplification. It also precedes every responder
-        // handshake construction, so a refusal costs no crypto. Moving it
-        // below the existing-entry lookup would leave the stored-ack resend
-        // unmetered.
-        //
-        // The class is read from the session table but the *key* is the link
-        // peer: `src_addr` is chosen by the sender, so keying on it would be
-        // no limit at all. A setup naming an established peer cannot grow the
-        // table and is metered separately, so that a stranger flood over a
-        // shared link cannot stop that peer's rekey from arming.
-        // Population cap, ahead of the limiter so a full table costs no
-        // token, no responder handshake and no ack. The predicate is "would
-        // admitting this grow the table", not "is this a stranger": `class`
-        // is Stranger for an existing entry still being set up too, and
-        // refusing those would break in-flight legitimate handshakes and
-        // the duplicate-ack resend. A setup joining such an entry as a new
-        // candidate is checked against the half-open share below, once its
-        // machine has said it would hold it, so that refusal comes after the
-        // limiter and costs the link peer a token. Same shape as the bound on
-        // destinations with packets held. Refuse rather than evict: msg1 is
-        // unauthenticated here, so evicting would hand a stranger a teardown
-        // primitive it does not have.
-        if !self.admit_inbound_session(src_addr) {
-            return;
-        }
-
-        let class = if self
-            .sessions
-            .get(src_addr)
-            .is_some_and(|e| e.is_established())
-        {
-            Msg1Class::EstablishedLink
-        } else {
-            Msg1Class::Stranger
-        };
-        if !self
-            .setup_rate_limiter
-            .try_admit(link_peer, class, self.setup_now())
-        {
-            debug!(
-                link_peer = %self.peer_display_name(link_peer),
-                src = %self.peer_display_name(src_addr),
-                ?class,
-                "SessionSetup rate limited"
-            );
-            self.stats_mut()
-                .record_reject(RejectReason::Session(SessionReject::SetupRateLimited));
+        // Whether it is admitted is asked before anything is spent on it, so
+        // of every step into a session machine and every ack that asks for: a
+        // refused setup emits nothing at all.
+        let max_sessions = self.config().node.limits.max_sessions;
+        let charged_at = self.setup_now();
+        let admitted = self.sessions.admit_setup(
+            src_addr,
+            link_peer,
+            &setup.handshake_payload,
+            max_sessions,
+            now,
+            charged_at,
+        );
+        if let Err(refused) = admitted {
+            self.log_setup_refused(src_addr, link_peer, max_sessions, refused);
             return;
         }
 
@@ -130,23 +93,12 @@ impl Node {
         // first msg3 waits for the peer, the smaller node refuses the setup
         // and the larger holds it as a candidate.
         let local = self.session_node_keys();
-        let Some(entry) = self.sessions.get(src_addr) else {
+        let Some(entry) = self.sessions.get_mut(src_addr) else {
             self.open_inbound_session(src_addr, link_peer, &setup, &local, now)
                 .await;
             return;
         };
         let established = entry.is_established();
-        // A setup that would add a candidate to a session still being set
-        // up takes one more place of the half-open share; a copy of a held
-        // setup, a refused one and one replacing an evicted candidate take
-        // none.
-        if !established
-            && entry.grows(now, &setup.handshake_payload, *link_peer)
-            && !self.admit_half_open_candidate(src_addr)
-        {
-            return;
-        }
-        let entry = self.sessions.get_mut(src_addr).unwrap();
         let held = entry.candidate_count();
         let out = entry.step_setup(
             &setup.handshake_payload,
@@ -161,7 +113,7 @@ impl Node {
             .any(|o| matches!(o, Output::Reject(Reason::TieBreakKept)));
         if established {
             if armed {
-                self.stats_mut().session.rekey_armed += 1;
+                self.sessions.stats_mut().rekey_armed += 1;
                 debug!(
                     src = %self.peer_display_name(src_addr),
                     "FSP rekey: answered the peer's setup, awaiting msg3"
@@ -176,8 +128,9 @@ impl Node {
                     src = %self.peer_display_name(src_addr),
                     "FSP setup refused: our own completed handshake waits for the peer"
                 );
-                self.stats_mut()
-                    .record_reject(RejectReason::Session(SessionReject::RekeyPending));
+                self.sessions
+                    .stats_mut()
+                    .record_reject(SessionReject::RekeyPending);
             }
         } else if refused {
             debug!(
@@ -193,10 +146,10 @@ impl Node {
     }
 
     /// Open a session for the first setup naming `src_addr`, which arrived
-    /// over `link_peer`: the machine holds it as a candidate and asks for its
-    /// SessionAck. The admission caps were checked before. Nothing the setup
-    /// says is proven, so the session names only the claimed address until
-    /// a msg3 completes the candidate.
+    /// over `link_peer` and was admitted: the machine holds it as a candidate
+    /// and asks for its SessionAck. Nothing the setup says is proven, so the
+    /// session names only the claimed address until a msg3 completes the
+    /// candidate.
     async fn open_inbound_session(
         &mut self,
         src_addr: &NodeAddr,
@@ -258,8 +211,9 @@ impl Node {
         let now = Self::session_now();
         let Some(entry) = self.sessions.get_mut(src_addr) else {
             debug!(src = %self.peer_display_name(src_addr), "SessionAck for unknown session");
-            self.stats_mut()
-                .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+            self.sessions
+                .stats_mut()
+                .record_reject(SessionReject::UnknownSession);
             return;
         };
         let opening = !entry.is_established();
@@ -342,8 +296,9 @@ impl Node {
         let now = Self::session_now();
         let Some(entry) = self.sessions.get_mut(src_addr) else {
             debug!(src = %self.peer_display_name(src_addr), "SessionMsg3 for unknown session");
-            self.stats_mut()
-                .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+            self.sessions
+                .stats_mut()
+                .record_reject(SessionReject::UnknownSession);
             return;
         };
         let opening = !entry.is_established();
@@ -365,7 +320,7 @@ impl Node {
             // peer, gave way to the peer's: only a msg3 carrying the
             // session's own peer key does this, and the keys it displaced
             // may have been in use.
-            self.stats_mut().session.pending_replaced += 1;
+            self.sessions.stats_mut().pending_replaced += 1;
             warn!(
                 src = %self.peer_display_name(src_addr),
                 "FSP rekey: newly completed session replaced one still awaiting cutover"
@@ -374,8 +329,9 @@ impl Node {
         for o in &out {
             match o {
                 Output::Reject(Reason::TieBreakKept) if !opening => {
-                    self.stats_mut()
-                        .record_reject(RejectReason::Session(SessionReject::RekeyTiebreak));
+                    self.sessions
+                        .stats_mut()
+                        .record_reject(SessionReject::RekeyTiebreak);
                 }
                 Output::Reject(Reason::FinalNoAttempt) => {
                     debug!(
@@ -383,8 +339,9 @@ impl Node {
                         reason = "no-candidate",
                         "SessionMsg3 but session holds no candidate"
                     );
-                    self.stats_mut()
-                        .record_reject(RejectReason::Session(SessionReject::BadState));
+                    self.sessions
+                        .stats_mut()
+                        .record_reject(SessionReject::BadState);
                 }
                 Output::Reject(Reason::FinalUnauthenticated) => {
                     debug!(

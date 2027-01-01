@@ -6,36 +6,24 @@
 //! proven, and tell the adapter what it returns at once: that is an unbounded
 //! channel send, which is not waited for and has no answer.
 
-use std::collections::HashMap;
-
 use fips_core::identity::{NodeAddr, NodePrefix, PeerKey};
 use fips_core::node::identities::IdentityCache;
-use secp256k1::{PublicKey, XOnlyPublicKey};
+use secp256k1::PublicKey;
 
 use crate::node::Node;
 use crate::node::runtime::Adapter;
-use crate::node::session::SessionEntry;
-
-/// The node whose address has `prefix` and the key it has proven to its session
-/// in `sessions`, if it has one that is past its handshake.
-fn proven(
-    sessions: &HashMap<NodeAddr, SessionEntry>,
-    prefix: &NodePrefix,
-) -> Option<(NodeAddr, XOnlyPublicKey)> {
-    let mut named = sessions.iter().filter(|(addr, _)| addr.prefix() == *prefix);
-    named.find_map(|(addr, entry)| entry.peer_key().map(|key| (*addr, key)))
-}
+use crate::node::session::Sessions;
 
 /// [`Node::lookup_by_fips_prefix`] on the parts of the node it uses, for a
 /// caller that has another part to change.
 pub(in crate::node) fn resolve(
     keys: &mut IdentityCache,
-    sessions: &HashMap<NodeAddr, SessionEntry>,
+    sessions: &Sessions,
     adapter: &Adapter,
     prefix: &NodePrefix,
     max: usize,
 ) -> Option<(NodeAddr, PublicKey)> {
-    let held = |prefix: &NodePrefix| proven(sessions, prefix);
+    let held = |prefix: &NodePrefix| sessions.proven(prefix);
     let (found, news) = keys.resolve(prefix, Node::now_ms(), max, held);
     adapter.tell(news);
     found
@@ -79,7 +67,7 @@ impl Node {
     pub(in crate::node) fn cache_session_identity(&mut self, dest: &NodeAddr) {
         let max = self.identity_cache_max();
         let sessions = &self.sessions;
-        let held = |dest: &NodeAddr| sessions.get(dest).and_then(SessionEntry::peer_key);
+        let held = |dest: &NodeAddr| sessions.peer_key(dest);
         let news = self.identity_cache.keep(dest, Self::now_ms(), max, held);
         self.runtime.adapter.tell(news);
     }
@@ -93,7 +81,7 @@ impl Node {
     pub(in crate::node) fn cache_flow_key(&mut self, peer: &NodeAddr, pubkey: PublicKey) {
         let max = self.identity_cache_max();
         let sessions = &self.sessions;
-        let held = |prefix: &NodePrefix| proven(sessions, prefix);
+        let held = |prefix: &NodePrefix| sessions.proven(prefix);
         let news = self
             .identity_cache
             .offer(peer, pubkey, Self::now_ms(), max, held);
@@ -105,18 +93,16 @@ impl Node {
     pub(in crate::node) fn sweep_identities(&mut self) {
         let sessions = &self.sessions;
         let news = self.identity_cache.sweep(|addr, key| {
-            let held = sessions.get(addr).and_then(SessionEntry::key);
+            let held = sessions.key(addr);
             held.is_some_and(|held| PeerKey::from_xonly(&held) == *key)
         });
         self.runtime.adapter.tell(news);
         #[cfg(debug_assertions)]
-        for (addr, entry) in &self.sessions {
-            if let Some(key) = entry.key() {
-                debug_assert!(
-                    self.identity_cache.told(&PeerKey::from_xonly(&key)),
-                    "the session to {addr} holds a key the adapter was never told of"
-                );
-            }
+        for (addr, key) in self.sessions.known() {
+            debug_assert!(
+                self.identity_cache.told(&PeerKey::from_xonly(&key)),
+                "the session to {addr} holds a key the adapter was never told of"
+            );
         }
     }
 

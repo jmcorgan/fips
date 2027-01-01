@@ -2529,7 +2529,7 @@ pub fn show_listening_sockets(node: &Node) -> Value {
 /// automated scraper reads this without ever touching the hot path.
 ///
 /// The registry families are read live. `handshake`, `session`, `mmp` and
-/// `transport` are kept on the rx_loop's `NodeStats`, so they are read from
+/// `transport` are plain integers kept on the rx_loop, so they are read from
 /// the tick-published stats snapshot and are as of the last tick.
 pub(crate) fn show_metrics_from_handle(handle: &super::read_handle::ControlReadHandle) -> Value {
     let m = handle.metrics();
@@ -3189,13 +3189,11 @@ mod tests {
     /// as a key, each maps to an object, and a representative counter key
     /// is present in each family. This catches family renames / drops
     /// without flaking on live values. The four families copied from
-    /// `NodeStats` at the stats publish are then shown to carry a recorded
+    /// the rx_loop at the stats publish are then shown to carry a recorded
     /// reject, each in its own family, once the publish has run.
     #[test]
     fn show_metrics_serves_every_family_and_the_node_stats_families_from_the_last_publish() {
-        use crate::node::reject::{
-            HandshakeReject, MmpReject, RejectReason, SessionReject, TransportReject,
-        };
+        use crate::node::reject::{HandshakeReject, MmpReject, RejectReason, TransportReject};
 
         let mut node = build_test_node();
         let handle = node.control_read_handle();
@@ -3245,8 +3243,7 @@ mod tests {
 
         node.stats_mut()
             .record_reject(RejectReason::Handshake(HandshakeReject::OffLink));
-        node.stats_mut()
-            .record_reject(RejectReason::Session(SessionReject::RekeyHeld));
+        node.session_stats_mut().rekey_held += 1;
         node.stats_mut()
             .record_reject(RejectReason::Mmp(MmpReject::UnknownPeer));
         node.stats_mut()

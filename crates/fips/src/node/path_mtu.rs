@@ -98,13 +98,12 @@ impl Node {
     /// Lower every session whose next hop is `peer` to `mtu` at once; a
     /// session's own path MTU rises only on its destination's notifications.
     pub(in crate::node) fn tighten_via(&mut self, peer: &NodeAddr, mtu: u16) {
-        let dests: Vec<NodeAddr> = self.sessions.keys().copied().collect();
-        for dest in dests {
+        for dest in self.sessions.dests() {
             let via_peer = self
                 .find_next_hop(&dest)
                 .is_some_and(|hop| hop.node_addr() == peer);
-            if via_peer && let Some(mmp) = self.sessions.get_mut(&dest).and_then(|s| s.mmp_mut()) {
-                mmp.path_mtu.seed_source_mtu(mtu);
+            if via_peer {
+                self.sessions.routed(&dest, mtu);
             }
         }
     }
@@ -216,20 +215,26 @@ impl Node {
     /// re-handshakes.
     ///
     /// The session's own estimate described the same dead path, so it goes
-    /// too. Every caller but the PathBroken route removes the session before
+    /// too. Every caller but the PathBroken route closes the session before
     /// calling this, so there is one to change only on that route, where the
     /// session survives the event.
     pub(in crate::node) fn path_mtu_lookup_release(&mut self, addr: &NodeAddr) {
-        if let Some(entry) = self.sessions.get_mut(addr) {
-            entry.path_gone();
-        }
+        self.sessions.path_gone(addr);
+        let name = self.peer_display_name(addr);
+        self.release_path_mtu(addr, &name);
+    }
+
+    /// The part of [`Self::path_mtu_lookup_release`] beside the session: the
+    /// stored value, for a caller whose session to `addr` keeps its own
+    /// estimate. The line calls the destination `name`.
+    pub(in crate::node) fn release_path_mtu(&mut self, addr: &NodeAddr, name: &str) {
         let fips_addr = Ipv6Address::from_node_addr(addr);
         let (released, news) = self.path_mtus.release(&fips_addr);
         self.runtime.adapter.tell(news);
         if released {
             debug!(
                 target: "fips::node",
-                dest = %self.peer_display_name(addr),
+                dest = %name,
                 fips_addr = %fips_addr,
                 "Released path_mtu_lookup entry for an invalidated path"
             );

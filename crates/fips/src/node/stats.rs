@@ -1,6 +1,8 @@
 //! Node-level statistics for the session, handshake, mmp, and transport
-//! families. The forwarding, discovery, tree, bloom, congestion, and error
-//! families have migrated to the atomic
+//! families. The node's sessions hold the session family
+//! (`crate::node::session`), and [`NodeStats`] the other three. The
+//! forwarding, discovery, tree, bloom, congestion, and error families have
+//! migrated to the atomic
 //! [`MetricsRegistry`](crate::node::metrics::MetricsRegistry).
 //!
 //! Unlike `EthernetStats` (which uses `AtomicU64` + `Arc` for cross-task
@@ -384,13 +386,13 @@ impl TransportStats {
 /// Aggregate node statistics.
 ///
 /// Holds only the families that have not migrated to the atomic
-/// [`MetricsRegistry`](crate::node::metrics::MetricsRegistry): session,
-/// handshake, mmp, and transport. The forwarding, discovery, tree,
-/// bloom, congestion, and error families are served exclusively from
-/// the registry.
+/// [`MetricsRegistry`](crate::node::metrics::MetricsRegistry) and that no
+/// part of the node counts for itself: handshake, mmp, and transport. The
+/// forwarding, discovery, tree, bloom, congestion, and error families are
+/// served exclusively from the registry, and the session family from the
+/// node's sessions.
 #[derive(Default)]
 pub struct NodeStats {
-    pub session: SessionStats,
     pub handshake: HandshakeStats,
     pub mmp: MmpStats,
     pub transport: TransportStats,
@@ -405,12 +407,11 @@ impl NodeStats {
     ///
     /// Dispatches to the appropriate sub-stats `record_reject` based on
     /// the [`RejectReason`] top-level variant. Only the families still
-    /// stored on `NodeStats` (session, handshake, mmp, transport) are
+    /// stored on `NodeStats` (handshake, mmp, transport) are
     /// routed here; the migrated families are recorded directly on the
     /// [`MetricsRegistry`](crate::node::metrics::MetricsRegistry).
     pub fn record_reject(&mut self, reason: RejectReason) {
         match reason {
-            RejectReason::Session(r) => self.session.record_reject(r),
             RejectReason::Handshake(r) => self.handshake.record_reject(r),
             RejectReason::Transport(r) => self.transport.record_reject(r),
             RejectReason::Mmp(r) => self.mmp.record_reject(r),
@@ -767,15 +768,6 @@ mod tests {
     }
 
     #[test]
-    fn node_stats_record_reject_dispatches_to_session() {
-        let mut stats = NodeStats::new();
-        stats.record_reject(RejectReason::Session(SessionReject::UnknownSession));
-        stats.record_reject(RejectReason::Session(SessionReject::BadState));
-        assert_eq!(stats.session.unknown_session, 1);
-        assert_eq!(stats.session.bad_state, 1);
-    }
-
-    #[test]
     fn handshake_stats_record_reject_bad_state() {
         let mut stats = HandshakeStats::default();
         stats.record_reject(HandshakeReject::BadState);
@@ -813,7 +805,7 @@ mod tests {
         stats.record_reject(RejectReason::Handshake(HandshakeReject::BadState));
         assert_eq!(stats.handshake.bad_state, 2);
         assert_eq!(stats.handshake.unknown_connection, 1);
-        assert_eq!(stats.session.unknown_session, 0);
+        assert_eq!(stats.mmp.decode_error, 0);
     }
 
     #[test]

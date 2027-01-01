@@ -11,7 +11,7 @@
 
 use crate::identity::OsEntropy;
 use crate::node::diag::{self, OrNone};
-use crate::node::reject::{RejectReason, SessionReject};
+use crate::node::reject::SessionReject;
 use crate::node::session::{SessionInstant, SessionOutput, SessionOutputs};
 use crate::node::settle::exec::Run;
 use crate::node::settle::table::{Cell, Row, Transition, cell};
@@ -521,14 +521,14 @@ impl Node {
     /// session to it sends them, and the held-packet backstop answers them
     /// if nothing can reach it or they outlive the age bound.
     pub(in crate::node) fn close_session(&mut self, addr: &NodeAddr) -> bool {
-        let entry = self.sessions.remove(addr);
-        if let Some(mmp) = entry.as_ref().and_then(|e| e.mmp()) {
+        let gone = self.sessions.end(addr);
+        if let Some(mmp) = gone.as_ref().and_then(|gone| gone.mmp.as_ref()) {
             Self::log_session_mmp_teardown(&self.peer_display_name(addr), mmp);
         }
         if !node_fault!(ClampEntryKept) {
             self.path_mtu_lookup_release(addr);
         }
-        entry.is_some()
+        gone.is_some()
     }
 
     /// Send `node_addr`'s rekey msg1 on its link, without dialing: the first
@@ -817,8 +817,7 @@ impl Node {
             return;
         }
         let local = self.session_node_keys();
-        let addrs: Vec<NodeAddr> = self.sessions.keys().copied().collect();
-        for addr in addrs {
+        for addr in self.sessions.dests() {
             self.poll_session(&addr, now, &local).await;
         }
     }
@@ -966,15 +965,16 @@ impl Node {
                 );
             }
             Output::Abandoned(Abandon::Unanswered) => {
-                self.stats_mut().session.rekey_unanswered += 1;
+                self.sessions.stats_mut().rekey_unanswered += 1;
                 info!(
                     peer = %self.peer_display_name(addr),
                     "FSP rekey we initiated got no answer within the handshake timeout, session retained"
                 );
             }
             Output::Abandoned(Abandon::Yielded) => {
-                self.stats_mut()
-                    .record_reject(RejectReason::Session(SessionReject::RekeyYielded));
+                self.sessions
+                    .stats_mut()
+                    .record_reject(SessionReject::RekeyYielded);
                 debug!(
                     peer = %self.peer_display_name(addr),
                     "FSP rekey we initiated yielded to the peer's completed rekey"
@@ -999,8 +999,9 @@ impl Node {
                 // not derived from proves only that its candidate was forged,
                 // and only it goes. A forger reaches this once per candidate,
                 // so it logs at debug.
-                self.stats_mut()
-                    .record_reject(RejectReason::Session(SessionReject::AddrMismatch));
+                self.sessions
+                    .stats_mut()
+                    .record_reject(SessionReject::AddrMismatch);
                 debug!(
                     src = %self.peer_display_name(addr),
                     reason = "addr-mismatch",
@@ -1008,7 +1009,7 @@ impl Node {
                 );
             }
             Output::Reject(Reason::CandidateExpired) => {
-                self.stats_mut().session.rekey_expired += 1;
+                self.sessions.stats_mut().rekey_expired += 1;
                 info!(
                     peer = %self.peer_display_name(addr),
                     "FSP rekey setup answered for the peer expired without msg3, session retained"
@@ -1016,8 +1017,7 @@ impl Node {
             }
             Output::Reject(reason) => {
                 if let Some(counted) = session_reject(reason, opening) {
-                    self.stats_mut()
-                        .record_reject(RejectReason::Session(counted));
+                    self.sessions.stats_mut().record_reject(counted);
                 }
                 if reason == Reason::KeyMismatch {
                     warn!(
@@ -1035,7 +1035,7 @@ impl Node {
             // session: the old keys are retired and the session MMP is
             // per epoch, so only the count and the log are left to do.
             Output::PeerRestarted { epoch, .. } => {
-                self.stats_mut().session.peer_restarted += 1;
+                self.sessions.stats_mut().peer_restarted += 1;
                 info!(
                     peer = %self.peer_display_name(addr),
                     epoch = %hex::encode(epoch),

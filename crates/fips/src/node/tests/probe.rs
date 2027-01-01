@@ -763,7 +763,7 @@ async fn the_target_of_a_probe_that_opened_a_session_can_still_reach_the_prober(
         "precondition: node 1 holds an established responder session"
     );
 
-    let unknown_before = nodes[0].node.stats().session.unknown_session;
+    let unknown_before = nodes[0].node.sessions.stats().unknown_session;
 
     nodes[1]
         .node
@@ -800,7 +800,7 @@ async fn the_target_of_a_probe_that_opened_a_session_can_still_reach_the_prober(
     let snap1 = nodes[1].node.probe_job(id1).unwrap().probe().snapshot();
 
     assert_eq!(
-        nodes[0].node.stats().session.unknown_session,
+        nodes[0].node.sessions.stats().unknown_session,
         unknown_before,
         "node 0 dropped node 1's frames as belonging to an unknown session"
     );
@@ -876,7 +876,7 @@ async fn the_target_can_reach_a_prober_that_lost_the_initiation_tie_break_and_wa
     nodes[p].node.api_probe_cancel(id).await.expect("cancel");
     let cleanup = nodes[p].node.api_probe_poll(id).expect("poll")["report"]["cleanup"].clone();
 
-    let unknown_before = nodes[p].node.stats().session.unknown_session;
+    let unknown_before = nodes[p].node.sessions.stats().unknown_session;
     for _ in 0..5 {
         tokio::time::sleep(Duration::from_millis(10)).await;
         process_available_packets(&mut nodes).await;
@@ -892,7 +892,7 @@ async fn the_target_can_reach_a_prober_that_lost_the_initiation_tie_break_and_wa
     }
 
     assert_eq!(
-        nodes[p].node.stats().session.unknown_session,
+        nodes[p].node.sessions.stats().unknown_session,
         unknown_before,
         "the prober dropped the target's frames as belonging to an unknown session"
     );

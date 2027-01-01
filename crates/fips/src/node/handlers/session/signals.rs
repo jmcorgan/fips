@@ -2,8 +2,8 @@
 //! and which of them are believed.
 
 use crate::node::Node;
-use crate::node::reject::{RejectReason, SessionReject};
-use crate::proto::fsp::FspAction;
+use crate::node::reject::SessionReject;
+use crate::node::session::Warmup;
 use crate::proto::fsp::quorum::Broken;
 use crate::proto::probe::LookupOutcomeKind;
 use crate::proto::routing::{CoordsRequired, MtuExceeded, PathBroken};
@@ -116,8 +116,9 @@ impl Node {
             if verdict == SignalVerdict::Forged {
                 self.metrics().errors.unbound.forged.inc();
             }
-            self.stats_mut()
-                .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+            self.sessions
+                .stats_mut()
+                .record_reject(SessionReject::UnknownSession);
             return;
         }
 
@@ -127,35 +128,25 @@ impl Node {
             "CoordsRequired: transit router needs coordinates"
         );
 
-        // Send standalone CoordsWarmup immediately (rate-limited)
-        if self
-            .coords_response_rate_limiter
-            .should_send(&msg.dest_addr, Self::route_now())
-        {
-            if let Some(entry) = self.sessions.get(&msg.dest_addr)
-                && entry.is_established()
-                && let Err(e) = self.send_coords_warmup(&msg.dest_addr).await
-            {
-                debug!(dest = %msg.dest_addr, error = %e,
-                    "Failed to send CoordsWarmup in response to CoordsRequired");
+        let key_known = self.has_cached_identity(&msg.dest_addr);
+        let now = Self::route_now();
+        let wanted = self.sessions.coords_wanted(&msg.dest_addr, key_known, now);
+        match wanted.warmup {
+            Warmup::Due => {
+                if let Err(e) = self.send_coords_warmup(&msg.dest_addr).await {
+                    debug!(dest = %msg.dest_addr, error = %e,
+                        "Failed to send CoordsWarmup in response to CoordsRequired");
+                }
             }
-        } else {
-            trace!(dest = %msg.dest_addr,
-                "CoordsRequired response rate-limited, skipping standalone CoordsWarmup");
+            Warmup::NoSession => {}
+            Warmup::Paced => trace!(dest = %msg.dest_addr,
+                "CoordsRequired response rate-limited, skipping standalone CoordsWarmup"),
         }
-
-        // Only trigger discovery if we have the target's identity cached —
-        // otherwise we can't verify the LookupResponse proof.
-        let has_cached_identity = self.has_cached_identity(&msg.dest_addr);
-        let actions = self
-            .fsp
-            .plan_coords_required_lookup(msg.dest_addr, has_cached_identity);
-        if actions.is_empty() {
+        if wanted.lookup {
+            self.maybe_initiate_lookup(&msg.dest_addr).await;
+        } else {
             debug!(dest = %msg.dest_addr,
                 "Skipping discovery after CoordsRequired: no cached identity for target");
-        }
-        for FspAction::InitiateLookup { dest } in actions {
-            self.maybe_initiate_lookup(&dest).await;
         }
 
         // Reset coords warmup counter so the next N packets also include
@@ -220,8 +211,9 @@ impl Node {
             if verdict == SignalVerdict::Forged {
                 self.metrics().errors.unbound.forged.inc();
             }
-            self.stats_mut()
-                .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+            self.sessions
+                .stats_mut()
+                .record_reject(SessionReject::UnknownSession);
             return;
         }
 
@@ -232,21 +224,16 @@ impl Node {
         );
         self.count_path_broken_mismatches(link_peer, &msg);
 
-        // Send standalone CoordsWarmup immediately (rate-limited)
-        if self
-            .coords_response_rate_limiter
-            .should_send(&msg.dest_addr, Self::route_now())
-        {
-            if let Some(entry) = self.sessions.get(&msg.dest_addr)
-                && entry.is_established()
-                && let Err(e) = self.send_coords_warmup(&msg.dest_addr).await
-            {
-                debug!(dest = %msg.dest_addr, error = %e,
-                    "Failed to send CoordsWarmup in response to PathBroken");
+        match self.sessions.warmup_due(&msg.dest_addr, Self::route_now()) {
+            Warmup::Due => {
+                if let Err(e) = self.send_coords_warmup(&msg.dest_addr).await {
+                    debug!(dest = %msg.dest_addr, error = %e,
+                        "Failed to send CoordsWarmup in response to PathBroken");
+                }
             }
-        } else {
-            trace!(dest = %msg.dest_addr,
-                "PathBroken response rate-limited, skipping standalone CoordsWarmup");
+            Warmup::NoSession => {}
+            Warmup::Paced => trace!(dest = %msg.dest_addr,
+                "PathBroken response rate-limited, skipping standalone CoordsWarmup"),
         }
 
         // The vote is the link the report arrived over, so a sender on one
@@ -429,8 +416,9 @@ impl Node {
             if verdict == SignalVerdict::Forged {
                 self.metrics().errors.unbound.forged.inc();
             }
-            self.stats_mut()
-                .record_reject(RejectReason::Session(SessionReject::UnknownSession));
+            self.sessions
+                .stats_mut()
+                .record_reject(SessionReject::UnknownSession);
             return;
         }
 

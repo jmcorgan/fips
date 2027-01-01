@@ -18,8 +18,8 @@ tests.
   `../table.rs` denies wildcard arms and holds none, with `wildcard_arms` and
   `denies_wildcards` for another file that does the same. It is a child module
   of `../table.rs`, declared there with `#[path]`, as `node::settle::table::tests`.
-- `census.rs`: every field of `Node`, of its probes, of the supervisor, of its
-  names, of the path driver, and of the node's runtime and its parts, each with
+- `census.rs`: every field of `Node`, of its probes, of its sessions, of the
+  supervisor, of its names, of the path driver, and of the node's runtime and its parts, each with
   what holds it (a map wrapper of this module, the facets of the table whose
   rows it holds, or an exemption with its reason), read against the structs'
   source; that every facet has a field and every map wrapper is the table's;
@@ -71,7 +71,10 @@ tests.
   planted line.
 - `owners.rs`: that an owner, a part of the node that only decides and asks for
   the rest through the work queue (`../../work.rs`), has no `async` code, clock
-  read, channel, log line or use of `Node`, and that its fields are private; and
+  read, channel, log line or use of `Node`, and that its fields are private: its
+  one file, or every source of its directory but the one named as the host's,
+  which must still need to be left out, and offers only what is listed, since the
+  scan does not follow a call into it; and
   that every module with effects of its own is on its list of owners, and every
   kind of effect the node's queue takes on that list or on `fips-core`'s, whose
   owners that crate's tests scan. An owner there that asks for nothing through

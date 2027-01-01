@@ -12,7 +12,6 @@ use crate::proto::settle::output::Output;
 use fips_core::identity::{Ipv6Address, NodeAddr};
 use fips_core::node::hold::tun::Stranded;
 use fips_core::proto::path::{Input, Source};
-use fips_core::time::Instant;
 use fips_core::transport::{LinkId, TransportAddr, TransportId};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -656,28 +655,14 @@ impl Node {
             return; // disabled
         }
 
-        let idle: Vec<_> = self
-            .sessions
-            .iter()
-            .filter(|(_, entry)| {
-                entry.is_established()
-                    && now.saturating_duration_since(entry.last_activity())
-                        > Duration::from_millis(timeout_ms)
-            })
-            .map(|(addr, _)| *addr)
-            .collect();
-
-        for addr in idle {
-            // Compute display name before removing the session
+        for addr in self.sessions.idle(now, Duration::from_millis(timeout_ms)) {
+            // The name both lines have is the one from before the session goes.
             let name = self.peer_display_name(&addr);
-
-            // Log MMP teardown metrics before removing the session
-            if let Some(entry) = self.sessions.get(&addr)
-                && let Some(mmp) = entry.mmp()
+            if let Some(gone) = self.sessions.end(&addr)
+                && let Some(mmp) = &gone.mmp
             {
                 Self::log_session_mmp_teardown(&name, mmp);
             }
-            self.sessions.remove(&addr);
             if node_fault!(IdlePurgeAnswersHeld) {
                 self.release_held_tun(&addr);
             }
