@@ -263,7 +263,7 @@ impl Node {
     /// queue, and nothing else re-initiates for them.
     async fn retry_held(&mut self, target: NodeAddr) {
         let packets = self.tun_hold.count(&target);
-        let native = self.pending_native.get(&target).map(|q| q.len());
+        let native = self.native_hold.count(&target);
         if packets.is_some() || native.is_some() {
             debug!(
                 dest = %self.peer_display_name(&target),

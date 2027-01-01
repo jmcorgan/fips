@@ -8,7 +8,7 @@ as `fips_core::utils::...`.
 ## Files
 
 - `mod.rs`: declares the submodules. `bound_log`, `counts`, `hash`,
-  `onlink`, `punch` and `routable` are `#[doc(hidden)]`: public because
+  `onlink`, `punch`, `routable` and `verdict` are `#[doc(hidden)]`: public because
   fips-mesh uses them, and outside the crate's semver promise. `index` is
   documented.
 - `bound_log.rs`: `BoundLog`, the latch that holds the log of a table at its
@@ -65,6 +65,11 @@ as `fips_core::utils::...`.
   one by where a dial to it lands. In fips-mesh the Nostr rendezvous's
   advert rule and punch planner use them, and so does the node's check of
   the address an advert's host name resolves to.
+- `verdict.rs`: `Verdict`, whether a send that an owner asked for was taken or
+  refused, as the code that made it says before anything else happens. A refusal
+  has its `Cause`, the reason in that code's words, for a line or for whoever
+  asked. Nothing is decided by it: words are added when an owner decides by
+  them.
 - `tests/`: the unit tests for the files here; its README describes it.
 
 ## Invariants

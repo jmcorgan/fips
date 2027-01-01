@@ -25,7 +25,8 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   rekey machines (`fips_core::proto::rekey`), the link path machine
   (`fips_core::proto::path`), the settlement core
   (`fips_core::proto::settle` through `../settle/`), the lookups
-  (`fips_core::proto::lookup::Lookups`), the probes (`../probes.rs`, on
+  (`fips_core::proto::lookup::Lookups`), the datagrams held for a session
+  (`fips_core::node::hold`), the probes (`../probes.rs`, on
   `fips_core::proto::probe`; fips-mesh names both cores through
   `crate::proto`, its re-export of `fips_core::proto`) and the native
   registry (`crate::native::link`) decide; the files here read the clocks
@@ -136,8 +137,11 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   judge by that reading; `sent_limit` is the payload limit an established
   session sends at, which `dest_limit` in `session/hold.rs` shares.
 - `native.rs`: serves the native API registry from inside the loop, so the
-  registry takes no lock. The logic is in `crate::native::link`; this file
-  supplies only the clock.
+  registry takes no lock; the logic of that is in `crate::native::link`. It also
+  sends the datagrams a client writes. Those that wait for a session are held by
+  the core's `NativeHold` (`fips_core::node::hold::native`): `flush_pending_native`
+  starts its flush, `carry_native` makes each send it asks for through the work
+  queue, and `native_sent` gives it the verdict.
 - `netmon.rs`: the reaction to a `NetChange` from `../netmon/`: drop the
   connected UDP sockets of the peers that moved and heartbeat those on
   connectionless transports, so the far side re-pins at once. Nothing is

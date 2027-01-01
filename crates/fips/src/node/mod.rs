@@ -105,6 +105,7 @@ use crate::utils::index::IndexAllocator;
 use crate::{Config, ConfigError, Identity};
 use fips_core::cache::{Funding, Placed};
 use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
+use fips_core::node::hold::native::NativeHold;
 use fips_core::node::hold::tun::TunHold;
 use fips_core::node::identities::IdentityCache;
 use fips_core::node::path_mtus::PathMtus;
@@ -112,7 +113,7 @@ use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use rand::Rng;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 use thiserror::Error;
@@ -536,13 +537,13 @@ pub struct Node {
     /// datagram goes. Reached only from the `rx_loop`, so it takes no lock.
     native: crate::native::registry::Registry,
 
-    /// Native datagrams held per destination while its session establishes.
+    /// Native datagrams held while the session to their destination opens.
     ///
-    /// Deliberately **not** `tun_hold`: that queue is drained
-    /// through `send_ipv6_packet`, which compresses its bytes as an IPv6
-    /// header, and it records neither a port nor a kind, so nothing could tell
-    /// a native datagram from an IPv6 packet once it was in there.
-    pending_native: HashMap<NodeAddr, VecDeque<crate::node::handlers::PendingNative>>,
+    /// Deliberately **not** `tun_hold`: what that holds goes out on the IPv6
+    /// adapter's port and carries neither a port nor a kind of its own, so
+    /// nothing could tell a native datagram from an IPv6 packet once it was in
+    /// there.
+    native_hold: NativeHold,
 
     // === Discovery ===
     /// The lookups: those in flight, the requests of others, and the limits
@@ -909,7 +910,7 @@ impl Node {
             sessions: HashMap::new(),
             identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
             tun_hold: TunHold::new(),
-            pending_native: HashMap::new(),
+            native_hold: NativeHold::new(),
             native: crate::native::registry::Registry::new(crate::native::registry::Limits {
                 per_flow: config.node.native_api.pending_per_flow,
                 backlog: config.node.native_api.backlog,
@@ -3772,27 +3773,28 @@ impl Node {
 
     /// Count of destinations with native datagrams held awaiting session setup.
     pub(crate) fn pending_native_destinations(&self) -> usize {
-        self.pending_native.len()
+        self.native_hold.len()
     }
 
     /// Total native datagrams held across all destinations.
     pub(crate) fn pending_native_datagrams(&self) -> usize {
-        self.pending_native.values().map(|q| q.len()).sum()
+        self.native_hold.total()
     }
 
     /// Queue a native datagram for a destination directly (for tests that need
     /// a held native queue without driving a native API client).
     #[cfg(test)]
     pub(crate) fn queue_pending_native_for_test(&mut self, dest: NodeAddr, payload: Vec<u8>) {
-        let key = crate::native::registry::FlowKey {
-            peer: dest,
-            remote: 1,
+        let held = fips_core::node::hold::native::HeldNative {
             local: 1,
+            remote: 1,
+            payload,
         };
-        self.pending_native
-            .entry(dest)
-            .or_default()
-            .push_back(crate::node::handlers::PendingNative { key, payload });
+        let limits = fips_core::node::hold::HoldLimits {
+            dests: usize::MAX,
+            per_dest: usize::MAX,
+        };
+        self.native_hold.hold(dest, held, limits);
     }
 
     /// Iterate over retry state for diagnostics.

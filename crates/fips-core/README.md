@@ -42,6 +42,7 @@ a user of the `fips` library names as `fips_core::...` or
   lines, which the lookups and the node's held packets share;
 - `utils::counts`, the trait by which a part that only decides adds to
   counters the host keeps, which fips-mesh implements on its registry;
+- `utils::verdict`, what such a part is told of a send it asked for;
 - the identity cache (`node::identities`), the keys the node can name its
   destinations by and what the IPv6 adapter is told of them;
 - the path MTU of each destination (`node::path_mtus`), generic over the

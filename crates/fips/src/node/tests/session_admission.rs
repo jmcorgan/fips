@@ -89,7 +89,7 @@ async fn a_native_flow_to_a_new_destination_is_refused_when_the_session_table_is
         "the dropped datagram is counted in the native family"
     );
     assert!(
-        !nodes[0].node.pending_native.contains_key(&node2),
+        !nodes[0].node.native_hold.holds(&node2),
         "the refused datagram is not held"
     );
     assert_eq!(

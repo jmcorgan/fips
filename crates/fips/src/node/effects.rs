@@ -2,17 +2,19 @@
 //! (`work.rs`) holds, and which owner the answer of each goes to.
 //!
 //! An owner's effects and how it goes on are in its own module, which for the
-//! lookups is in `fips-core`, and carrying them out is in the handler file
-//! beside the events they come from. Here each is only passed on.
+//! lookups and the native hold is in `fips-core`, and carrying them out is in the
+//! handler file beside the events they come from. Here each is only passed on.
 
 use super::Node;
 use super::probes::{ProbeAnswer, ProbeEffect};
 use super::work::{Effect, Plain, Shell, Work};
 use crate::proto::lookup;
 use crate::time::HostInstant;
+use fips_core::node::hold::native::{NativeEffect, NativeSent};
 use fips_core::node::hold::tun::{Flush, Left};
 use fips_core::node::identities::KeyNews;
 use fips_core::node::path_mtus::Publish;
+use fips_core::utils::verdict::Verdict;
 
 /// What the lookups ask the node to do, on the host's clock.
 pub(in crate::node) type LookupEffect = lookup::LookupEffect<HostInstant>;
@@ -26,6 +28,8 @@ pub(in crate::node) enum NodeEffect {
     Lookup(LookupEffect),
     /// The probes', carried out in `handlers/probe.rs`.
     Probe(ProbeEffect),
+    /// The native hold's, carried out in `handlers/native.rs`.
+    Native(NativeEffect),
 }
 
 /// The owner that asked, with what it goes on by.
@@ -36,6 +40,8 @@ pub(in crate::node) enum Asker {
     Lookup(Option<LookupStep>),
     /// The probes.
     Probe(ProbeEffect),
+    /// The native hold, with the datagram whose send it asked for.
+    Native(Option<NativeSent>),
 }
 
 /// What came of an effect.
@@ -44,6 +50,8 @@ pub(in crate::node) enum Answer {
     Done,
     /// What the probes asked for came to this.
     Probe(ProbeAnswer),
+    /// What became of a send, for an owner that goes on by it.
+    Sent(Verdict),
 }
 
 // What an owner has the adapter told, and a flush of the IPv6 adapter's
@@ -65,6 +73,7 @@ impl Effect for NodeEffect {
             Self::Lookup(LookupEffect::Step(step)) => Asker::Lookup(Some(*step)),
             Self::Lookup(_) => Asker::Lookup(None),
             Self::Probe(effect) => Asker::Probe(effect.asker()),
+            Self::Native(effect) => Asker::Native(effect.sent()),
         }
     }
 }
@@ -84,6 +93,7 @@ impl Shell for Node {
                 Answer::Done
             }
             NodeEffect::Probe(effect) => Answer::Probe(self.carry_probe(effect).await),
+            NodeEffect::Native(effect) => self.carry_native(effect).await,
         }
     }
 
@@ -92,8 +102,10 @@ impl Shell for Node {
             (Asker::Lookup(None), Answer::Done) => Vec::new(),
             (Asker::Lookup(Some(step)), Answer::Done) => self.step_lookup(step),
             (Asker::Probe(asked), Answer::Probe(answer)) => self.answer_probe(asked, answer),
-            (Asker::Lookup(_), Answer::Probe(_)) | (Asker::Probe(_), Answer::Done) => {
-                unreachable!("carrying an effect out answers in its owner's kind")
+            (Asker::Native(None), Answer::Done) => Vec::new(),
+            (Asker::Native(Some(sent)), Answer::Sent(verdict)) => self.native_sent(sent, verdict),
+            (asker, _) => {
+                unreachable!("carrying an effect out answers in its owner's kind, not {asker:?}")
             }
         }
     }

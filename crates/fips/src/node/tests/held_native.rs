@@ -4,8 +4,8 @@
 //! The first send that fails ends the flush and what is behind it is dropped,
 //! whatever the failure changed: what went before it is sent and counted, and
 //! nothing stays held. A flush whose event is dropped while a send is out is no
-//! failure. That is asked of a flush of the IPv6 adapter's packets here, where all
-//! of them stay held.
+//! failure: what is behind that send stays held. The last is asked of a flush of
+//! the IPv6 adapter's packets here too, where all of them stay.
 
 use super::connected_udp::promoted_peer_with_the_far_side_session;
 use super::held_tun::{held_payloads, session_on_a_failing_path};
@@ -17,9 +17,8 @@ use super::*;
 use crate::config::UdpConfig;
 use crate::ipv6tun::link::any_key;
 use crate::native::registry::FlowKey;
-use crate::node::handlers::PendingNative;
 use crate::node::session::{SessionEntry, session_at};
-use crate::testutil::{capture_logs_acting, capture_logs_scoped};
+use crate::testutil::{allocations, capture_logs_acting, capture_logs_scoped};
 use crate::transport::udp::UdpTransport;
 use std::task::{Context, Waker};
 use tokio::sync::Notify;
@@ -29,19 +28,9 @@ const UNSENT: &str = "Failed to send a queued native datagram";
 
 /// Hold a native datagram of each of `sizes` for `dest`, in order.
 fn hold(node: &mut Node, dest: NodeAddr, sizes: &[usize]) {
-    let key = FlowKey {
-        peer: dest,
-        remote: 7000,
-        local: 7001,
-    };
-    let datagrams = sizes.iter().map(|len| PendingNative {
-        key,
-        payload: vec![5; *len],
-    });
-    node.pending_native
-        .entry(dest)
-        .or_default()
-        .extend(datagrams);
+    for len in sizes {
+        node.queue_pending_native_for_test(dest, vec![5; *len]);
+    }
 }
 
 /// Native datagrams sent, their bytes, and datagrams dropped for their size.
@@ -226,6 +215,38 @@ async fn send_that_waits() -> (Node, NodeAddr, std::sync::Arc<Notify>, std::net:
     (node, dest, gate, sock)
 }
 
+/// The event ends while the first send waits. Only the datagram that was out goes
+/// with it.
+#[tokio::test]
+async fn what_is_behind_a_native_send_whose_event_is_dropped_stays_held_for_the_next_flush() {
+    let (mut node, dest, gate, sock) = send_that_waits().await;
+    hold(&mut node, dest, &[10, 20, 30]);
+
+    let mut flush = Box::pin(node.flush_pending_native(&dest));
+    let polled = flush.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(polled.is_pending(), "precondition: the first send waits");
+    drop(flush);
+    assert_eq!(
+        node.pending_native_datagrams(),
+        2,
+        "defect: what is behind the send is lost"
+    );
+
+    node.flush_pending_native(&dest).await;
+    let native = &node.metrics().native;
+    assert_eq!(
+        (native.sent_datagrams.get(), native.sent_bytes.get()),
+        (2, 50),
+        "defect: the next flush sends the two that were left, and only them"
+    );
+    assert_eq!(node.pending_native_datagrams(), 0, "defect: some stay held");
+    gate.notify_one();
+    let sizes = [recv(&sock).await.0.len(), recv(&sock).await.0.len()];
+    assert_eq!(sizes[1] - sizes[0], 10, "defect: not in the order held");
+    assert!(empty(&sock), "defect: the dropped send went out too");
+    stop_all(&mut node).await;
+}
+
 /// The event ends while a send waits for the address of the peer's name. The
 /// packet that was out is sent again too, as nobody can say how far it went.
 #[tokio::test]
@@ -257,4 +278,20 @@ async fn packets_whose_flush_is_dropped_at_a_send_all_stay_held_and_go_with_the_
     assert_eq!(more.collect::<Vec<_>>(), [10, 10], "defect: not in order");
     assert!(empty(&sock), "defect: the dropped send went out too");
     stop_all(&mut node).await;
+}
+
+/// Both flushes run on every frame a session receives, nearly always with
+/// nothing held.
+#[tokio::test]
+async fn a_flush_with_nothing_held_allocates_nothing() {
+    let (mut node, dest) = (make_node(), make_node_addr(1));
+    let before = allocations();
+    node.flush_pending_packets(&dest).await;
+    node.flush_pending_native(&dest).await;
+    assert_eq!(allocations() - before, 0, "defect: an idle flush allocates");
+
+    hold(&mut node, dest, &[10]);
+    let before = allocations();
+    node.flush_pending_native(&dest).await;
+    assert!(allocations() > before, "control: a flush allocates");
 }

@@ -13,3 +13,5 @@ pub mod onlink;
 pub mod punch;
 #[doc(hidden)]
 pub mod routable;
+#[doc(hidden)]
+pub mod verdict;

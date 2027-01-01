@@ -11,6 +11,7 @@
 /// for the host to do later, and a refusal that has no effect counts too. The
 /// host implements it on its counters, once for each family.
 pub trait Counts<K> {
-    /// Add one to the counter of `what`. It does not allocate or wait.
+    /// Count `what`, with the amount it carries if it has one. It does not
+    /// allocate or wait.
     fn count(&self, what: K);
 }

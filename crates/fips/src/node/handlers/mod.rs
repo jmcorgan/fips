@@ -5,9 +5,8 @@ pub(in crate::node) mod handshake;
 pub(crate) mod lookup;
 mod mmp;
 mod native;
-mod redial;
-pub(in crate::node) use native::PendingNative;
 pub(in crate::node) mod netmon;
+mod redial;
 // The node's side of each link's path machine: facts, parameters, release.
 pub(in crate::node) mod path;
 // What the operator is shown of each link's paths, and the pin.

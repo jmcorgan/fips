@@ -2425,7 +2425,7 @@ async fn native_datagrams_held_for_destinations_with_no_session_and_no_lookup_ar
         send_unknown(&mut node).await;
     }
     assert_eq!(
-        node.pending_native.len(),
+        node.native_hold.len(),
         cap,
         "precondition: the native queue must hold the destination limit"
     );
@@ -2436,15 +2436,15 @@ async fn native_datagrams_held_for_destinations_with_no_session_and_no_lookup_ar
 
     node.native_expire();
     assert!(
-        node.pending_native.is_empty(),
+        node.native_hold.is_empty(),
         "the tick must release datagrams that no session or lookup can ever send, \
          but {} destinations are still held",
-        node.pending_native.len()
+        node.native_hold.len()
     );
 
     let next = send_unknown(&mut node).await;
     assert!(
-        node.pending_native.contains_key(&next),
+        node.native_hold.holds(&next),
         "a new destination must be queued once the stranded ones are released"
     );
 }
@@ -2470,13 +2470,13 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
     node.handle_native_outbound(flow, dest.pubkey(), b"held".to_vec())
         .await;
     assert!(
-        node.pending_native.contains_key(&dest_addr),
+        node.native_hold.holds(&dest_addr),
         "precondition: the send must be held"
     );
 
     node.native_expire();
     assert!(
-        node.pending_native.contains_key(&dest_addr),
+        node.native_hold.holds(&dest_addr),
         "a datagram must stay held while its destination's lookup is pending"
     );
 
@@ -2496,7 +2496,7 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
 
     node.native_expire();
     assert!(
-        !node.pending_native.contains_key(&dest_addr),
+        !node.native_hold.holds(&dest_addr),
         "the tick must release a datagram whose destination's lookup timed out"
     );
 }
@@ -2532,13 +2532,13 @@ async fn native_datagrams_held_for_an_initiating_session_are_kept_and_released_a
         entry.last_activity()
     };
     assert!(
-        nodes[0].node.pending_native.contains_key(&node1_addr),
+        nodes[0].node.native_hold.holds(&node1_addr),
         "precondition: the send must be held"
     );
 
     nodes[0].node.native_expire();
     assert!(
-        nodes[0].node.pending_native.contains_key(&node1_addr),
+        nodes[0].node.native_hold.holds(&node1_addr),
         "a datagram must stay held while its destination's session is initiating"
     );
 
@@ -2558,7 +2558,7 @@ async fn native_datagrams_held_for_an_initiating_session_are_kept_and_released_a
 
     nodes[0].node.native_expire();
     assert!(
-        !nodes[0].node.pending_native.contains_key(&node1_addr),
+        !nodes[0].node.native_hold.holds(&node1_addr),
         "the tick must release a datagram whose destination's handshake timed out"
     );
 
@@ -2599,7 +2599,7 @@ async fn native_datagrams_held_for_the_limit_of_unreachable_destinations_no_long
         send_unknown(&mut nodes[0].node).await;
     }
     assert_eq!(
-        nodes[0].node.pending_native.len(),
+        nodes[0].node.native_hold.len(),
         cap,
         "precondition: node 0's native queue must hold the destination limit"
     );
@@ -2607,7 +2607,7 @@ async fn native_datagrams_held_for_the_limit_of_unreachable_destinations_no_long
     // Not asserted: a bloom false positive can leave a generated destination
     // with a pending lookup, which rightly keeps it held.
     nodes[0].node.native_expire();
-    let remaining = nodes[0].node.pending_native.len();
+    let remaining = nodes[0].node.native_hold.len();
 
     let flow = FlowKey {
         peer: node2_addr,

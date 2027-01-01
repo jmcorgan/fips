@@ -56,8 +56,8 @@ changing anything here.
   allocator, which draws from the host's entropy source, the hash
   map for keys a peer can choose, keyed from that source, the set of
   this node's interface prefixes, the latch that holds the log of a full
-  table to two lines, and the trait by which an owner adds to counters the
-  host keeps.
+  table to two lines, the trait by which an owner adds to counters the
+  host keeps, and what an owner is told of a send.
   Its own README describes it.
 - `tests/`: the unit tests of the files at this level, attached from
   each file by `#[path]`. Its own README describes it.

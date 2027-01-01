@@ -227,11 +227,11 @@ it holds the node to. In outline:
   least 90 s, whatever is configured), `nested_signal.rs` (no routing signal
   answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host packets
   held behind a lost route or a session in setup, their release, what is left
-  of it when a send fails, and their end with an idle session),
-  `held_native.rs` (what a flush of held native datagrams does when one of its
-  sends fails, and what one of the host's packets does when its event is dropped
-  while a send is out) and `native_mtu.rs` (the native API's payload bound against a
-  session's path MTU).
+  of it when a send fails, and their end with an idle session), `held_native.rs`
+  (what a flush of held native datagrams does when one of its sends fails or its
+  event is dropped while one is out, the last for the host's packets too, and
+  that a flush with nothing held allocates nothing) and `native_mtu.rs` (the
+  native API's payload bound against a session's path MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.

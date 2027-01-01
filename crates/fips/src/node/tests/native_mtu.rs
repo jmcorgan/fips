@@ -12,7 +12,6 @@ use super::spanning_tree::{
 };
 use super::*;
 use crate::native::registry::FlowKey;
-use crate::node::handlers::PendingNative;
 
 /// Hand packets between the nodes until two rounds in a row move none.
 async fn settle(nodes: &mut [TestNode]) {
@@ -143,17 +142,9 @@ async fn a_held_native_datagram_over_the_path_known_at_the_flush_is_dropped_and_
         .unwrap()
         .path_mtu
         .seed_source_mtu(1200);
-    let key = flow(b);
-    nodes[0].node.pending_native.entry(b).or_default().extend([
-        PendingNative {
-            key,
-            payload: vec![1; 1200],
-        },
-        PendingNative {
-            key,
-            payload: vec![2; 1000],
-        },
-    ]);
+    for payload in [vec![1; 1200], vec![2; 1000]] {
+        nodes[0].node.queue_pending_native_for_test(b, payload);
+    }
     let sent = nodes[0].node.metrics().native.sent_datagrams.get();
     let oversize = nodes[0].node.metrics().native.drop_oversize.get();
 
@@ -167,7 +158,7 @@ async fn a_held_native_datagram_over_the_path_known_at_the_flush_is_dropped_and_
         "the datagram over the path is dropped and counted"
     );
     assert_eq!(sent, 1, "only the datagram that fits the path is sent");
-    assert!(!nodes[0].node.pending_native.contains_key(&b));
+    assert!(!nodes[0].node.native_hold.holds(&b));
 
     cleanup_nodes(&mut nodes).await;
 }

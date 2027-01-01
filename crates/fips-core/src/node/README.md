@@ -13,8 +13,9 @@ machine moves into later.
 - `mod.rs`: declares the modules, all `#[doc(hidden)]`: a driver builds
   and feeds them, but their shape may still change, so they are outside
   the crate's semver promise.
-- `hold/`: `TunHold`, the owner of the IPv6 adapter's datagrams held while
-  a session opens or a route is looked up. Its own README describes it.
+- `hold/`: `TunHold` and `NativeHold`, the owners of the datagrams held while
+  a session opens or a route is looked up: the IPv6 adapter's and the native
+  applications'. Its own README describes them.
 - `identities/`: `IdentityCache`, the owner of the keys the node can name
   its destinations by, and of what the IPv6 adapter is told of them. Its
   own README describes it.

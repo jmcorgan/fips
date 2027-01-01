@@ -894,6 +894,8 @@ faults! {
     /// A tick observes every probe before it acts on any, so a probe does
     /// not see what the one stepped before it did.
     ProbesObservedFirst,
+    /// A flush of held native datagrams goes on past the send that failed.
+    NativeFlushGoesOn,
     /// The purge of an idle session answers the host's packets held for its
     /// destination, as the end of a lookup does.
     IdlePurgeAnswersHeld,

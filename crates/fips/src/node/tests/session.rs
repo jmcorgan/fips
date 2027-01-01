@@ -10740,7 +10740,7 @@ async fn outbound_traffic_behind_a_forged_half_open_session_sends_its_own_setup_
          its own behind a half-open session"
     );
     assert!(
-        !nodes[1].node.pending_native.contains_key(&owner_addr),
+        !nodes[1].node.native_hold.holds(&owner_addr),
         "the held native datagram must have been sent once the session established"
     );
     cleanup_nodes(&mut nodes).await;

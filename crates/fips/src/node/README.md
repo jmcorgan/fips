@@ -170,7 +170,8 @@ here bind to the host clock.
   `MetricsRegistry` holds the forwarding, discovery, tree, bloom,
   congestion, error, native and dataplane families as atomics, readable
   off the loop. An owner in the core counts in it through
-  `fips_core::utils::counts::Counts`, as the lookups do.
+  `fips_core::utils::counts::Counts`, as the lookups and the held native
+  datagrams do.
 - `reject.rs`: `RejectReason`, the typed reason every silent rejection
   records through `NodeStats::record_reject`, so operators see what is
   rejected in the counters rather than the logs.

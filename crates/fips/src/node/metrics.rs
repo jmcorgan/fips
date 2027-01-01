@@ -22,6 +22,7 @@ use crate::node::stats::{
     ForwardingStatsSnapshot, LookupStatsSnapshot, NativeStatsSnapshot, TreeStatsSnapshot,
 };
 use fips_core::cache::HintOutcome;
+use fips_core::node::hold::native::NativeCount;
 use fips_core::proto::lookup::LookupCount;
 use fips_core::utils::counts::Counts;
 
@@ -821,6 +822,17 @@ impl Counts<LookupCount> for MetricsRegistry {
             LookupCount::ResponseAccepted => lookup.resp_accepted.inc(),
             LookupCount::ResponseMtuBelowFloor => self.errors.lookup_resp_mtu_below_floor.inc(),
             LookupCount::Refused(why) => lookup.record_reject(why),
+        }
+    }
+}
+
+/// The native datagrams held for a session count here, those sent at once with
+/// them.
+impl Counts<NativeCount> for MetricsRegistry {
+    fn count(&self, what: NativeCount) {
+        match what {
+            NativeCount::Sent(bytes) => self.native.record_sent(bytes),
+            NativeCount::TooLong => self.native.drop_oversize.inc(),
         }
     }
 }

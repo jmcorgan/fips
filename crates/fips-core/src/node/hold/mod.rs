@@ -8,6 +8,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 
 use crate::identity::NodeAddr;
 
+pub mod native;
 pub mod tun;
 
 /// How much an owner here may hold.
@@ -28,7 +29,7 @@ impl HoldLimits {
 
     /// Put `last` behind what `queue` holds, dropping the oldest when it is
     /// full.
-    pub fn push<T>(&self, queue: &mut VecDeque<T>, last: T) {
+    fn push<T>(&self, queue: &mut VecDeque<T>, last: T) {
         if queue.len() >= self.per_dest {
             queue.pop_front();
         }

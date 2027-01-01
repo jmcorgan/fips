@@ -78,6 +78,13 @@ pub const OWNERS: &[Owner] = &[
     },
     Owner {
         dir: "node/hold",
+        file: "native.rs",
+        name: "NativeHold",
+        effects: Some("NativeEffect"),
+        fields: &[("queues", HELD)],
+    },
+    Owner {
+        dir: "node/hold",
         file: "tun.rs",
         name: "TunHold<I>",
         effects: None,
