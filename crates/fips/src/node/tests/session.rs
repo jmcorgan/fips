@@ -6042,10 +6042,20 @@ async fn test_a_session_ack_under_the_wrong_static_key_leaves_the_initiation_ali
     assert_eq!(setups.len(), 1, "node 0's SessionSetup must reach node 1");
     let forged = answer_in_flight_msg1(&nodes[0].node, &setup_msg1(&setups[0]), &stranger, true);
 
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
     nodes[0]
         .node
         .handle_session_payload(&node1_addr, &node1_addr, &forged, 1280, false)
         .await;
+    drop(guard);
+    assert_eq!(
+        session_lines(&logs),
+        [(
+            tracing::Level::DEBUG,
+            "Responder identity mismatch in SessionAck, keeping the initiation".to_string()
+        )],
+        "anyone can answer a first handshake so, and it is no warning"
+    );
 
     let entry = nodes[0]
         .node
@@ -6768,6 +6778,13 @@ fn rekey_setup(from: &Node, to: &Node, msg1: &[u8]) -> Vec<u8> {
     .encode()
 }
 
+/// The level and text of each line in `logs` that the session handlers wrote.
+fn session_lines(logs: &crate::testutil::LogCapture) -> Vec<(tracing::Level, String)> {
+    let lines = logs.records().into_iter();
+    let lines = lines.filter(|(_, target, _)| target.ends_with("node::handlers::session"));
+    lines.map(|(level, _, text)| (level, text)).collect()
+}
+
 /// Answer `msg1` as a rekey responder holding `responder`'s static key, and
 /// encode the msg2 as a SessionAck carrying `from`'s coordinates.
 ///
@@ -6812,10 +6829,21 @@ async fn test_a_rekey_ack_under_a_strangers_static_key_sends_no_msg3_installs_no
         "the originated-packets counter must be live on node 0"
     );
 
+    let (logs, guard) = crate::testutil::capture_logs_scoped();
     nodes[0]
         .node
         .handle_session_payload(&node1_addr, &node1_addr, &forged, 1280, false)
         .await;
+    drop(guard);
+    assert_eq!(
+        session_lines(&logs),
+        [(
+            tracing::Level::WARN,
+            "FSP rekey: responder static key differs from the established peer key, keeping the rekey"
+                .to_string()
+        )],
+        "the refusal of a rekey must be warned of, as what it is"
+    );
 
     assert_eq!(
         nodes[0].node.sessions.stats().ack_handshake_failed,
