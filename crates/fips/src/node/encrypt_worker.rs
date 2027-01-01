@@ -2282,7 +2282,7 @@ mod unix_tests {
     /// (`EncryptedHeader::parse`, `SessionDatagramRef::decode`)
     /// expect.
     ///
-    /// This test mirrors session.rs::try_send_session_data_pipelined
+    /// This test mirrors session/send.rs::try_send_session_data_pipelined
     /// (no coords, common established-session path), runs the worker's
     /// real seal + send via `flush_direct_batch_sync`, then decodes
     /// the resulting wire packet using only canonical decoders. Any
@@ -2327,7 +2327,7 @@ mod unix_tests {
             let fsp_flags: u8 = 0;
             let fsp_plaintext = b"pipelined-send wire-layout round-trip plaintext".to_vec();
 
-            // Encoder geometry mirrors session.rs::try_send_session_data_pipelined
+            // Encoder geometry mirrors session/send.rs::try_send_session_data_pipelined
             // (no coords, the typical established-session path).
             let link_plaintext_len =
                 SESSION_DATAGRAM_HEADER_SIZE + FSP_HEADER_SIZE + fsp_plaintext.len();

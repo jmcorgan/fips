@@ -17,7 +17,7 @@ use crate::node::reject::{
 /// FSP session statistics — receive-path silent-rejection counters.
 ///
 /// Covers the unknown-session and state-machine-mismatch rejection
-/// sites in `handlers/session.rs`. Each counter increments once per
+/// sites in `handlers/session/`. Each counter increments once per
 /// dropped inbound message; the WARN/DEBUG log line at the site is
 /// preserved alongside the counter bump for operator visibility.
 #[derive(Default)]

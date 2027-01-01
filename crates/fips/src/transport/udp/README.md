@@ -12,7 +12,7 @@ entry in `create_transports` (`crates/fips/src/node/mod.rs`) and drives it throu
 Parts of the node reach past the handle into this transport. Its
 off-task send paths take a clone of the socket (`async_socket()`) and
 resolve addresses through `resolve_for_off_task()`
-(`crates/fips/src/node/mod.rs`, `crates/fips/src/node/handlers/session.rs`,
+(`crates/fips/src/node/mod.rs`, `crates/fips/src/node/handlers/session/send.rs`,
 `crates/fips/src/node/dataplane/connected_udp.rs`); the node lifecycle hands a NAT
 traversal socket to `adopt_socket_async` (`crates/fips/src/node/lifecycle/mod.rs`);
 and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_intake.rs`).

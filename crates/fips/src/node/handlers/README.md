@@ -14,7 +14,7 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   handlers: `process_packet` sends msg1 and msg2 to `handshake.rs`,
   `dispatch_link_message` sends MMP reports, lookups and path messages
   here, and `handle_session_datagram` hands locally addressed datagrams to
-  `session.rs`. The loop's `tick` calls the periodic methods
+  `session/`. The loop's `tick` calls the periodic methods
   (`check_timeouts`, `drive_peer_timers`, `poll_link_rekeys`,
   `poll_session_rekeys`, `check_mmp_reports`, `check_link_heartbeats`,
   `check_pending_lookups`, `poll_probes`, `publish_mtu`,
@@ -62,19 +62,13 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   (`send_on_leg`) and the held link, and removes the peer as an operator
   disconnect does (`admin_removal`, in `../lifecycle/`).
   `handshake.rs` refuses a barred peer's msg1 and its own dial's msg2
-  (`refuse_barred`), and `session.rs` counts each held peer's readable and
+  (`refuse_barred`), and `session/` counts each held peer's readable and
   unreadable session frames on its entry (`note_session`).
-- `session.rs`: the end-to-end (FSP) layer: dispatch of locally delivered
-  session payloads by phase (SessionSetup, SessionAck, SessionMsg3, data,
-  and the CoordsRequired, PathBroken and MtuExceeded signals), session
-  admission (the table cap for every session, the half-open share for
-  received setups only), initiation,
-  sending data, the shim port (256) used by the IPv6 adapter, session
-  messages and CoordsWarmup, datagram routing, the routing hold and the
-  held TUN packets queued while a destination is looked up or while a
-  session that lost its route looks it up again, and the node's
-  clocks (`now_ms`, `session_now`, `interval_ms`, `settle_now`,
-  `leg_stamp`). Its inline `held_tests` module covers the hold logic.
+- `session/`: the end-to-end (FSP) layer, one file per subject (its own
+  `README.md`): the dispatch of locally delivered session payloads by phase and
+  the node's clocks, received data, the handshakes, reports, the routing
+  signals, admission, opening, sending, and the packets held while a session
+  opens. Every file logs under `fips::node::handlers::session`.
 - `rekey.rs`: the executors of the link and session rekey machines:
   `link_params` and `session_params` map the configuration onto the machines'
   parameters; `poll_link_rekeys` and `poll_session_rekeys` poll them on the
@@ -140,7 +134,7 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   as IPv6 fragments rather than refused. The destination's session is
   read once per datagram (`Toward`), and the path check and the send both
   judge by that reading; `sent_limit` is the payload limit an established
-  session sends at, which `dest_limit` in `session.rs` shares.
+  session sends at, which `dest_limit` in `session/hold.rs` shares.
 - `native.rs`: serves the native API registry from inside the loop, so the
   registry takes no lock. The logic is in `crate::native::link`; this file
   supplies only the clock.
@@ -168,8 +162,9 @@ re-exports `rekey::REKEY_HANDSHAKE`).
 The tests for these handlers are in `../tests/`, largely one file per
 subject (`handshake.rs`, `session.rs`, `lookup_echo.rs`, `discovery.rs`,
 `host_link.rs`, `probe.rs`, `path_*.rs`, `rekey_*.rs`, `roam_*.rs`,
-`heartbeat.rs`, `netmon.rs` and others). Three files still carry a small
-inline test module: `mmp.rs`, `session.rs` and `timeout.rs`.
+`heartbeat.rs`, `netmon.rs` and others), and those of `session/`'s own files
+in `session/tests/`. Two files still carry a small inline test module:
+`mmp.rs` and `timeout.rs`.
 
 ## Rules for this level
 

@@ -53,7 +53,7 @@ per-message behaviour the router hands off to lives in `../handlers/`,
    0x52 to 0x54.
 5. `handle_session_datagram` (`forwarding.rs`) warms the coordinate cache
    from plaintext session headers, resolves the next hop and carries out
-   the routing core's outcome: local delivery to `../handlers/session.rs`,
+   the routing core's outcome: local delivery to `../handlers/session/`,
    the hop-limit drop, the forward, or a routing error (CoordsRequired,
    PathBroken, MtuExceeded) paced by the per-peer budget
    (`../peer_budget.rs`).

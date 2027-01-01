@@ -49,7 +49,7 @@ here bind to the host clock.
   lookup, path or session handling, or forwarding.
 - **Outbound path.** A host packet arrives from the adapter or an
   app-owned TUN, is resolved through the identity cache, sealed by its
-  end-to-end session (`session/`, `handlers/session.rs`), routed
+  end-to-end session (`session/`, `handlers/session/`), routed
   (`find_next_hop`, the routing core), sealed again by the next hop's
   link and sent (`send_via` in `mod.rs`), by an encrypt worker when one
   is running.

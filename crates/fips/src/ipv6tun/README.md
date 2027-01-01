@@ -138,7 +138,7 @@ The node's side of the run-time seam is in `crates/fips/src/node`:
   each `Datagram` it sends. `runtime/adapter.rs` holds the node's end
   (`HostLink`) and the receivers (`DatagramRx`, `LearnedRx`) until
   `dataplane/rx_loop.rs` takes them to drain the adapter's datagrams and
-  learned keys (`Learned`). `handlers/session.rs` hands the adapter refusals
+  learned keys (`Learned`). `handlers/session/` hands the adapter refusals
   and deliveries (`Refusal`, `Deliver`), and `identities.rs` and
   `path_mtu.rs` push the keys the node knows and its path MTUs
   (`FromMesh::KnownKey`, `FromMesh::PathMtu`). The node names the remote end
@@ -153,7 +153,7 @@ The node's side of the run-time seam is in `crates/fips/src/node`:
   and stops the TUN and DNS children through them, the receive loop and the
   handlers drive them for each packet (`outbound`, `answer`, `deliver`),
   `dataplane/rx_loop.rs` and `lifecycle/supervisor.rs` take a child's exit
-  (`Exit`, `ExitRx`), and `handlers/session.rs` reads what became of a
+  (`Exit`, `ExitRx`), and `handlers/session/receive.rs` reads what became of a
   delivery (`Delivery`). The
   `Node` methods `tun_state`, `tun_name`, `tun_tx`, `enable_app_owned_tun`
   and `dns_local_addr` read or install through them, with the TUN types
@@ -179,7 +179,7 @@ function that holds no adapter state, so it adds no run-time crossing:
   it applies these where it decides, passing the datagram's key and its own
   address: `handlers/host_link.rs` calls `outbound::can_split` at its two
   refusal sites (the node-wide limit and an established session's path MTU),
-  and `handlers/session.rs` calls `outbound::split` in `send_tun_packet`,
+  and `handlers/session/hold.rs` calls `outbound::split` in `send_tun_packet`,
   which sends a datagram whole or as fragments or, when it is over the limit
   and cannot be split, refuses it as too big, and `outbound::reclamp` when
   it flushes the datagrams held for a new session. All three hold no adapter

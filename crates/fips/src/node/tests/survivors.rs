@@ -412,7 +412,7 @@ fn no_deployed_rekey_rule_of_either_layer_survives_in_the_shells_and_the_scan_fi
         root.join("peer"),
         node.join("session"),
         node.join("dataplane"),
-        handlers.join("session.rs"),
+        handlers.join("session"),
         handlers.join("rekey.rs"),
         handlers.join("handshake.rs"),
     ];
@@ -439,7 +439,7 @@ fn no_deployed_rekey_rule_of_either_layer_survives_in_the_shells_and_the_scan_fi
     // executor of both layers' outputs.
     for want in [
         "node/session/mod.rs",
-        "node/handlers/session.rs",
+        "node/handlers/session/mod.rs",
         "node/handlers/rekey.rs",
         "node/handlers/handshake.rs",
         "node/dataplane/encrypted.rs",
