@@ -947,3 +947,6 @@ RetriesPlannedFirst	pass	fips-mesh	node::tests::lookup_sends::a_retry_whose_seco
 UnaskedLookupKept	red	fips-mesh	node::tests::lookup_sends::a_lookup_that_asked_nobody_does_not_hold_back_the_next_one
 UnaskedLookupKept	red	fips-mesh	node::tests::lookup_sends::a_lookup_that_asked_nobody_starts_the_targets_back_off
 UnaskedLookupKept	red	fips-core	proto::lookup::tests::owner::a_lookup_with_nobody_to_ask_ends_as_a_failure_at_once
+ProbesObservedFirst	red	fips-mesh	node::tests::probe::a_probe_sees_the_session_another_probe_opened_earlier_in_the_same_tick
+ProbesObservedFirst	red	fips-mesh	node::probes::tests::a_tick_observes_each_probe_in_flight_by_itself_and_forgets_the_ones_long_over
+ProbesObservedFirst	pass	fips-mesh	node::tests::probe::a_probe_of_an_unknown_target_looks_it_up_and_opens_a_session_over_the_answer

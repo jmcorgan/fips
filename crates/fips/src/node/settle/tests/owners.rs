@@ -1,12 +1,26 @@
-//! That every part of the node which asks for effects through the work queue
-//! (`crates/fips/src/node/work.rs`) is held to deciding. Such a part, an owner,
-//! is told what happened and returns what is to be done. What it may not do, and
-//! how that is found, is `fips_core::scan`, whose `OWNERS` lists the owners of
-//! `fips-core`, which that crate's own tests scan. fips-mesh has none of its own.
+//! The scan that keeps an owner to deciding. An owner is a part of the node
+//! that is told what happened and returns what is to be done, for the work
+//! queue (`crates/fips/src/node/work.rs`) to have carried out. What it may not
+//! do, and how that is found, is `fips_core::scan`.
 
 use crate::node::tests::survivors::{label, sources};
-use fips_core::scan::tokens;
+use crate::testutil::with_lf;
+use fips_core::scan::{assert_decides, tokens};
 use std::path::Path;
+
+/// Each owner of this crate: its file, as `label` names it below `src/`, its
+/// type and that of its effects. Those of `fips-core` are `fips_core::scan`'s
+/// `OWNERS`, which its own tests scan.
+const OWNERS: &[(&str, &str, &str)] = &[("node/probes.rs", "Probes", "ProbeEffect")];
+
+#[test]
+fn an_owner_only_decides_and_the_scan_finds_a_planted_line_of_each_kind() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (file, name, _) in OWNERS {
+        let source = std::fs::read_to_string(root.join(file)).expect("the owner's source reads");
+        assert_decides(file, &with_lf(&source), name);
+    }
+}
 
 /// The type that each variant of `NodeEffect` in `source` holds: what the queue
 /// can be asked to carry.
@@ -45,15 +59,15 @@ fn every_part_of_the_node_with_effects_is_held_to_the_rules_of_an_owner() {
             asking.push(label(&src, &path));
         }
     }
-    assert_eq!(
-        asking,
-        ["node/effects.rs"],
-        "defect: an owner the scan does not read"
-    );
+    asking.sort();
+    let mut listed: Vec<&str> = OWNERS.iter().map(|(file, ..)| *file).collect();
+    listed.push("node/effects.rs");
+    listed.sort_unstable();
+    assert_eq!(asking, listed, "defect: an owner the scan does not read");
 
     let joined = std::fs::read_to_string(src.join("node/effects.rs")).expect("the source reads");
-    let owners = fips_core::scan::OWNERS.iter();
-    let mut scanned: Vec<&str> = owners.map(|owner| owner.effects).collect();
+    let mut scanned: Vec<&str> = OWNERS.iter().map(|(.., effects)| *effects).collect();
+    scanned.extend(fips_core::scan::OWNERS.iter().map(|owner| owner.effects));
     scanned.sort_unstable();
     let mut effects = carried(&joined);
     effects.sort();

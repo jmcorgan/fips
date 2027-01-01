@@ -11,7 +11,7 @@
 //! mesh, and the `rtt: ok` path stays unexercised here.
 
 use super::*;
-use crate::proto::probe::StageVerdict;
+use crate::proto::probe::{MAX_CONCURRENT_PROBES, StageVerdict};
 use spanning_tree::{
     TestNode, cleanup_nodes, populate_all_coord_caches, process_available_packets, run_tree_test,
     verify_tree_convergence,
@@ -114,6 +114,57 @@ async fn a_probe_is_stepped_at_admission_rather_than_waiting_for_the_next_tick()
         snap.session
     );
 
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A probe past the limit is refused by an error of its own, and leaves no
+/// trace of its target.
+#[tokio::test]
+async fn a_probe_past_the_limit_is_refused_and_its_target_stays_unknown() {
+    let mut node = make_node();
+    for _ in 0..MAX_CONCURRENT_PROBES {
+        let npub = Identity::generate().npub();
+        node.api_probe_start(&npub).await.expect("room for a probe");
+    }
+    let target = Identity::generate();
+
+    let refused = node.api_probe_start(&target.npub()).await;
+
+    assert_eq!(refused, Err("too many probes in flight".to_string()));
+    assert!(!node.has_cached_identity(target.node_addr()));
+    assert_eq!(node.names.known(target.node_addr()), None);
+}
+
+/// The target must be sent the coordinates once the session is up: the round
+/// trip the probe then waits for is measured on what they start.
+#[tokio::test]
+async fn a_probe_sends_its_target_the_coordinates_once_the_session_is_up() {
+    let mut nodes = two_peered_nodes().await;
+    crate::time::freeze();
+    let prober = *nodes[0].node.node_addr();
+    let (logs, _guard) = crate::testutil::capture_logs_scoped();
+    let arrived = |nodes: &[TestNode]| {
+        let from = nodes[1].node.peer_display_name(&prober);
+        let lines = logs.lines_with("CoordsWarmup received");
+        let field = |line: &String| crate::testutil::log_field(line, "src") == Some(from.as_str());
+        lines.into_iter().filter(field).count()
+    };
+    let id = start_probe(&mut nodes, 1).await;
+    while process_available_packets(&mut nodes).await > 0 {}
+    let warmups = |nodes: &[TestNode]| {
+        let job = nodes[0].node.probe_job(id).unwrap();
+        job.probe().snapshot().warmups_sent
+    };
+    assert_eq!(warmups(&nodes), 0, "precondition");
+    let before = arrived(&nodes);
+
+    for _ in 0..3 {
+        nodes[0].node.poll_probes().await;
+    }
+    while process_available_packets(&mut nodes).await > 0 {}
+
+    assert_eq!(warmups(&nodes), 1, "precondition: asked for once");
+    assert_eq!(arrived(&nodes), before + 1, "defect: not sent");
     cleanup_nodes(&mut nodes).await;
 }
 

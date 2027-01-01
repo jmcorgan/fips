@@ -1,7 +1,7 @@
 //! The census of the node's state, and the scan that keeps a peer's record
 //! closed.
 //!
-//! Every field of `Node`, of the supervisor, of the names, of
+//! Every field of `Node`, of the probes, of the supervisor, of the names, of
 //! the path driver, and of the runtime and its parts is listed here with what
 //! holds it: one of this module's per-peer map wrappers, the facets of the
 //! transition table whose rows it holds, or an exemption with its reason. The
@@ -153,6 +153,13 @@ const NODE: &[(&str, Held)] = &[
             "working memory a rekey machine opens one frame into; it means nothing between calls",
         ),
     ),
+];
+
+/// Every field of the node's probes, with what holds it.
+const PROBES: &[(&str, Held)] = &[
+    ("jobs", Exempt(BY_DEST)),
+    ("claims", Exempt(BY_DEST)),
+    ("next_id", Exempt("an allocator's next value")),
 ];
 
 /// Every field of the lifecycle supervisor, with what holds it.
@@ -330,6 +337,7 @@ const SETTERS: &[&str] = &[
 static NODE_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../mod.rs")));
 static SUPERVISOR_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../lifecycle/supervisor.rs")));
+static PROBES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../probes.rs")));
 static NAMES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../names.rs")));
 static PATH_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../handlers/path.rs")));
@@ -492,7 +500,8 @@ fn every_path_driver_field_has_an_owner() {
 
 #[test]
 fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_planted_one() {
-    let parts: [(&str, &str, List); 12] = [
+    let parts: [(&str, &str, List); 13] = [
+        (&PROBES_SOURCE, "Probes", PROBES),
         (&SUPERVISOR_SOURCE, "Supervisor", SUPERVISOR),
         (&NAMES_SOURCE, "Names", NAMES),
         (&RUNTIME_SOURCE, "Runtime", RUNTIME),
@@ -556,6 +565,7 @@ fn an_owner_in_the_core_and_the_field_that_holds_it_name_the_same_facets() {
 #[test]
 fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
     for (outer, field, inner) in [
+        (("Node", NODE), "probes", ("Probes", PROBES)),
         (("Node", NODE), "supervisor", ("Supervisor", SUPERVISOR)),
         (("Node", NODE), "names", ("Names", NAMES)),
         (("Node", NODE), "paths", ("PathDriver", PATH_DRIVER)),
@@ -605,6 +615,7 @@ fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
 fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_table() {
     for (field, held) in NODE
         .iter()
+        .chain(PROBES)
         .chain(SUPERVISOR)
         .chain(NAMES)
         .chain(PATH_DRIVER)

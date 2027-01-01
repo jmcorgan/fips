@@ -11,12 +11,13 @@ library tests (`cargo test --lib`, or nextest), named
 Unit tests of a single node module live beside that module instead (for
 example `../settle/tests/`, `../peering/tests/`, `../dataplane/tests/`,
 `../netmon/tests.rs` and
-`../session/tests.rs`). Six files here are not node-level tests but unit
+`../session/tests.rs`). Seven files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
 `../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`),
 `effects.rs` (from `../effects.rs`), `names.rs` (from `../names.rs`),
-`reloadable.rs` (from `../reloadable.rs`) and `work.rs` (from `../work.rs`).
+`probes.rs` (from `../probes.rs`), `reloadable.rs` (from `../reloadable.rs`) and
+`work.rs` (from `../work.rs`).
 
 ## How the tests run
 

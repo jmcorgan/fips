@@ -891,6 +891,9 @@ faults! {
     /// sent, and is not counted as a failure, so the next lookup for its
     /// target is taken for a repeat of it.
     UnaskedLookupKept,
+    /// A tick observes every probe before it acts on any, so a probe does
+    /// not see what the one stepped before it did.
+    ProbesObservedFirst,
 }
 
 impl Fault {

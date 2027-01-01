@@ -6,7 +6,7 @@ layers' rekey executors, MMP, lookups, the path machines' executor and
 operator view, the IPv6 adapter link, the native API, probes, redials,
 timeouts and the reaction to a network change. The module is
 `node::handlers`, private to `node` (`mod handlers;` in `../mod.rs`, which
-re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
+re-exports `rekey::REKEY_HANDSHAKE`).
 
 ## How this level relates to the others
 
@@ -25,8 +25,8 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   rekey machines (`fips_core::proto::rekey`), the link path machine
   (`fips_core::proto::path`), the settlement core
   (`fips_core::proto::settle` through `../settle/`), the lookups
-  (`fips_core::proto::lookup::Lookups`), the probe core
-  (`fips_core::proto::probe`; fips-mesh names both cores through
+  (`fips_core::proto::lookup::Lookups`), the probes (`../probes.rs`, on
+  `fips_core::proto::probe`; fips-mesh names both cores through
   `crate::proto`, its re-export of `fips_core::proto`) and the native
   registry (`crate::native::link`) decide; the files here read the clocks
   and the node's state, step those machines, and carry out the outputs they
@@ -151,8 +151,12 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   stops one roaming peer from driving every other peer's socket teardown.
 - `probe.rs`: the `probe` diagnostic as a daemon-side job driven on the
   tick with start, poll and cancel control calls, because it outlasts one
-  control round trip. The decisions are in `fips_core::proto::probe`; the job
-  carries its own deadline, so it cleans itself up when the client goes.
+  control round trip. The decisions are in `../probes.rs`; a job carries its
+  own deadline, so it cleans itself up when the client goes. `api_probe_start`,
+  `api_probe_cancel` and `poll_probes` hand it the event and run what it asks for
+  through the work queue. `carry_probe` carries each effect out: it reads what a
+  probe goes by (`see_for_probe`), starts a lookup, opens, warms up or closes a
+  session, and logs.
 - `timeout.rs`: the stale handshake sweep (`check_timeouts`,
   `cleanup_stale_connection`), the handshake legs' deadlines and msg1
   resends (`drive_peer_timers`), the drop of adopted NAT traversal
@@ -170,9 +174,10 @@ inline test module: `mmp.rs`, `session.rs` and `timeout.rs`.
 ## Rules for this level
 
 - A handler carries out decisions; it does not make one a core or an owner
-  already makes. Changing what a rekey, path, settlement or probe decision is
-  means changing the core in `crates/fips-core/src/proto/`, and a lookup
-  decision its `lookup/`, not adding a branch here.
+  already makes. Changing what a rekey, path or settlement decision is means
+  changing the core in `crates/fips-core/src/proto/`, a lookup decision its
+  `lookup/`, and a probe decision `../probes.rs` or the core's `probe/`, not
+  adding a branch here.
 - Per-peer map writes go through the named writers in `../settle/`, and
   node entry points that can change those maps end with `audit_live`.
 - Handshake leg timeouts and resends run on the monotonic interval clock

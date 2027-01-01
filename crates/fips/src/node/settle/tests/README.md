@@ -18,8 +18,8 @@ tests.
   `../table.rs` denies wildcard arms and holds none, with `wildcard_arms` and
   `denies_wildcards` for another file that does the same. It is a child module
   of `../table.rs`, declared there with `#[path]`, as `node::settle::table::tests`.
-- `census.rs`: every field of `Node`, of the supervisor, of its names, of the
-  path driver, and of the node's runtime and its parts, each with
+- `census.rs`: every field of `Node`, of its probes, of the supervisor, of its
+  names, of the path driver, and of the node's runtime and its parts, each with
   what holds it (a map wrapper of this module, the facets of the table whose
   rows it holds, or an exemption with its reason), read against the structs'
   source; that every facet has a field and every map wrapper is the table's;
@@ -69,10 +69,13 @@ tests.
   routine of `../exec/remove.rs`, by a scan of the node's code outside its
   tests for a peer taken out of the peer map, with its one exemption and a
   planted line.
-- `owners.rs`: that every kind of effect the node's work queue (`../../work.rs`)
-  takes is that of an owner, a part of the node that only decides and asks for
-  the rest through the queue. The owners are `fips-core`'s, whose tests scan
-  them by `fips_core::scan` for what an owner may not do.
+- `owners.rs`: that an owner, a part of the node that only decides and asks for
+  the rest through the work queue (`../../work.rs`), has no `async` code, clock
+  read, channel, log line or use of `Node`, and that its fields are private; and
+  that every module with effects of its own is on its list of owners, and every
+  kind of effect the node's queue takes on that list or on `fips-core`'s, whose
+  owners that crate's tests scan. The scan is `fips_core::scan`'s; it goes by
+  names and finds a planted line of each kind.
 - `scans.rs`: that no code of fips-mesh outside its tests builds,
   renews or closes a link's rekey or path machine but through the
   settlement core's join, with each exemption's reason and a check that
@@ -105,9 +108,9 @@ by line, so a CRLF checkout reads as an LF one.
 
 ## Rules for this level
 
-- A new field of `Node`, of the supervisor, of its names, of the path driver,
-  or of the runtime or a part of it takes a line in `census.rs` in the same
-  change, and a new part a list; a new field of an owner in `fips-core`,
+- A new field of `Node`, of its probes, of the supervisor, of its names, of the
+  path driver, or of the runtime or a part of it takes a line in `census.rs` in
+  the same change, and a new part a list; a new field of an owner in `fips-core`,
   such as the lookups, takes one in `fips_core::scan::OWNERS`. A new exemption
   states why no change to a held peer writes the field.
 - A test that builds a state no writer builds goes through `raw` and marks the

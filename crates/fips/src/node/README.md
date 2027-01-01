@@ -15,7 +15,8 @@ fips-mesh brings in as `crate::proto` for its own use; fips-mesh has no
 proto module of its own, and a library user names those types by
 their `fips_core::proto` path. An owner is a part of the node that holds its
 state and decides by it, and does no I/O either: `Lookups`, for the lookups, is
-the core's (`fips_core::proto::lookup`). The code here reads clocks and sockets,
+the core's (`fips_core::proto::lookup`), and `Probes` is here (`probes.rs`),
+deciding with the core's stage machine. The code here reads clocks and sockets,
 keeps the node's state, steps those cores and carries out what they return. What
 the node holds about one peer is `crate::peer` (`../peer/`).
 `crates/fips-core/src/node/` is the core crate's counterpart, holding only the rate
@@ -95,9 +96,21 @@ here bind to the host clock.
   transport and task handles out of an effect; its doc names what the bound lets
   through. Its tests are `tests/work.rs`.
 - `effects.rs`: `NodeEffect`, every effect an owner asks the node for, `Asker`,
-  the owner its answer goes back to, and the node as the queue's `Shell`, which
-  passes each on to the handler file that carries it out. The core's `LookupEffect` and `LookupStep` have their names on the host's
+  the owner its answer goes back to, `Answer`, what came of it, and the node as
+  the queue's `Shell`, which passes each on to the handler file that carries it
+  out. The core's `LookupEffect` and `LookupStep` have their names on the host's
   clock here. Its test is `tests/effects.rs`.
+- `probes.rs`: `Probes`, the owner of the `probe` diagnostic's jobs and of the
+  claims that let one probe at a time open a session to a target. As with the
+  lookups, the fields are private and it only decides, on the stage machine of
+  `fips_core::proto::probe`: it is told what came of what it asked for
+  (`ProbeAnswer`, with what the shell read of the node as `Seen`), and returns
+  `ProbeEffect`s. It refuses a probe past the limit on those in flight, and
+  decides whose session a probe may remove. A job stays in it
+  while its effects are carried out, so one whose event is dropped goes on at
+  the next tick. `handlers/probe.rs` calls it and carries the effects out; the
+  control socket's report reads a job (`ProbeJob`). Its tests are
+  `tests/probes.rs`.
 - `names.rs`: `Names`, what the node calls the others: the host map and the
   display name each peer was given (its alias or short npub). A name shown is
   the host map's first; the periodic metrics lines and a removed peer's metrics
@@ -208,8 +221,9 @@ Each has its own README.
 - Decisions belong to the cores. A new rule about when to rekey, which
   path to use, how to settle a crossing or where to route goes in the
   core, and the shell here carries out its outputs. One about a lookup goes in
-  its owner, `fips_core::proto::lookup::Lookups`, never in the handler that
-  carries out what it asks for.
+  its owner, `fips_core::proto::lookup::Lookups`, and one about a probe in
+  `probes.rs` or the stage machine under it, never in the handler that carries
+  out what it asks for.
 - Timers that must not move with a system clock step (handshake legs,
   the peering retry schedule, held LAN candidates, the link rekey
   machines) read a monotonic clock; check which clock a timer reads before

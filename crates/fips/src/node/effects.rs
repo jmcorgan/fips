@@ -6,6 +6,7 @@
 //! beside the events they come from. Here each is only passed on.
 
 use super::Node;
+use super::probes::{ProbeAnswer, ProbeEffect};
 use super::work::{Effect, Shell, Work};
 use crate::proto::lookup;
 use crate::time::HostInstant;
@@ -20,6 +21,8 @@ pub(in crate::node) type LookupStep = lookup::LookupStep<HostInstant>;
 pub(in crate::node) enum NodeEffect {
     /// The lookups', carried out in `handlers/lookup.rs`.
     Lookup(LookupEffect),
+    /// The probes', carried out in `handlers/probe.rs`.
+    Probe(ProbeEffect),
 }
 
 /// The owner that asked, with what it goes on by.
@@ -28,6 +31,16 @@ pub(in crate::node) enum Asker {
     /// The lookups, with the step to go on with. They decide nothing by the
     /// answer to any other effect, a send that failed included.
     Lookup(Option<LookupStep>),
+    /// The probes.
+    Probe(ProbeEffect),
+}
+
+/// What came of an effect.
+pub(in crate::node) enum Answer {
+    /// It is done, which is all its owner goes by.
+    Done,
+    /// What the probes asked for came to this.
+    Probe(ProbeAnswer),
 }
 
 impl Effect for NodeEffect {
@@ -37,29 +50,37 @@ impl Effect for NodeEffect {
         match self {
             Self::Lookup(LookupEffect::Step(step)) => Asker::Lookup(Some(*step)),
             Self::Lookup(_) => Asker::Lookup(None),
+            Self::Probe(effect) => Asker::Probe(effect.asker()),
         }
     }
 }
 
 impl Shell for Node {
     type Effect = NodeEffect;
-    /// That it is done. No owner decides by more.
-    type Answer = ();
+    type Answer = Answer;
 
     fn work(&mut self) -> &mut Work<NodeEffect> {
         &mut self.work
     }
 
-    async fn carry_out(&mut self, effect: NodeEffect) {
+    async fn carry_out(&mut self, effect: NodeEffect) -> Answer {
         match effect {
-            NodeEffect::Lookup(effect) => self.carry_lookup(effect).await,
+            NodeEffect::Lookup(effect) => {
+                self.carry_lookup(effect).await;
+                Answer::Done
+            }
+            NodeEffect::Probe(effect) => Answer::Probe(self.carry_probe(effect).await),
         }
     }
 
-    fn answered(&mut self, asker: Asker, (): ()) -> Vec<NodeEffect> {
-        match asker {
-            Asker::Lookup(None) => Vec::new(),
-            Asker::Lookup(Some(step)) => self.step_lookup(step),
+    fn answered(&mut self, asker: Asker, answer: Answer) -> Vec<NodeEffect> {
+        match (asker, answer) {
+            (Asker::Lookup(None), Answer::Done) => Vec::new(),
+            (Asker::Lookup(Some(step)), Answer::Done) => self.step_lookup(step),
+            (Asker::Probe(asked), Answer::Probe(answer)) => self.answer_probe(asked, answer),
+            (Asker::Lookup(_), Answer::Probe(_)) | (Asker::Probe(_), Answer::Done) => {
+                unreachable!("carrying an effect out answers in its owner's kind")
+            }
         }
     }
 }

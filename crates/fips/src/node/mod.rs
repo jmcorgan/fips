@@ -31,14 +31,15 @@ pub use netmon::NetmonTrigger;
 pub(crate) mod path_mtu;
 mod peer_budget;
 mod peering;
+mod probes;
 mod rate_limit;
 pub(crate) mod reject;
 mod reloadable;
 mod runtime;
 pub(crate) mod session;
 pub(crate) mod settle;
-pub(crate) use handlers::probe::ProbeJob;
 pub(crate) use handlers::rekey::REKEY_HANDSHAKE;
+pub(crate) use probes::ProbeJob;
 
 pub(crate) mod stats;
 pub(crate) mod stats_history;
@@ -575,9 +576,9 @@ pub struct Node {
     lookups: Lookups<crate::time::HostInstant>,
 
     // === Diagnostics ===
-    /// In-flight `probe` jobs plus their per-target ownership claims. Driven
-    /// once per tick by `poll_probes`; see `node::handlers::probe`.
-    probes: handlers::probe::ProbeRegistry,
+    /// The `probe` diagnostic's jobs, and which of them may open a session to
+    /// its target. Stepped once per tick by `poll_probes`.
+    probes: probes::Probes,
 
     // === Counters ===
     /// Next link ID to allocate.
@@ -986,7 +987,7 @@ impl Node {
                 handlers::session::PATH_MTU_RELEASE_MIN_INTERVAL.as_millis() as u64,
             ),
             broken_quorum: LinkQuorum::new(),
-            probes: handlers::probe::ProbeRegistry::new(),
+            probes: probes::Probes::new(),
             lookups,
             peering: peering::reconcile::Peering::new(),
             last_parent_reeval: None,
