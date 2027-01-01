@@ -1080,8 +1080,8 @@ async fn a_tcp_candidate_is_connected_probed_and_its_connection_closed_with_its_
     );
 
     // The path tick that finds the connection open probes q over it. The
-    // loop reads only the probe count: `connection_state` would move a
-    // finished connect into the pool itself, ahead of the node's tick.
+    // loop reads only the probe count, and leaves it to the node's own tick
+    // to ask how the connection stands.
     let probes = |nodes: &[TestNode]| {
         let paths = nodes[0]
             .node
