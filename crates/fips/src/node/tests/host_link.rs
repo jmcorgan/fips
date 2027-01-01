@@ -12,7 +12,7 @@ use super::spanning_tree::{
 };
 use super::*;
 use crate::ipv6tun::icmp::{effective_ipv6_mtu, mss_ceiling};
-use crate::ipv6tun::link::{PeerKey, any_key};
+use crate::ipv6tun::link::{FromMesh, PeerKey, any_key};
 use crate::node::path_mtu::{PathMtuEntry, payload_limit};
 use crate::node::session::session_at;
 use crate::proto::stp::TreeCoordinate;
@@ -596,6 +596,54 @@ async fn the_adapter_key_map_follows_the_identity_cache_through_registration_and
         adapter_keys(&mut node),
         cached_keys(&node),
         "after the session ended"
+    );
+}
+
+/// Everything the adapter is told, in order: at the attach who the node is, its
+/// limits, its keys and the end of the replay, and from then on each key and
+/// limit as the node learns or releases it.
+#[tokio::test]
+async fn the_adapter_hears_the_replay_and_then_each_change_in_the_order_it_happens() {
+    let mut node = make_node_with(identity_config(1));
+    let [first, second] = [0; 2].map(|_| Identity::generate());
+    let [one, two] = [&first, &second].map(|id| PeerKey::from_xonly(&id.pubkey()));
+    node.register_identity(*first.node_addr(), first.pubkey_full());
+    node.path_mtu_lookup
+        .insert(one.address(), one, PathMtuEntry::held(1200));
+
+    node.attach_host();
+    // The cache holds one key: a later one takes its place.
+    crate::time::step_wall(5);
+    node.register_identity(*second.node_addr(), second.pubkey_full());
+    node.path_mtu_lookup
+        .insert(two.address(), two, PathMtuEntry::held(1100));
+    node.path_mtu_lookup_release(first.node_addr());
+    node.sweep_identities();
+    node.runtime.adapter.ipv6tun_mut().settle();
+
+    let limit = |peer, mtu: Option<u16>| FromMesh::PathMtu {
+        peer,
+        payload_limit: mtu.map(payload_limit),
+    };
+    assert_eq!(
+        node.runtime.adapter.ipv6tun().heard,
+        [
+            FromMesh::Attached {
+                node: PeerKey::from_xonly(&node.identity().pubkey()),
+                payload_limit: payload_limit(node.transport_mtu()),
+            },
+            limit(one, Some(1200)),
+            FromMesh::KnownKey { peer: one },
+            FromMesh::Synced,
+            FromMesh::KnownKey { peer: two },
+            limit(two, Some(1100)),
+            limit(one, None),
+            FromMesh::ForgotKey {
+                peer: one,
+                learned: 0
+            },
+        ],
+        "defect: what the adapter is told, and in what order"
     );
 }
 

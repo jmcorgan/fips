@@ -777,6 +777,131 @@ async fn session_data_the_encrypt_worker_sends_counts_once_in_the_udp_transport_
     }
 }
 
+/// What sending `len` bytes of session data left behind at a node whose
+/// encrypt pool takes no job.
+#[cfg(unix)]
+struct Refused {
+    /// What the caller was told.
+    sent: Result<(), NodeError>,
+    /// The datagram the peer got, if any.
+    arrived: Option<usize>,
+    /// Session counters spent.
+    spent: u64,
+    /// Data messages and their bytes booked on the session.
+    booked: (u64, u64),
+    /// Messages booked in the session's MMP sender state.
+    measured: u64,
+    /// Counters recorded as spent on nothing sent.
+    unsent: Vec<crate::node::unsent::Unsent>,
+}
+
+/// Send session data of the length `len` gives to the peer of a node whose one
+/// encrypt worker failed to start, so the job comes back to be sent in line.
+#[cfg(unix)]
+async fn send_a_job_no_worker_takes(len: impl Fn(&Node) -> usize) -> Refused {
+    use crate::node::encrypt_worker::EncryptWorkerPool;
+    use crate::node::session::SessionEntry;
+    use crate::node::worker_set::TestWorker;
+
+    let (mut node, peer, _, remote) = peer_behind_the_encrypt_workers().await;
+    node.runtime
+        .pools
+        .set_encrypt(Some(EncryptWorkerPool::for_test(vec![
+            TestWorker::FailSpawn,
+        ])));
+    let session = super::session::make_noise_session(node.identity(), &Identity::generate());
+    let at = crate::node::session::session_at(1_000);
+    let mut entry = SessionEntry::keyed(peer, session, at, true);
+    entry.init_mmp(&node.config().node.session_mmp);
+    node.sessions.insert(peer, entry);
+    let counter = |node: &Node| node.get_session(&peer).expect("the session").send_counter();
+    let before = counter(&node);
+    let payload = vec![1; len(&node)];
+
+    let sent = node.send_session_data(&peer, 0, 0, &payload).await;
+
+    remote
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut buf = [0; 4096];
+    let arrived = remote.recv_from(&mut buf).ok().map(|(len, _)| len);
+    let entry = node.get_session(&peer).expect("the session");
+    let traffic = entry.traffic_counters();
+    let measured = entry
+        .mmp()
+        .expect("measured")
+        .sender
+        .cumulative_packets_sent();
+    let refused = Refused {
+        sent,
+        arrived,
+        spent: counter(&node) - before,
+        booked: (traffic.0, traffic.2),
+        measured,
+        unsent: node.runtime.unsent.take(),
+    };
+    for (_, transport) in node.runtime.transports.iter_mut() {
+        transport.stop().await.ok();
+    }
+    refused
+}
+
+/// A job no worker takes is sent in line on the counters it was sealed for: it
+/// is not sealed again, and what was booked for the worker stays booked once.
+#[cfg(unix)]
+#[tokio::test]
+async fn session_data_no_worker_takes_is_sent_in_line_on_its_own_counters_and_booked_once() {
+    let refused = send_a_job_no_worker_takes(|_| 10).await;
+    assert!(refused.sent.is_ok());
+    assert!(refused.arrived.is_some(), "defect: the peer gets it");
+    assert_eq!(refused.spent, 1, "defect: one session counter");
+    assert_eq!(
+        (refused.booked, refused.measured),
+        ((1, 10), 1),
+        "defect: booked once"
+    );
+    assert_eq!(
+        refused.unsent.len(),
+        0,
+        "defect: no counter is recorded unsent, got {:?}",
+        refused.unsent
+    );
+}
+
+/// When the transport then refuses it, both counters it was sealed for are
+/// recorded as sent on nothing, and the caller is told nothing: it was told the
+/// data had gone when the job was handed over.
+#[cfg(unix)]
+#[tokio::test]
+async fn session_data_no_worker_takes_and_the_transport_refuses_records_both_counters_and_reports_no_error()
+ {
+    use crate::node::unsent::Unsent;
+
+    let refused = send_a_job_no_worker_takes(|node| usize::from(node.transport_mtu())).await;
+    assert_eq!(
+        refused.arrived, None,
+        "precondition: the transport refuses the size"
+    );
+    assert!(
+        refused.sent.is_ok(),
+        "defect: the caller sees no error, got {:?}",
+        refused.sent
+    );
+    assert!(
+        matches!(
+            refused.unsent[..],
+            [Unsent::Link { .. }, Unsent::Session { .. }]
+        ),
+        "defect: the link's counter and the session's are recorded unsent, got {:?}",
+        refused.unsent
+    );
+    assert_eq!(
+        (refused.spent, refused.booked.0, refused.measured),
+        (1, 1, 1),
+        "defect: it stays booked"
+    );
+}
+
 /// A UDP transport bound to an interface (`udp.interface`) must bind the
 /// connected socket the node opens for each of its peers to the same
 /// interface, or that peer's traffic routes by the kernel's table and can

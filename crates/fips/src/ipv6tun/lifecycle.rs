@@ -193,6 +193,9 @@ pub(crate) struct Handles {
     /// run of datagrams from one peer names its source without a lookup
     /// each.
     last: Option<(PeerKey, [u8; 16])>,
+    /// Every message from the node taken off a held link, in order.
+    #[cfg(test)]
+    pub(crate) heard: Vec<FromMesh>,
 }
 
 impl Handles {
@@ -243,6 +246,8 @@ impl Handles {
             exit_tx: None,
             settings,
             last: None,
+            #[cfg(test)]
+            heard: Vec::new(),
         }
     }
 
@@ -496,7 +501,10 @@ impl Handles {
 
     /// The next message already queued on the held link, if any.
     fn next_queued(&mut self) -> Option<FromMesh> {
-        self.link.as_mut()?.from_mesh.try_recv().ok()
+        let message = self.link.as_mut()?.from_mesh.try_recv().ok()?;
+        #[cfg(test)]
+        self.heard.push(message.clone());
+        Some(message)
     }
 
     /// Start the task that applies the node's messages from now on, unless

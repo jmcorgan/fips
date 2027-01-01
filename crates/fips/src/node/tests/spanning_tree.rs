@@ -123,6 +123,31 @@ pub(super) fn loopback_tap(
     (addr, rx)
 }
 
+/// What the registry holds for one address: the transport the packets sent
+/// there are stamped with, and where they go.
+pub(super) type Inbox = (
+    TransportId,
+    tokio::sync::mpsc::UnboundedSender<ReceivedPacket>,
+);
+
+/// Take `addr` out of the registry, so a send to it fails, as one to a host
+/// that is gone does. [`plug`] puts it back.
+pub(super) fn unplug(addr: &TransportAddr) -> Inbox {
+    LOOPBACK_REGISTRY
+        .lock()
+        .unwrap()
+        .remove(addr)
+        .expect("the loopback address must be registered")
+}
+
+/// Put `addr` back as [`unplug`] took it.
+pub(super) fn plug(addr: &TransportAddr, inbox: Inbox) {
+    LOOPBACK_REGISTRY
+        .lock()
+        .unwrap()
+        .insert(addr.clone(), inbox);
+}
+
 /// Hold back every packet sent to `node` from now on by `delay`, or discard
 /// them all when `delay` is `None`. Packets that get through keep the
 /// transport id registered for `node.addr`.

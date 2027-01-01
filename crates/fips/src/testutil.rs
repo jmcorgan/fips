@@ -181,26 +181,29 @@ pub(crate) fn log_field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     line[start..].split(' ').next()
 }
 
+/// An event's fields: each as ` name=value`, and the message alone.
+#[derive(Default)]
+struct Fields {
+    line: String,
+    message: String,
+}
+
+impl tracing::field::Visit for Fields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.line
+            .push_str(&format!(" {}={:?}", field.name(), value));
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        }
+    }
+}
+
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCapture {
     fn on_event(
         &self,
         event: &tracing::Event<'_>,
         _ctx: tracing_subscriber::layer::Context<'_, S>,
     ) {
-        struct Fields {
-            line: String,
-            message: String,
-        }
-        impl tracing::field::Visit for Fields {
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                self.line
-                    .push_str(&format!(" {}={:?}", field.name(), value));
-                if field.name() == "message" {
-                    self.message = format!("{value:?}");
-                }
-            }
-        }
-
         let level = *event.metadata().level();
         let mut fields = Fields {
             line: level.to_string(),
@@ -293,6 +296,42 @@ pub(crate) fn capture_logs_scoped() -> (LogCapture, tracing::subscriber::Default
     let subscriber = tracing_subscriber::registry().with(capture.clone());
     let guard = tracing::subscriber::set_default(subscriber);
     (capture, guard)
+}
+
+/// [`capture_logs_scoped`], which also calls `act` whenever a line whose whole
+/// message is `message` is logged, before the code that logged it goes on.
+///
+/// A test uses it to change something outside the node in the middle of a call
+/// into it, such as whether the next of several sends can go out.
+pub(crate) fn capture_logs_acting(
+    message: &'static str,
+    act: impl Fn() + Send + Sync + 'static,
+) -> (LogCapture, tracing::subscriber::DefaultGuard) {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    install_quiet_default();
+    let capture = LogCapture::default();
+    let subscriber = tracing_subscriber::registry()
+        .with(capture.clone())
+        .with(ActAt { message, act });
+    let guard = tracing::subscriber::set_default(subscriber);
+    (capture, guard)
+}
+
+/// The layer of [`capture_logs_acting`].
+struct ActAt<F> {
+    message: &'static str,
+    act: F,
+}
+
+impl<S: tracing::Subscriber, F: Fn() + 'static> tracing_subscriber::Layer<S> for ActAt<F> {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        if fields.message == self.message {
+            (self.act)();
+        }
+    }
 }
 
 /// [`capture_logs_scoped`], capturing only what the `RUST_LOG` value

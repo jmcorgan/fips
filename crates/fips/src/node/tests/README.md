@@ -64,7 +64,8 @@ tests of a module in the parent directory, declared from that module with
   `LOOPBACK_REGISTRY`, `initiate_handshake` and `dial_at` (both connect
   the transport and wait for the connection before they send msg1),
   `process_available_packets` and `drain_all_packets`, loopback taps,
-  delays, aliases and silenced links, `restarted_node`, `run_tree_test`,
+  delays, aliases and silenced links, `unplug` and `plug` (an address taken off
+  the registry, so a send to it fails, and put back), `restarted_node`, `run_tree_test`,
   `converge_nodes`, `verify_tree_convergence`, `cleanup_nodes`, and
   `lock_large_network_test`.
 - `bloom.rs` exports the P, M, C filter fixture (`flip_fixture`) that the
@@ -225,9 +226,11 @@ it holds the node to. In outline:
   received setups), `session_idle_floor.rs` (an idle session held for at
   least 90 s, whatever is configured), `nested_signal.rs` (no routing signal
   answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host packets
-  held behind a lost route or a session in setup, and their release) and
-  `native_mtu.rs` (the native API's payload bound against a session's path
-  MTU).
+  held behind a lost route or a session in setup, their release, what is left
+  of it when a send fails, and their end with an idle session),
+  `held_native.rs` (what a flush of held native datagrams does when one of its
+  sends fails) and `native_mtu.rs` (the native API's payload bound against a
+  session's path MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
   `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.

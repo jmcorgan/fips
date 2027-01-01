@@ -4,12 +4,13 @@ use super::*;
 use crate::node::session::{session_after, session_at};
 use crate::node::tests::spanning_tree::{
     TestNode, cleanup_nodes, delay_loopback_delivery, drain_all_packets, generate_random_edges,
-    initiate_handshake, lock_large_network_test, make_test_node_with_config,
+    initiate_handshake, lock_large_network_test, make_test_node_with_config, plug,
     populate_all_coord_caches, process_available_packets, run_tree_test,
-    run_tree_test_with_configs, run_tree_test_with_mtus, verify_tree_convergence,
+    run_tree_test_with_configs, run_tree_test_with_mtus, unplug, verify_tree_convergence,
 };
 use crate::proto::fsp::{SessionAck, SessionMessageType, SessionMsg3};
 use crate::proto::link::SessionDatagram;
+use crate::testutil::{capture_logs_acting, capture_logs_scoped};
 use fips_core::proto::rekey::EpochTag;
 
 /// A stand-in for the authenticated FMP link peer a datagram arrived over.
@@ -7509,7 +7510,7 @@ async fn test_forged_session_ack_leaves_the_rekey_able_to_complete_on_the_genuin
 /// node 1's budget is 0, so none of its frames carry coordinates: each one
 /// that did would re-warm node 0's entry for node 1, and these tests need
 /// that entry to stay gone once they remove it.
-async fn make_warmup_pair(warmup: u8) -> Vec<TestNode> {
+pub(super) async fn make_warmup_pair(warmup: u8) -> Vec<TestNode> {
     let configs = (0..2)
         .map(|i| {
             let mut config = Config::new();
@@ -7734,6 +7735,142 @@ async fn test_a_coords_warmup_to_a_destination_with_no_cached_coordinates_sends_
         "the warmup budget must not move"
     );
 
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// A warmup sent ahead of data it does not fit beside uses one of the budget
+/// whether or not it could be sent, and the data goes after it: a warmup that
+/// always fails must not be tried before every frame.
+#[tokio::test]
+async fn a_warmup_that_cannot_be_sent_still_uses_one_of_the_budget_and_the_data_goes_after_it() {
+    let mut nodes = make_warmup_pair(5).await;
+    let node1_addr = *nodes[1].node.node_addr();
+    let far = nodes[1].addr.clone();
+    let left = |nodes: &[TestNode]| {
+        let entry = nodes[0].node.get_session(&node1_addr).expect("the session");
+        entry.coords_warmup_remaining()
+    };
+    let before = left(&nodes);
+    assert!(
+        before > 1 && nodes[0].node.cached_dest_coords(&node1_addr).is_some(),
+        "precondition: node 0 is warming up a destination it has coordinates for"
+    );
+    let failed = "Failed to send standalone CoordsWarmup before data packet";
+    let payload = vec![7; usize::from(nodes[0].node.native_max_payload())];
+
+    // Node 1 is off the wire until the warmup has failed.
+    let inbox = std::sync::Mutex::new(Some(unplug(&far)));
+    let (logs, guard) = capture_logs_acting(failed, move || {
+        if let Some(inbox) = inbox.lock().unwrap().take() {
+            plug(&far, inbox);
+        }
+    });
+    let sent = nodes[0]
+        .node
+        .send_session_data(&node1_addr, 0, 0, &payload)
+        .await;
+    drop(guard);
+
+    assert_eq!(
+        logs.lines_with(failed).len(),
+        1,
+        "precondition: the payload leaves no room for coordinates, and the warmup failed"
+    );
+    assert!(sent.is_ok(), "defect: the data goes after it, got {sent:?}");
+    assert_eq!(
+        nodes[1].packet_rx.len(),
+        1,
+        "defect: only the data reaches node 1"
+    );
+    assert_eq!(
+        left(&nodes),
+        before - 1,
+        "defect: the failed warmup uses one of the budget"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// The key is registered before the first setup is sent, and stays: the
+/// session is taken back, and the next try needs no lookup of the key.
+#[tokio::test]
+async fn a_key_stays_known_after_a_first_setup_that_could_not_be_sent_and_no_session_is_left() {
+    let mut nodes = run_tree_test(2, &[(0, 1)], false).await;
+    let node1_addr = *nodes[1].node.node_addr();
+    let key = nodes[1].node.identity().pubkey_full();
+    nodes[0].node.identity_cache.remove(&node1_addr.prefix());
+    assert!(
+        !nodes[0].node.has_cached_identity(&node1_addr),
+        "precondition: node 0 does not know the key"
+    );
+    let inbox = unplug(&nodes[1].addr);
+
+    let opened = nodes[0].node.initiate_session(node1_addr, key).await;
+
+    assert!(
+        matches!(opened, Err(NodeError::SendFailed { .. })),
+        "precondition: the setup could not be sent, got {opened:?}"
+    );
+    assert!(
+        nodes[0].node.get_session(&node1_addr).is_none(),
+        "defect: no session is left"
+    );
+    assert!(
+        nodes[0].node.has_cached_identity(&node1_addr),
+        "defect: the key stays known"
+    );
+    plug(&nodes[1].addr, inbox);
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// Why the first setup could not be sent reaches whoever asked for the
+/// session: a sender's line names the transport's reason, and so does the
+/// report of a probe, which the user sees.
+#[tokio::test]
+async fn why_a_first_setup_could_not_be_sent_is_in_the_senders_line_and_the_probes_report() {
+    let mut nodes = run_tree_test(2, &[(0, 1)], false).await;
+    let node1_addr = *nodes[1].node.node_addr();
+    let (key, npub) = {
+        let identity = nodes[1].node.identity();
+        (identity.pubkey(), identity.npub())
+    };
+    let far = nodes[1].addr.clone();
+    let inbox = unplug(&far);
+    let why = format!(
+        "send failed to {node1_addr}: transport send: send failed: no loopback route to {far}"
+    );
+
+    let flow = crate::native::registry::FlowKey {
+        peer: node1_addr,
+        remote: 7000,
+        local: 7001,
+    };
+    let (logs, guard) = capture_logs_scoped();
+    nodes[0]
+        .node
+        .handle_native_outbound(flow, key, vec![1; 10])
+        .await;
+    drop(guard);
+    let lines = logs.lines_with("Failed to initiate a session for a native flow, trying discovery");
+    assert_eq!(lines.len(), 1, "precondition: the setup could not be sent");
+    assert!(
+        lines[0].contains(&format!("error={why}")),
+        "defect: the line does not say why: {}",
+        lines[0]
+    );
+
+    let started = nodes[0].node.api_probe_start(&npub).await;
+    let id = started.expect("probe admitted")["probe_id"]
+        .as_u64()
+        .unwrap();
+    nodes[0].node.poll_probes().await;
+    let data = nodes[0].node.api_probe_poll(id).expect("poll accepted");
+    let session = &data["report"]["session"];
+    assert_eq!(
+        (&session["reason"], &session["detail"]),
+        (&"send_error".into(), &why.as_str().into()),
+        "defect: the report does not say why: {session}"
+    );
+    plug(&far, inbox);
     cleanup_nodes(&mut nodes).await;
 }
 
@@ -12255,7 +12392,7 @@ fn build_tcp_segment(
 }
 
 /// An IPv6 TCP SYN from `src` to `dst` advertising MSS `mss`.
-fn build_tcp_syn(
+pub(super) fn build_tcp_syn(
     src: &fips_core::identity::Ipv6Address,
     dst: &fips_core::identity::Ipv6Address,
     mss: u16,
@@ -12264,7 +12401,7 @@ fn build_tcp_syn(
 }
 
 /// The MSS option value of a segment built by `build_tcp_segment`.
-fn tcp_mss_of(packet: &[u8]) -> u16 {
+pub(super) fn tcp_mss_of(packet: &[u8]) -> u16 {
     assert_eq!(packet[60], 2, "MSS option kind");
     u16::from_be_bytes([packet[62], packet[63]])
 }
