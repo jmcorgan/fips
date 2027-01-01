@@ -178,9 +178,17 @@ it holds the node to. In outline:
   `tree_gate.rs`, `tree_send_failure.rs`, `tree_mtu.rs` (TreeAnnounce
   sends the link refuses as too large), `tree_distance_json.rs`
   (`show_tree`'s distances readable by an `i64` JSON reader), `bloom.rs`,
-  `bloom_echo.rs` (the child echo guard at one node), `bloom_hold.rs`,
-  `bloom_mtu.rs`, `bloom_pacing.rs`, `bloom_poison.rs`,
-  `bloom_send.rs`, `routing.rs`, `forwarding.rs`, `coord_forgery.rs`,
+  `bloom_echo.rs` (the child echo guard at one node), `bloom_moved.rs`
+  (whole meshes ticked for 40 simulated seconds after a link is lost and a
+  region moves under another child, once or back and forth, or after two are
+  and two regions trade places: every node can be looked up again within 25 s,
+  and no region is taken for a return; the random meshes are ignored as
+  long-running), `bloom_loop.rs` (a mesh in which one node goes on taking a
+  peer that moved away for its child, with entries leaving and joining every
+  second: nothing that left goes round, with the guard at that node or at the
+  root alone), `bloom_hold.rs`, `bloom_mtu.rs`, `bloom_pacing.rs`,
+  `bloom_poison.rs`, `bloom_send.rs`, `routing.rs`, `forwarding.rs`,
+  `coord_forgery.rs`,
   `coord_ttl_floor.rs`, `discovery.rs`, `lookup_echo.rs`, `lookup_floors.rs`
   (a request remembered for at least 10 s and a retry refused for at most
   2 s, whatever is configured) and

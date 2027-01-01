@@ -1088,7 +1088,9 @@ pub(super) fn dirty_record(p: &mut ActivePeer, row: DataRow) {
                 m.spin_bit.rx_observe(seen, 1 << 40, now_ms());
             }
         }
-        DataRow::PeerFilter => p.update_filter(crate::proto::bloom::BloomFilter::new(), 4242, 4242),
+        DataRow::PeerFilter => {
+            p.update_filter(crate::proto::bloom::BloomFilter::new(), 4242, 4242);
+        }
         DataRow::TreePosition => {
             let addr = *p.node_addr();
             let declaration = crate::proto::stp::ParentDeclaration::new(addr, addr, 4242, 4242);

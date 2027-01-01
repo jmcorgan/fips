@@ -2482,6 +2482,7 @@ impl Node {
                     has_filter: peer.filter_sequence() > 0,
                     filter_sequence: peer.filter_sequence(),
                     tree_role: self.tree_role(&addr),
+                    returns: bloom.child_standing(&addr),
                     filter,
                 }
             })

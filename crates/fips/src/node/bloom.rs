@@ -3,29 +3,72 @@
 //! Handles building, sending, and receiving FilterAnnounce messages,
 //! including debounced propagation to peers.
 
+use crate::peer::ActivePeer;
 use crate::proto::Error as ProtoError;
-use crate::proto::bloom::BloomFilter;
-use crate::proto::bloom::FilterAnnounce;
+use crate::proto::bloom::{
+    Around, BloomFilter, BloomState, ChildView, FilterAnnounce, Standing, Turn,
+};
 use crate::proto::mmp::delivery::{LinkEvidence, RrCounters};
+use crate::proto::stp::TreeState;
 use fips_core::identity::NodeAddr;
 use fips_core::noise::NoiseSession;
 
 use super::reject::BloomReject;
-use super::{Node, NodeError, diag};
-use std::collections::BTreeMap;
+use super::{Node, NodeError, diag, tree_role_of};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use tracing::{debug, warn};
 
-/// What a rejected child announce is logged with.
-struct ChildEcho {
-    /// Share of the filter we sent that the announce contains.
-    overlap: f64,
-    /// The overlap above which the announce was rejected.
-    bound: f64,
-    /// Digest of the filter we sent, to match against our send log.
-    sent_digest: diag::Tag<8>,
-    /// How many distinct filters were sent to the peer after that one: 0
-    /// for the latest. A resend of a kept filter makes it the latest again.
-    sends_ago: usize,
+/// What is merged into the filters we send for `peer`, whose stored filter is
+/// `latest`. `None` when it counts as a peer outside the tree. Lookups use the
+/// latest filter whatever is merged.
+fn tree_filter<'a>(
+    tree_state: &TreeState,
+    bloom_state: &'a BloomState,
+    peer: &NodeAddr,
+    latest: &'a BloomFilter,
+) -> Option<Cow<'a, BloomFilter>> {
+    match tree_role_of(tree_state, bloom_state.own_node_addr(), peer) {
+        diag::TreeRole::None => None,
+        diag::TreeRole::Parent => Some(Cow::Borrowed(latest)),
+        diag::TreeRole::Child => match bloom_state.child_view(peer) {
+            ChildView::Latest => Some(Cow::Borrowed(latest)),
+            ChildView::Kept(kept) => Some(Cow::Borrowed(kept)),
+            ChildView::Alone => {
+                let mut alone = BloomFilter::new();
+                alone.insert(peer);
+                Some(Cow::Owned(alone))
+            }
+            ChildView::Nothing => None,
+        },
+    }
+}
+
+/// This node's tree neighbours, for judging its children.
+fn around<'a>(peers: &'a HashMap<NodeAddr, ActivePeer>, tree_state: &TreeState) -> Around<'a> {
+    let us = tree_state.my_node_addr();
+    let mut around = Around {
+        ancestors: tree_state
+            .my_coords()
+            .node_addrs()
+            .filter(|addr| *addr != us)
+            .copied()
+            .collect(),
+        ..Default::default()
+    };
+    for (addr, peer) in peers {
+        match tree_role_of(tree_state, us, addr) {
+            diag::TreeRole::Parent => around.parent = Some(*addr),
+            diag::TreeRole::Child => around.children.push(*addr),
+            diag::TreeRole::None => continue,
+        }
+        if let Some(filter) = peer.inbound_filter() {
+            around.filters.insert(*addr, filter);
+        }
+    }
+    // The peer table has no order of its own.
+    around.children.sort_unstable();
+    around
 }
 
 /// Draw the origin of this node's FilterAnnounce sequence floor: a random
@@ -56,6 +99,10 @@ pub(super) fn link_epoch(session: &NoiseSession) -> u64 {
     u64::from_le_bytes(epoch)
 }
 
+/// A child whose filter is a return: its standing, and why its address alone is
+/// merged, if so.
+type ReturnState = (Standing, Option<&'static str>);
+
 impl Node {
     /// The sequence a peer with no sequence entry starts from: the origin's
     /// offset plus 256 per microsecond since the origin.
@@ -73,15 +120,15 @@ impl Node {
 
     /// Collect inbound filters from all peers for outgoing filter computation.
     ///
-    /// Returns a map of (peer_node_addr -> filter) for peers that
-    /// have sent us a FilterAnnounce.
+    /// Returns a map of (peer_node_addr -> filter) for tree peers that
+    /// have sent us a FilterAnnounce, with what [`tree_filter`] makes of it.
     pub(super) fn peer_inbound_filters(&self) -> BTreeMap<NodeAddr, BloomFilter> {
         let mut filters = BTreeMap::new();
         for (addr, peer) in &self.peers {
-            if self.is_tree_peer(addr)
-                && let Some(filter) = peer.inbound_filter()
+            if let Some(latest) = peer.inbound_filter()
+                && let Some(filter) = tree_filter(&self.tree_state, &self.bloom_state, addr, latest)
             {
-                filters.insert(*addr, filter.clone());
+                filters.insert(*addr, filter.into_owned());
             }
         }
         filters
@@ -207,6 +254,7 @@ impl Node {
     /// working peer sends its TreeAnnounce as soon as it promotes, so its
     /// filter waits about one round trip.
     pub(super) async fn send_pending_filter_announces(&mut self) {
+        self.judge_children();
         self.flush_inbound_changes();
 
         // Monotonic: the debounce compares two reads, and a wall-clock step
@@ -333,46 +381,7 @@ impl Node {
             return;
         }
 
-        // Child echo guard. A tree child's filter is merged into the one we
-        // send our parent, so a child that returns what we sent it, now or a
-        // few sends ago, would make that filter claim everything we know.
-        // Like the FPR cap, the rejection leaves the stored filter and
-        // filter_sequence as they were. It applies only when there is a
-        // stored filter to keep: with none, a false rejection would drop the
-        // child's subtree outright.
-        if let Some(echo) = self.child_echo(from, &announce.filter) {
-            self.metrics().bloom.record_reject(BloomReject::ChildRole);
-            macro_rules! log_echo {
-                ($level:ident) => {
-                    $level!(
-                        from = %self.peer_display_name(from),
-                        seq = announce.sequence,
-                        fill = format_args!("{:.3}", fill),
-                        overlap = format_args!("{:.3}", echo.overlap),
-                        bound = format_args!("{:.3}", echo.bound),
-                        digest = %diag::filter_tag(&announce.filter),
-                        sent_digest = %echo.sent_digest,
-                        sends_ago = echo.sends_ago,
-                        "FilterAnnounce from a tree child returns the filter we sent it, kept its previous filter"
-                    )
-                };
-            }
-            // Most peers that trip this are a child that changed parent and
-            // whose TreeAnnounce has not reached us yet, and a lasting one
-            // repeats it hundreds of times an hour, so only the first from a
-            // peer in each interval is a warning. Monotonic: the interval
-            // compares two reads.
-            if self.bloom_state.warn_echo(from, crate::time::mono_ms()) {
-                log_echo!(warn);
-            } else {
-                log_echo!(debug);
-            }
-            return;
-        }
-
         self.metrics().bloom.accepted.inc();
-
-        let now_ms = Self::now_ms();
 
         debug!(
             from = %self.peer_display_name(from),
@@ -390,10 +399,7 @@ impl Node {
             "Received FilterAnnounce"
         );
 
-        // Store on peer
-        if let Some(peer) = self.peers.get_mut(from) {
-            peer.update_filter(announce.filter, announce.sequence, now_ms);
-        }
+        self.store_filter(from, announce.filter, announce.sequence);
 
         // Which peers' outgoing filters changed is decided once per send
         // pass (`flush_inbound_changes`), not per announce, so a peer cannot
@@ -401,33 +407,148 @@ impl Node {
         self.bloom_state.note_inbound_change();
     }
 
-    /// The readings behind rejecting `got` from `from` as a return of a
-    /// filter we recently sent it, or `None` to accept it.
-    ///
-    /// Applies only when `from` is our tree child, already has a stored
-    /// filter (the one a rejection keeps), and we have sent it a filter.
-    /// The test itself is [`BloomFilter::echoes`] at
-    /// `node.bloom.child_echo_threshold`, against each filter in
-    /// [`BloomState::sent_history`](crate::proto::bloom::BloomState::sent_history),
-    /// newest first: a child whose view lags returns an earlier one, which
-    /// can overlap the latest less than the bound.
-    fn child_echo(&self, from: &NodeAddr, got: &BloomFilter) -> Option<ChildEcho> {
-        if self.tree_role(from) != diag::TreeRole::Child {
-            return None;
+    /// Whether the guard against children that give our filter back is on.
+    fn guards_returns(&self) -> bool {
+        self.config().node.bloom.child_echo_threshold < 1.0
+    }
+
+    /// Store the announced filter of `from`, and judge it when `from` is a
+    /// tree child: one that gives back what we sent it is stored like any
+    /// other, but not merged like any other.
+    fn store_filter(&mut self, from: &NodeAddr, filter: BloomFilter, seq: u64) {
+        let guard = self.guards_returns() && self.tree_role(from) == diag::TreeRole::Child;
+        let Some(peer) = self.peers.get_mut(from) else {
+            return;
+        };
+        let replaced = peer.update_filter(filter, seq, Self::now_ms());
+        if !guard {
+            return;
         }
-        self.peers.get(from)?.inbound_filter()?;
-        let threshold = self.config().node.bloom.child_echo_threshold;
-        let (sends_ago, sent) = self
+        let Some(got) = self.peers.get(from).and_then(|peer| peer.inbound_filter()) else {
+            return;
+        };
+        let now = crate::time::mono_ms();
+        let (returned, turn) = self
             .bloom_state
-            .sent_history(from)
-            .enumerate()
-            .find(|(_, sent)| got.echoes(sent, threshold))?;
-        Some(ChildEcho {
-            overlap: got.overlap(sent)?,
-            bound: got.echo_bound(threshold),
-            sent_digest: diag::filter_tag(sent),
-            sends_ago,
-        })
+            .judge_announce(from, got, replaced, now, || {
+                around(&self.peers, &self.tree_state)
+            });
+        if let Some(returned) = returned {
+            self.metrics().bloom.child_returns.inc();
+            debug!(
+                from = %self.peer_display_name(from),
+                seq,
+                overlap = format_args!("{:.3}", returned.overlap),
+                bound = format_args!("{:.3}", returned.bound),
+                sends_ago = returned.sends_ago,
+                "FilterAnnounce from a tree child returns the filter we sent it"
+            );
+        }
+        if let Some(turn) = turn {
+            self.log_turn(&turn);
+        }
+    }
+
+    /// Judge every tree child by what is held now.
+    fn judge_children(&mut self) {
+        if !self.guards_returns() {
+            self.bloom_state.forget_returns();
+            return;
+        }
+        let before = self.return_states();
+        let max_fpr = self.config().node.bloom.max_inbound_fpr;
+        let around = around(&self.peers, &self.tree_state);
+        let now = crate::time::mono_ms();
+        let (turns, paused) = self.bloom_state.judge_children(&around, max_fpr, now);
+        if paused {
+            self.metrics().bloom.child_pauses.inc();
+        }
+        for turn in &turns {
+            self.log_turn(turn);
+        }
+        let after = self.return_states();
+        for (child, (standing, _)) in &before {
+            if !after.contains_key(child) && !turns.iter().any(|turn| turn.child == *child) {
+                self.log_forgotten(child, *standing);
+            }
+        }
+        for (child, (standing, alone)) in &after {
+            if *alone != before.get(child).and_then(|(_, was)| *was) {
+                self.log_merged(child, *standing, *alone);
+            }
+        }
+    }
+
+    /// Every child whose filter is a return.
+    fn return_states(&self) -> BTreeMap<NodeAddr, ReturnState> {
+        let bloom = &self.bloom_state;
+        let why = if bloom.pausing() { "pause" } else { "limit" };
+        let state = |peer: &NodeAddr| {
+            let alone = bloom.child_view(peer) == ChildView::Alone;
+            Some((*peer, (bloom.child_standing(peer)?, alone.then_some(why))))
+        };
+        self.peers.keys().filter_map(state).collect()
+    }
+
+    /// Log that what is merged for a looped child changed: from now on its
+    /// address alone, for the reason `alone`, or its whole filter again. Nodes
+    /// below it cannot be looked up from elsewhere in between. Of a child whose
+    /// standing changed as well, [`Self::log_turn`] has told it.
+    fn log_merged(&self, child: &NodeAddr, standing: Standing, alone: Option<&'static str>) {
+        let child = self.peer_display_name(child);
+        if let Some(why) = alone {
+            debug!(%child, why, "Merging only the address of a looped tree child");
+        } else if standing == Standing::Tainted {
+            debug!(%child, "Merging the whole filter of a looped tree child again");
+        }
+    }
+
+    /// Log that what was concluded about a child went with its place below us,
+    /// and not because its filter became an honest one.
+    pub(super) fn log_forgotten(&self, child: &NodeAddr, was: Standing) {
+        debug!(
+            child = %self.peer_display_name(child),
+            %was,
+            "A tree child that returned the filter we sent it left or restarted"
+        );
+    }
+
+    /// Log what is concluded about a child: at WARN the first time in each
+    /// interval that it is found to have a loop below it or another parent.
+    /// The words are those of `show_bloom`. Monotonic: the interval compares
+    /// two reads.
+    fn log_turn(&mut self, turn: &Turn) {
+        let name = |standing: Option<Standing>| {
+            standing.map_or_else(|| "honest".to_string(), |standing| standing.to_string())
+        };
+        if turn.to.is_none() {
+            debug!(
+                child = %self.peer_display_name(&turn.child),
+                was = %name(turn.from),
+                "A tree child no longer returns the filter we sent it"
+            );
+            return;
+        }
+        macro_rules! log_turn {
+            ($level:ident) => {
+                $level!(
+                    child = %self.peer_display_name(&turn.child),
+                    was = %name(turn.from),
+                    now = %name(turn.to),
+                    "A tree child returns the filter we sent it"
+                )
+            };
+        }
+        let found = matches!(turn.to, Some(Standing::Tainted | Standing::Elsewhere));
+        if found
+            && self
+                .bloom_state
+                .warn_echo(&turn.child, crate::time::mono_ms())
+        {
+            log_turn!(warn);
+        } else {
+            log_turn!(debug);
+        }
     }
 
     /// How much of the filter last sent to `from` the filter it announced

@@ -897,13 +897,13 @@ pub struct BloomConfig {
     /// different knobs.
     #[serde(default = "BloomConfig::default_max_inbound_fpr")]
     pub max_inbound_fpr: f64,
-    /// Child echo guard (`node.bloom.child_echo_threshold`): a tree child's
-    /// announce is rejected, and its previous filter kept, when it contains
-    /// more than this share of any of the last four distinct filters we sent
-    /// it beyond what its own fill explains by chance. Default `0.8`, which
-    /// is also the least: a lower value would refuse honest children's
-    /// filters and runs as `0.8`, with a warning. `1.0` or above, or NaN,
-    /// disables the guard. Counted in `bloom.child_role_rejected`.
+    /// Guard against tree children that give our own filter back
+    /// (`node.bloom.child_echo_threshold`). Below `1.0`, the default `0.8`
+    /// included, it is on, and the value has no other effect: such a child's
+    /// filter is stored, and left out of the filters we send where it would
+    /// carry entries round a loop. `1.0` or above, or NaN, turns it off. A
+    /// value under `0.8` runs as `0.8`, with a warning. Returns are counted
+    /// in `bloom.child_returns`.
     #[serde(default = "BloomConfig::default_child_echo_threshold")]
     pub child_echo_threshold: f64,
 }

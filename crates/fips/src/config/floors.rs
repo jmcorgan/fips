@@ -37,9 +37,9 @@ const IDLE_FLOOR: u64 = 90;
 /// (FRC-1402).
 const DEBOUNCE_FLOOR: u64 = 500;
 
-/// Least `node.bloom.child_echo_threshold`, also its default. Lower, an
-/// honest child's filter can cross the guard's bound by chance, which the
-/// guard must not let happen (FRC-1402).
+/// Least `node.bloom.child_echo_threshold`, also its default. Any value from
+/// here to below 1.0 means the same: the child echo guard is on. From 1.0 it is
+/// off.
 const ECHO_FLOOR: f64 = 0.8;
 
 /// Least lifetime in seconds of a Nostr traversal signal (FRC-1601, as
@@ -200,7 +200,7 @@ impl Config {
             "node.bloom.child_echo_threshold",
             &mut self.node.bloom.child_echo_threshold,
             ECHO_FLOOR,
-            "configured value is below the 0.8 at which the child echo guard refuses no honest child's filter; running at 0.8",
+            "configured value is below the least one, 0.8; running at 0.8",
         );
     }
 

@@ -12,6 +12,7 @@ use crate::Identity;
 use crate::proto::stp::{ParentDeclaration, Stp, TreeAnnounce, TreeDecision, TreeError};
 use fips_core::identity::NodeAddr;
 
+use super::diag::TreeRole;
 use super::reject::TreeReject;
 use super::{Node, NodeError};
 use tracing::{debug, info, trace, warn};
@@ -296,11 +297,36 @@ impl Node {
         // declaration that write stores, so sampling after it would always
         // see the new value and never detect a flip.
         let was_tree = self.is_tree_peer(from);
+        let was_child = self.tree_role(from) == TreeRole::Child;
 
         // Update in TreeState
         let updated = self
             .tree_state
             .update_peer(announce.declaration.clone(), announce.ancestry.clone());
+
+        // The declaration we hold, sent again, says no less than a fresh one
+        // that the peer is still where it was.
+        let repeated = !updated
+            && self.tree_state.peer_declaration(from).is_some_and(|held| {
+                held.sequence() == announce.declaration.sequence()
+                    && held.parent_id() == announce.declaration.parent_id()
+            });
+        if updated || repeated {
+            let is_child = self.tree_role(from) == TreeRole::Child;
+            let standing = self.bloom_state.child_standing(from);
+            self.bloom_state.note_declared(
+                from,
+                was_child,
+                is_child,
+                repeated,
+                crate::time::mono_ms(),
+            );
+            if let Some(was) = standing
+                && self.bloom_state.child_standing(from).is_none()
+            {
+                self.log_forgotten(from, was);
+            }
+        }
 
         if !updated {
             self.metrics().tree.stale.inc();

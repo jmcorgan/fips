@@ -13,6 +13,8 @@
 //! - `core.rs` — the pure `BloomFilter` data structure.
 //! - `state.rs` — `BloomState` (per-peer inbound store + outgoing filter
 //!   computation + the send-debounce decision).
+//! - `returns.rs` — what is concluded, and merged, when a tree child's filter
+//!   gives this node's own filter back.
 //! - `limits.rs` — the v1 sizing constants.
 //! - `wire.rs` — `FilterAnnounce` + `encode`/`decode`.
 //!   It imports the shared [`crate::proto::Error`] and
@@ -20,6 +22,7 @@
 
 mod core;
 mod limits;
+mod returns;
 mod state;
 mod wire;
 
@@ -30,6 +33,8 @@ pub use core::BloomFilter;
 pub use limits::{ACCEPT_FPR_CAP, DEFAULT_FILTER_SIZE_BITS, DEFAULT_HASH_COUNT, V1_SIZE_CLASS};
 #[doc(hidden)]
 pub use limits::{ECHO_MIN_BITS, ECHO_WARN_MS, SENT_HISTORY};
+#[doc(hidden)]
+pub use returns::{Around, ChildView, Returned, Standing, Turn};
 #[doc(hidden)]
 pub use state::BloomState;
 pub use wire::FilterAnnounce;

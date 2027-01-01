@@ -481,44 +481,106 @@ later.
 ## Child Echo Guard
 
 A tree child's inbound filter is merged into every outgoing filter,
-including the one sent to the parent. A child that returns the filter
-it was sent would make that upward filter claim everything the node
-already knows. Each `FilterAnnounce` from a tree child is therefore
-compared with each of the last four distinct filters sent to that
-child, newest first, since a child whose view lags can return an
-earlier filter rather than the latest. Against each, the overlap is the
-share of the sent filter's set bits that the announced filter also
-sets. An unrelated filter overlaps at about its own fill ratio, and a
-returned one at 1.0. The announce is rejected when its overlap with any
-of the four exceeds `fill + δ × (1 − fill)`, with δ =
-`node.bloom.child_echo_threshold` (default and least `0.8`, `1.0` disables it).
-The scaled form rejects a full return at any fill below the FPR cap
-while still merging a subtree that holds no more than the bound's share
-of any of those filters, as happens when a peer with descendants
-becomes a child. An honest child whose subtree holds more than that
-share of one of the last four filters sent to it is refused like an
-echo, and stays unmerged until the filter leaves the history and the
-child announces again. An echo of a filter older than the last four
-still passes.
+including the one sent to the parent. What a node sends a child leaves
+out what the child sent it, so an honest child's filter holds little of
+it. A filter that gives most of it back means that the child has another
+parent and the node has not learned it, or that a node below the child
+does. Merged as it is, it would claim everything the node knows, and
+entries that left the mesh would go round the loop and never disappear.
 
-That refusal of an honest child happens when a link near the root is
-lost and most of the mesh moves under another child: the child's new
-subtree is most of what the node had been sending it. The node, and the
-nodes behind its other children, then cannot look up nodes in the moved
-region. On a mesh that keeps changing, new filters soon push the old ones
-out of the history; on a quiet one the refusal can last until the mesh
-changes again. Nothing in the filter tells the two cases apart, so the
-node does not store a refused filter later either.
+**A return** is a tree child's filter for which both of these hold, for
+one of the last four distinct filters sent to that child with at least
+128 bits set:
 
-A sent filter is tested only when it has at least 128 set bits (below
-that an honest child can match it by chance), and the guard applies
-only when the child already has a stored filter. Like the FPR cap,
-a rejection is silent on the wire and leaves the stored filter and
-its sequence untouched, so the previous filter is kept. Every
-rejection is counted in `bloom.child_role_rejected` and logged with
-the overlap, the bound, and the digests of both filters: the first
-from a peer in each five minutes at WARN, the rest at DEBUG. Parents
-and non-tree peers are not checked.
+- it holds more than half of what its own fill does not explain by
+  chance: the overlap is above `fill + 0.5 × (1 − fill)`
+- it claims more than half of the node's ancestors, or more than half of
+  the node and its other children, counting only those the sent filter
+  holds. A region of the mesh that moved under the child claims neither
+
+While the child's filters are returns the second condition alone is enough
+for the next. A node below it that refuses returns, as v0.6.0 does, keeps
+an old one that holds less and less of what this node sends.
+
+A return is stored like any other filter. What changes is what the node
+merges for that child into the filters it sends:
+
+1. For 10 s, the child's last filter that was no return, or the new one
+   if there is none. By then most moves have settled. The next honest
+   filter ends everything at once, in this step and in the others. This
+   step ends early when the child says again that the node is its parent,
+   two seconds or more after the return began.
+2. If another tree peer that gives nothing back claims the child and most
+   of what was below it, the child is somewhere else: nothing is merged for
+   it, and it is treated as a peer outside the tree. A claim of the
+   child's address alone does not count, because a fuller filter holds a
+   single address by chance. Nor does any claim while the child goes on
+   repeating that the node is its parent, for 150 s after it last did.
+   This ends when the child says so again, or when nobody has claimed it
+   for 30 s.
+3. Otherwise the child is the node's, and the loop is below it. Its
+   filter is merged. So that what only goes round disappears, the node now
+   and then pauses, and merges the child's address alone: once the child
+   alone holds 400 bits more than in the last pause, 800 when that one
+   cleared nothing, and at most every 90 s. The pause is over a second
+   after the child has come down to what it held then, which is one trip
+   round the loop, or after 8 s. When it comes down only after that, the
+   loop is longer, and the next pause lasts that long, up to 16 s. Of
+   several nodes on a loop only the highest pauses. When another tree peer
+   begins to claim the child, the child is doubted again for 10 s, unless
+   it said within the last 150 s that the node is its parent. Meanwhile
+   its latest filter is merged, and not an older one as in step 1.
+
+If everything merged comes within 37 bits of the node's own acceptance
+limit, children in step 3 are left at their address, the one that adds
+most first. If that is not enough, because the honest part of the mesh
+alone is over the limit, nobody is left out: it would cost lookups and
+bring nothing.
+
+Lookups always use the latest filter of each peer, whatever is merged. A
+child in step 2 is asked only for a request that the node forwards, when no
+tree peer matches. The node's own requests go to tree peers only, and so
+never to that child.
+
+**What it costs and does not do.**
+
+- While a loop below a real child lasts, nodes behind the child are
+  missing from the rest of the mesh during the pauses.
+- An honest filter can claim the node or its only ancestor by chance: one
+  with 1,000 entries does in one of 50 cases. It then counts as a return if
+  it also holds most of what was sent, because a large region moved under
+  the child. For a peer that was connected before it became a child the
+  claim alone is enough, because its filter from before, with nearly the
+  whole mesh in it, was a return already. The region is then merged only
+  after step 1 and one pause, as a rule within 18 s. If the node's parent
+  goes on claiming the region for a while, the child can also be in step 2
+  in between, and it can take up to about a minute. A child of a release
+  before v0.4.0, which does not repeat its declaration, can stay in step 2
+  for as long as the parent claims its address by chance too.
+- While everything merged, the parent's filter included, is near the
+  node's acceptance limit, such a child is left at its address like one
+  with a loop below it, and the nodes below it cannot be found from the
+  rest of the mesh. That can last as long as the chance claim does. It takes
+  a mesh of about 2,070 nodes or more.
+- A child that means harm can avoid all this by leaving out the few
+  addresses that are asked for. Against it only the acceptance limit helps,
+  as before.
+- If a node further up runs a version that refuses returns, it may refuse
+  what this node sends.
+- A node of such a version on the loop itself keeps its old return through
+  every pause. Then nothing is cleared, only the limit holds, and after a
+  few tries the pauses stop.
+- A loop on which a filter needs more than 16 s for one trip is not
+  cleared either.
+- The guard sees only a loop that passes through the node.
+
+`node.bloom.child_echo_threshold` of `1.0` or above turns the guard off.
+Every return is counted in `bloom.child_returns` and logged at DEBUG; the
+first finding of step 2 or 3 about a child in each five minutes is logged
+at WARN. `show_bloom` tells for each child which step it is in: `doubted`,
+`elsewhere` or `looped`. DEBUG lines tell when the node begins to merge only
+the address of a child in step 3, with `why=pause` or `why=limit`, and when
+it merges the whole filter again. Parents and non-tree peers are not checked.
 
 ## Implementation Status
 
