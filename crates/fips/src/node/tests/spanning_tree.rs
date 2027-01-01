@@ -8,6 +8,7 @@ use super::*;
 use crate::node::tree::sign_declaration;
 use crate::proto::stp::TreeAnnounce;
 use crate::proto::stp::{CoordEntry, ParentDeclaration, TreeCoordinate};
+use crate::transport::ConnectionState;
 use crate::transport::loopback::{LoopbackRegistry, LoopbackTransport, new_registry};
 
 static LARGE_NETWORK_TEST_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
@@ -347,8 +348,9 @@ pub(super) fn ordered_ids(
 
 /// Initiate a Noise handshake from nodes[i] to nodes[j].
 ///
-/// Sends msg1 over UDP. The drain loop will handle msg1 processing,
-/// msg2 response, and subsequent TreeAnnounce exchange.
+/// Sends msg1 over nodes[i]'s own transport, connected first as [`dial_at`]
+/// says. The drain loop will handle msg1 processing, msg2 response, and
+/// subsequent TreeAnnounce exchange.
 pub(super) async fn initiate_handshake(nodes: &mut [TestNode], i: usize, j: usize) {
     let responder_addr = nodes[j].addr.clone();
     dial_at(nodes, i, j, responder_addr).await;
@@ -358,7 +360,9 @@ pub(super) async fn initiate_handshake(nodes: &mut [TestNode], i: usize, j: usiz
 /// one of nodes[j]'s addresses on nodes[i]'s transport.
 ///
 /// As [`initiate_handshake`], which dials nodes[j]'s own address, for a
-/// test whose nodes reach each other at more than one address.
+/// test whose nodes reach each other at more than one address. It opens the
+/// connection, waits for it and only then sends, as the node does. A
+/// transport without connections is connected at once.
 pub(super) async fn dial_at(
     nodes: &mut [TestNode],
     i: usize,
@@ -418,10 +422,35 @@ pub(super) async fn dial_at(
         .transports
         .get(&transport_id)
         .unwrap();
+    connect_and_wait(transport, &responder_addr).await;
     transport
         .send(&responder_addr, &wire_msg1)
         .await
         .expect("Failed to send msg1");
+}
+
+/// Connect `transport` to `addr` and wait until it says the connection is up.
+///
+/// The limit is real time, and longer than the default connect timeout, so a
+/// dial that fails gives its own reason and a paused test clock cannot run
+/// out while the sockets are still connecting.
+async fn connect_and_wait(transport: &TransportHandle, addr: &TransportAddr) {
+    transport
+        .connect(addr)
+        .await
+        .unwrap_or_else(|e| panic!("connect to {addr} refused: {e}"));
+    let start = std::time::Instant::now();
+    loop {
+        match transport.connection_state(addr) {
+            ConnectionState::Connected => return,
+            ConnectionState::Failed(reason) => panic!("connect to {addr} failed: {reason}"),
+            state => assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "connection to {addr} never came up: {state:?}"
+            ),
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// Print a snapshot of each node's tree state.

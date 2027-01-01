@@ -298,10 +298,10 @@ async fn tcp_link_kept_alive_only_by_heartbeats_survives_two_idle_deadlines() {
     cleanup_nodes(&mut nodes).await;
 }
 
-/// TCP reconnection after link death: connect-on-send re-establishes the link.
+/// TCP reconnection after link death: a fresh dial re-establishes the link.
 ///
-/// After both peers detect a dead link and remove each other, a fresh
-/// handshake triggers TCP connect-on-send to open a new connection.
+/// After both peers detect a dead link and remove each other, a fresh dial
+/// opens a new connection and sends the handshake on it.
 /// Verifies that bidirectional peering is restored. Each end's
 /// `check_link_heartbeats()` removes the peer once the link-dead timeout
 /// passes, so this covers the detection of the dead link as well as the
@@ -389,7 +389,7 @@ async fn test_tcp_reconnection_after_link_death() {
         "node 1 should have removed node 0"
     );
 
-    // Re-initiate handshake — triggers TCP connect-on-send
+    // Dial again: this opens a new TCP connection, then sends the handshake
     initiate_handshake(&mut nodes, 0, 1).await;
 
     // Drain to complete handshake + tree announce

@@ -59,7 +59,8 @@ tests of a module in the parent directory, declared from that module with
   `make_test_node` and its MTU and config forms, `node_as` (a test node
   with a given identity), `ordered_ids` (two identities in a requested
   node-address order, without redrawing), the shared
-  `LOOPBACK_REGISTRY`, `initiate_handshake` and `dial_at`,
+  `LOOPBACK_REGISTRY`, `initiate_handshake` and `dial_at` (both connect
+  the transport and wait for the connection before they send msg1),
   `process_available_packets` and `drain_all_packets`, loopback taps,
   delays, aliases and silenced links, `restarted_node`, `run_tree_test`,
   `converge_nodes`, `verify_tree_convergence`, `cleanup_nodes`, and
