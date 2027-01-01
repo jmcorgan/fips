@@ -110,10 +110,9 @@ Each subdirectory has its own README.
   function or field hands out is re-exported from its subsystem's
   `mod.rs`, even where only fips-mesh names it, so a caller can name what
   it is given: `routing::ErrorSynth`, `stp::ParentLoss`, lookup's
-  `Classification`, `PollOutcome`, `Ineligibility`, `BackoffEntry` and
-  `RecentRequest`, mmp's `ReceiverState`, `SenderState`,
-  `SpinBitState`, `PathMtuState` and `SrttEstimator`, and probe's
-  `PathFacts`, `FailKind`, `Overall`, `ResolveSource` and
+  `Eviction`, `Ineligibility` and `BackoffEntry`, mmp's `ReceiverState`,
+  `SenderState`, `SpinBitState`, `PathMtuState` and `SrttEstimator`, and
+  probe's `PathFacts`, `FailKind`, `Overall`, `ResolveSource` and
   `StageVerdict`.
 - **Shared code lives at this level.** A primitive two subsystems need
   goes here, not in one of them, and subsystems import it downward from

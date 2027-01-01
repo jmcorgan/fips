@@ -19,11 +19,13 @@ tests.
   `denies_wildcards` for another file that does the same. It is a child module
   of `../table.rs`, declared there with `#[path]`, as `node::settle::table::tests`.
 - `census.rs`: every field of `Node`, of the supervisor, of its names, of the
-  path driver, and of the node's runtime and its parts, each with what holds it
-  (a map wrapper of this module, the facets of the table whose rows it holds, or
-  an exemption with its reason), read against the structs' source; that every
-  facet has a field and every map wrapper is the table's; that a struct inside
-  another names the facets of the field that holds it; that `ActivePeer` has no
+  path driver, and of the node's runtime and its parts, each with
+  what holds it (a map wrapper of this module, the facets of the table whose
+  rows it holds, or an exemption with its reason), read against the structs'
+  source; that every facet has a field and every map wrapper is the table's;
+  that a struct inside another names the facets of the field that holds it, and
+  an owner in `fips-core` too, whose fields are listed in `fips_core::scan` and
+  read against its source by that crate's tests; that `ActivePeer` has no
   setter but the listed ones; and that every field of the peer's record is
   `pub(super)`. Each scan finds a planted line. The sources are read with LF
   line endings, and a test reads and plants in a CRLF copy, as a Windows
@@ -67,6 +69,10 @@ tests.
   routine of `../exec/remove.rs`, by a scan of the node's code outside its
   tests for a peer taken out of the peer map, with its one exemption and a
   planted line.
+- `owners.rs`: that every kind of effect the node's work queue (`../../work.rs`)
+  takes is that of an owner, a part of the node that only decides and asks for
+  the rest through the queue. The owners are `fips-core`'s, whose tests scan
+  them by `fips_core::scan` for what an owner may not do.
 - `scans.rs`: that no code of fips-mesh outside its tests builds,
   renews or closes a link's rekey or path machine but through the
   settlement core's join, with each exemption's reason and a check that
@@ -91,7 +97,7 @@ tests.
   any handshake or below the link layer.
   Each scan finds planted lines of every shape it reads.
 
-`remove.rs` and `scans.rs` walk the source with `crates/fips/src/node/tests/survivors.rs`'s
+`owners.rs`, `remove.rs` and `scans.rs` walk the source with `crates/fips/src/node/tests/survivors.rs`'s
 `sources`, and name each file with its `label`: the file's path below `src/`,
 its components joined with `/`, which is what their lists of allowed sites are
 written in. They read each file as it is checked out; every scan in them reads
@@ -99,10 +105,11 @@ by line, so a CRLF checkout reads as an LF one.
 
 ## Rules for this level
 
-- A new field of `Node`, of the supervisor, of its names, of the path driver, or
-  of the runtime or a part of it takes a line in `census.rs` in the same change,
-  and a new part a list; a new exemption states why no change to a held peer
-  writes the field.
+- A new field of `Node`, of the supervisor, of its names, of the path driver,
+  or of the runtime or a part of it takes a line in `census.rs` in the same
+  change, and a new part a list; a new field of an owner in `fips-core`,
+  such as the lookups, takes one in `fips_core::scan::OWNERS`. A new exemption
+  states why no change to a held peer writes the field.
 - A test that builds a state no writer builds goes through `raw` and marks the
   map, as `crates/fips/src/node/settle/README.md` says; a test of a writer does not.
 - A scan that compares a file with a path written in the test names it with

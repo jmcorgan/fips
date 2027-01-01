@@ -144,7 +144,7 @@ async fn an_answer_leaves_the_warmup_of_a_session_still_opening_alone() {
         LookupOutcomeKind::Sent,
         "precondition"
     );
-    let id = node.lookup.pending_lookups[&addr].ids[0];
+    let id = node.lookups.in_flight()[&addr].ids[0];
     let coords = TreeCoordinate::from_addrs(vec![addr, make_node_addr(0xF0)]).unwrap();
     let (logs, guard) = capture_logs_scoped();
 
@@ -265,7 +265,7 @@ async fn a_response_that_answers_no_question_of_ours_does_not_touch_the_key_cach
         "precondition"
     );
     assert_eq!(last_used(&node, &addr), used, "asking reads no key");
-    let id = node.lookup.pending_lookups[&addr].ids[0];
+    let id = node.lookups.in_flight()[&addr].ids[0];
 
     // The target is being looked up, but this is no answer to that request.
     node.handle_lookup_response(&peer, &signed_response_body(&target, id ^ 1, &coords))
@@ -299,7 +299,7 @@ async fn a_forged_answer_to_our_own_lookup_marks_the_targets_key_as_used_and_is_
         LookupOutcomeKind::Sent,
         "precondition"
     );
-    let id = node.lookup.pending_lookups[&addr].ids[0];
+    let id = node.lookups.in_flight()[&addr].ids[0];
     crate::time::step_wall(60_000);
 
     let forged = forged_response(&Identity::generate(), id, &addr);
@@ -316,7 +316,7 @@ async fn a_forged_answer_to_our_own_lookup_marks_the_targets_key_as_used_and_is_
         "defect: a check that fails must mark the key as used too"
     );
     assert!(
-        node.lookup.pending_lookups.contains_key(&addr)
+        node.lookups.in_flight().contains_key(&addr)
             && !node.coord_cache().contains(&addr, Node::route_now()),
         "defect: a forged answer must leave the lookup open and cache nothing"
     );

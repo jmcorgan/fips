@@ -50,7 +50,7 @@ const DEFAULT_BACKOFF_MAX_SECS: u64 = 0;
 /// The legitimate load is the number of distinct targets that failed within
 /// one backoff window plus one cap interval, which an ordinary node does not
 /// approach; the value has no measured basis and matches
-/// [`MAX_RECENT_LOOKUP_REQUESTS`]. At roughly 80 to 100 bytes an entry with
+/// `MAX_RECENT_LOOKUP_REQUESTS`. At roughly 80 to 100 bytes an entry with
 /// its expiry index (estimated) the table stays under about 400 KB. A sender
 /// that fails more targets than this only evicts the entries nearest expiry,
 /// and eviction fails open: an evicted target can only be retried sooner.
@@ -74,7 +74,7 @@ pub struct LookupBackoff<I> {
     base_ms: u64,
     /// Maximum backoff cap in milliseconds.
     max_ms: u64,
-    /// Entries evicted at the bound since the shell last took the count.
+    /// Entries evicted at the bound since the count was last taken.
     evicted: u64,
 }
 
@@ -307,7 +307,7 @@ pub struct LookupForwardRateLimiter<I> {
     min_interval_ms: u64,
     next_seq: u64,
     last_sweep: Option<I>,
-    /// Entries evicted at the bound since the shell last took the count.
+    /// Entries evicted at the bound since the count was last taken.
     evicted: u64,
 }
 
@@ -369,8 +369,8 @@ impl<I: Instant> LookupForwardRateLimiter<I> {
     ///
     /// The per-record purge only reaches the recording peer's own queue;
     /// this is what clears entries of peers that have gone quiet. The rebuild
-    /// keeps the index level with the map, as the dedup cache's
-    /// `purge_recent` does: an element survives only if its entry does.
+    /// keeps the index level with the map, as the dedup cache's `purge` does:
+    /// an element survives only if its entry does.
     ///
     /// An instant before the last sweep, which a monotonic clock does not
     /// give, makes a sweep due at once. Entries stamped after it would read
@@ -568,7 +568,6 @@ impl<I: Instant> LookupSignRateLimiter<I> {
     }
 
     /// Create with a custom burst and refill rate.
-    #[doc(hidden)]
     pub fn with_params(burst: f64, rate: f64) -> Self {
         Self {
             buckets: BTreeMap::new(),

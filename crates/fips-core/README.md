@@ -40,6 +40,8 @@ a user of the `fips` library names as `fips_core::...` or
   dial-time check share;
 - `utils::bound_log`, the latch that holds the log of a full table to two
   lines, which the lookups and the node's held packets share;
+- `utils::counts`, the trait by which a part that only decides adds to
+  counters the host keeps, which fips-mesh implements on its registry;
 - the rate limiters (`node::rate_limit`) and the stats history
   (`node::stats_history`), generic over `time::Clock`, with crate-private
   aliases over fips-mesh's `HostClock` in its `node::rate_limit` and
@@ -396,11 +398,12 @@ in any release:
   the `PATH_` constants the docs show, the FMP and FSP lifecycle cores,
   the spanning tree's state and `proto::bloom::BloomState`), the
   node's rate limiters and statistics history (`node`), the per-address
-  limiter (`proto::rate_limit`), `utils::bound_log`, `utils::hash`,
-  `utils::onlink`, `utils::punch` and `utils::routable`, and single items
-  elsewhere, such as the Noise session's worker hand-outs. `#[doc(hidden)]`
-  is a convention: the compiler still lets any crate use such an item, and a
-  crate that does takes on the risk of it changing.
+  limiter (`proto::rate_limit`), `utils::bound_log`,
+  `utils::counts`, `utils::hash`, `utils::onlink`, `utils::punch` and
+  `utils::routable`, and single items elsewhere, such as the Noise
+  session's worker hand-outs. `#[doc(hidden)]` is a convention: the
+  compiler still lets any crate use such an item, and a crate that does
+  takes on the risk of it changing.
 - Items compiled only with the `test-hooks` feature, which exists for
   fips-mesh's tests and its chaos break image. No package build enables
   it.

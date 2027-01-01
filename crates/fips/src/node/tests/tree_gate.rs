@@ -145,11 +145,11 @@ async fn p_under_q_with_cached_descendant() -> (Vec<TestNode>, NodeAddr) {
     assert!(cached(&nodes, p, &descendant), "setup: descendant cached");
     nodes[p]
         .node
-        .lookup
-        .backoff
+        .lookups
+        .backoff_mut()
         .record_failure(&make_node_addr(7), Node::route_now());
     assert_eq!(
-        nodes[p].node.lookup.backoff.entry_count(),
+        nodes[p].node.lookups.backoff().entry_count(),
         1,
         "setup: backoff entry planted"
     );
@@ -188,7 +188,7 @@ async fn a_sequence_only_parent_update_keeps_cached_descendants_and_lookup_backo
         "a parent update that left our path unchanged dropped a cached descendant"
     );
     assert_eq!(
-        nodes[p].node.lookup.backoff.entry_count(),
+        nodes[p].node.lookups.backoff().entry_count(),
         1,
         "a parent update that left our path unchanged cleared lookup backoff"
     );
@@ -213,7 +213,7 @@ async fn a_parent_path_change_drops_cached_descendants_and_lookup_backoff() {
         ancestry_before + 1
     );
     assert!(!cached(&nodes, p, &descendant));
-    assert_eq!(nodes[p].node.lookup.backoff.entry_count(), 0);
+    assert_eq!(nodes[p].node.lookups.backoff().entry_count(), 0);
 
     cleanup_nodes(&mut nodes).await;
 }

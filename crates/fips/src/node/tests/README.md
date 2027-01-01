@@ -11,11 +11,12 @@ library tests (`cargo test --lib`, or nextest), named
 Unit tests of a single node module live beside that module instead (for
 example `../settle/tests/`, `../peering/tests/`, `../dataplane/tests/`,
 `../netmon/tests.rs` and
-`../session/tests.rs`). Four files here are not node-level tests but unit
+`../session/tests.rs`). Six files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
 `../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`),
-`names.rs` (from `../names.rs`) and `reloadable.rs` (from `../reloadable.rs`).
+`effects.rs` (from `../effects.rs`), `names.rs` (from `../names.rs`),
+`reloadable.rs` (from `../reloadable.rs`) and `work.rs` (from `../work.rs`).
 
 ## How the tests run
 
@@ -209,7 +210,8 @@ it holds the node to. In outline:
   (a request remembered for at least 10 s and a retry refused for at most
   2 s, whatever is configured), `lookup_sends.rs` (a copy of a request that
   cannot be sent among several, two retries in one tick, a retry and a lookup
-  given up in one tick, a first attempt and a retry nobody was asked for, and
+  given up in one tick, a first attempt and a retry nobody was asked for, the
+  settings a request goes out with, that a refused lookup allocates nothing, and
   when the lines about a full lookup table come),
   `lookup_answers.rs` (what an accepted answer changes beyond the route: the
   open session's coordinate warmup and the key cache) and

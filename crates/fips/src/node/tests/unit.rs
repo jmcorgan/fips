@@ -67,18 +67,18 @@ fn test_node_with_identity_takes_lookup_backoff_and_forward_interval_from_config
     // Backoff is off by default; configured, a failure suppresses the target.
     let target = *Identity::generate().node_addr();
     let now = Node::route_now();
-    node.lookup.backoff.record_failure(&target, now);
-    assert!(node.lookup.backoff.is_suppressed(&target, now));
+    node.lookups.backoff_mut().record_failure(&target, now);
+    assert!(node.lookups.backoff().is_suppressed(&target, now));
     // The default two-second interval would refuse the second forward.
     let from = *Identity::generate().node_addr();
     assert!(
-        node.lookup
-            .forward_limiter
+        node.lookups
+            .forward_limiter_mut()
             .should_forward(&from, &target, now)
     );
     assert!(
-        node.lookup
-            .forward_limiter
+        node.lookups
+            .forward_limiter_mut()
             .should_forward(&from, &target, now)
     );
 }

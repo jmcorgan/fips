@@ -9,7 +9,8 @@
 //! its children: there U is the one that pauses.
 
 use super::bloom_moved::mesh;
-use super::spanning_tree::{TestNode, cleanup_nodes, run_tree_test};
+use super::discovery::{claim_in_filter, lookup_request_payload};
+use super::spanning_tree::{TestNode, cleanup_nodes, process_available_packets, run_tree_test};
 use super::*;
 use crate::node::diag::TreeRole;
 use crate::proto::bloom::{BloomFilter, ECHO_MIN_BITS, ECHO_WARN_MS, FilterAnnounce, Standing};
@@ -207,6 +208,18 @@ impl Chain {
     fn counters(&mut self) -> (u64, u64) {
         let bloom = &self.node().metrics().bloom;
         (bloom.accepted.get(), bloom.child_returns.get())
+    }
+
+    /// How many requests for `target` have reached P, and how many C.
+    async fn taken(&mut self, target: &NodeAddr) -> (usize, usize) {
+        process_available_packets(&mut self.nodes).await;
+        let at = |addr| {
+            let of = |tn: &&TestNode| tn.node.node_addr() == addr;
+            let node = &self.nodes.iter().find(of).expect("a node").node;
+            let recent = node.lookups.recent().requests.values();
+            recent.filter(|request| request.target == *target).count()
+        };
+        (at(&self.p), at(&self.c))
     }
 
     async fn cleanup(mut self) {
@@ -772,7 +785,7 @@ async fn show_bloom_tells_on_both_renders_what_is_concluded_about_a_child_and_no
 
 #[tokio::test]
 async fn a_child_that_another_peer_claims_is_treated_as_a_peer_outside_the_tree() {
-    use crate::proto::lookup::RoutingView;
+    use crate::proto::lookup::LookupView;
     let (mut chain, echo) = elsewhere().await;
     let (p, c) = (chain.p, chain.c);
     assert_eq!(chain.merged(&c), None);
@@ -780,24 +793,63 @@ async fn a_child_that_another_peer_claims_is_treated_as_a_peer_outside_the_tree(
     // It is sent everything, as a peer outside the tree is, and a lookup is
     // sent to it only when no tree peer matches.
     assert!(chain.outgoing(c).contains(&p));
-    let view = crate::node::handlers::lookup::NodeRoutingView::of(chain.node());
+    let view = chain.node().lookup_view();
     assert!(!view.is_tree_peer(&c) && view.is_tree_peer(&p));
-    assert!(view.peers_reaching(&c).contains(&c));
+    assert!(view.peers_reaching(&c).any(|peer| peer == c));
     assert_eq!(chain.stored(&c), Some(echo));
+    chain.cleanup().await;
+}
+
+/// What U sends by that rule. For an address both P and C claim it asks P alone,
+/// on its own account and for another. For one that only C claims it asks nobody
+/// itself, and hands another's request to C as to a peer outside the tree.
+#[tokio::test]
+async fn a_child_taken_for_elsewhere_is_only_passed_a_lookup_of_another_that_no_tree_peer_matches()
+{
+    let (mut chain, _) = elsewhere().await;
+    let (p, c) = (chain.p, chain.c);
+    let [both, only_c] = [0xB1, 0xB2].map(make_node_addr);
+    claim_in_filter(chain.node(), &p, &both);
+    claim_in_filter(chain.node(), &c, &both);
+    let fell_back = |chain: &mut Chain| {
+        let lookup = &chain.node().metrics().lookup;
+        lookup.req_fallback_forwarded.get()
+    };
+    let before = fell_back(&mut chain);
+
+    let outcome = chain.node().maybe_initiate_lookup(&both).await;
+    assert_eq!(outcome.fanout(), Some(1), "defect: it asks C as well");
+    assert_eq!(chain.taken(&both).await, (1, 0), "P alone is asked");
+    let request = lookup_request_payload(0xF1, &both);
+    let other = make_node_addr(0xCC);
+    chain.node().handle_lookup_request(&other, &request).await;
+    assert_eq!(chain.taken(&both).await, (2, 0), "P alone is passed it");
+    assert_eq!(fell_back(&mut chain), before);
+
+    claim_in_filter(chain.node(), &c, &only_c);
+    let outcome = chain.node().maybe_initiate_lookup(&only_c).await;
+    assert_eq!(outcome.fanout(), Some(0), "defect: it asks C");
+    assert_eq!(chain.taken(&only_c).await, (0, 0));
+    let request = lookup_request_payload(0xF2, &only_c);
+    chain.node().handle_lookup_request(&other, &request).await;
+    assert_eq!(chain.taken(&only_c).await, (0, 1), "C is passed it");
+    assert_eq!(fell_back(&mut chain), before + 1, "outside the tree");
+
+    assert_eq!(chain.standing(), Some(Standing::Elsewhere), "throughout");
     chain.cleanup().await;
 }
 
 #[tokio::test]
 async fn a_lookup_is_matched_against_the_latest_filter_of_a_doubted_child() {
-    use crate::proto::lookup::RoutingView;
+    use crate::proto::lookup::LookupView;
     let mut chain = Chain::new().await;
     let (_, sent) = chain.parent_side(0xA1, 1000).await;
     let (p, c) = (chain.p, chain.c);
     chain.announce(c, &sent).await;
     assert_eq!(chain.standing(), Some(Standing::Doubted));
     assert_eq!(held(&chain.outgoing(p), &addrs(0xA1, 20)), 0, "setup");
-    let view = crate::node::handlers::lookup::NodeRoutingView::of(chain.node());
-    let reaching = |addr: &NodeAddr| view.peers_reaching(addr).contains(&c);
+    let view = chain.node().lookup_view();
+    let reaching = |addr: &NodeAddr| view.peers_reaching(addr).any(|peer| peer == c);
     assert!(view.is_tree_peer(&c));
     assert_eq!(addrs(0xA1, 20).iter().filter(|a| reaching(a)).count(), 20);
     chain.cleanup().await;

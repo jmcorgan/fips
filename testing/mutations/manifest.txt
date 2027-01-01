@@ -941,3 +941,9 @@ StopSkipsSeam	red	fips-mesh	node::tests::order::a_stop_runs_its_steps_in_the_wri
 StopSkipsSeam	red	fips-mesh	node::tests::order::a_peer_receives_the_disconnect_of_a_stopping_node
 StopDropsLate	red	fips-mesh	node::tests::order::a_stop_runs_its_steps_in_the_written_order
 StopDropsLate	red	fips-mesh	node::tests::order::a_drain_broadcasts_once_and_its_teardown_does_not
+RetriesPlannedFirst	red	fips-mesh	node::tests::lookup_sends::a_retry_goes_out_after_what_the_failed_send_of_the_retry_before_it_caused
+RetriesPlannedFirst	red	fips-core	proto::lookup::tests::owner::a_tick_leaves_every_part_for_later_and_a_retry_asks_the_peers_there_are_by_then
+RetriesPlannedFirst	pass	fips-mesh	node::tests::lookup_sends::a_retry_whose_second_copy_cannot_be_sent_still_asks_the_third_peer
+UnaskedLookupKept	red	fips-mesh	node::tests::lookup_sends::a_lookup_that_asked_nobody_does_not_hold_back_the_next_one
+UnaskedLookupKept	red	fips-mesh	node::tests::lookup_sends::a_lookup_that_asked_nobody_starts_the_targets_back_off
+UnaskedLookupKept	red	fips-core	proto::lookup::tests::owner::a_lookup_with_nobody_to_ask_ends_as_a_failure_at_once

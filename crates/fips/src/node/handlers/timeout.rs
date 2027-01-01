@@ -616,7 +616,7 @@ impl Node {
             .iter()
             .filter_map(|(dest, stamp)| {
                 let live = self.sessions.contains_key(dest)
-                    || self.lookup.pending_lookups.contains_key(dest)
+                    || self.lookups.is_pending(dest)
                     || self.peers.values().any(|peer| peer.may_reach(dest));
                 let age = now.saturating_duration_since(stamp.since);
                 is_stranded(live, in_hold, age, max_age)

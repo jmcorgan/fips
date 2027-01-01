@@ -107,8 +107,8 @@ fn lookup_node(config: Config) -> (Node, NodeAddr) {
 
 /// The attempt number of the pending lookup for `target`.
 fn attempt(node: &Node, target: &NodeAddr) -> u8 {
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight()
         .get(target)
         .expect("precondition: the lookup is still pending")
         .attempt
@@ -137,8 +137,8 @@ fn suppressed(node: &Node) -> u64 {
 
 /// Record `request_id` as outstanding for `target`, as a sent lookup does.
 fn seed_pending_lookup(node: &mut Node, target: NodeAddr, request_id: u64) {
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .entry(target)
         .or_insert_with(|| crate::proto::lookup::PendingLookup::new(route_now()))
         .record(request_id);

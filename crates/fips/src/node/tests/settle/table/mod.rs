@@ -612,9 +612,9 @@ fn read(
         Row::LookupBackoff => format!(
             "{:?}",
             (
-                node.lookup.backoff.failure_count(peer),
-                node.lookup
-                    .backoff
+                node.lookups.backoff().failure_count(peer),
+                node.lookups
+                    .backoff()
                     .entries
                     .get(peer)
                     .map(|e| e.suppress_until),
@@ -1011,10 +1011,13 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         Row::LookupBackoff => {
             // The default configuration disables the backoff, which then
             // holds nothing; it is enabled here so the row has state.
-            if !node.lookup.backoff.is_enabled() {
-                node.lookup.backoff = fips_core::proto::lookup::LookupBackoff::with_params(1, 60);
+            if !node.lookups.backoff().is_enabled() {
+                *node.lookups.backoff_mut() =
+                    fips_core::proto::lookup::LookupBackoff::with_params(1, 60);
             }
-            node.lookup.backoff.record_failure(peer, Node::route_now());
+            node.lookups
+                .backoff_mut()
+                .record_failure(peer, Node::route_now());
         }
         Row::PathConnects => node.paths.wait(*peer, spare),
         Row::PathCloses => {

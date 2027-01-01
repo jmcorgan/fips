@@ -37,10 +37,13 @@ changing anything here.
   every layer. The fips-mesh crate reaches it as `crate::proto`. Its own
   README describes it.
 - `scan.rs`: the reading of Rust source that both crates' tests hold code
-  by: its tokens, and a struct's fields against a list of them
-  (`assert_listed`). Each crate scans its own sources, since a packaged
-  crate has no other's beside it. Compiled for tests and under the
-  `test-hooks` feature only, and hidden from the documentation.
+  by: its tokens, a struct's fields against a list of them
+  (`assert_listed`), and whether an owner, a part of the node that only
+  decides, does more than that (`assert_decides`). Each crate scans its own
+  sources, since a packaged crate has no other's beside it. `OWNERS` lists
+  the owners of this crate with their fields; a new one goes there.
+  Compiled for tests and under the `test-hooks` feature only, and hidden
+  from the documentation.
 - `time/`: the `Clock` and `Instant` traits, through which the host
   supplies the time. The core takes instants as arguments and never
   reads a clock. Its own README describes it.
@@ -50,8 +53,9 @@ changing anything here.
 - `utils/`: small shared value types: the session index and its
   allocator, which draws from the host's entropy source, the hash
   map for keys a peer can choose, keyed from that source, the set of
-  this node's interface prefixes, and the latch that holds the log of a
-  full table to two lines.
+  this node's interface prefixes, the latch that holds the log of a full
+  table to two lines, and the trait by which an owner adds to counters the
+  host keeps.
   Its own README describes it.
 - `tests/`: the unit tests of the files at this level, attached from
   each file by `#[path]`. Its own README describes it.

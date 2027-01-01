@@ -3466,7 +3466,7 @@ async fn inside_the_hold_a_bloom_miss_packet_is_held_and_a_retransmit_after_the_
     nodes[0].node.check_timeouts().await;
     assert_eq!(nodes[0].node.pending_tun_total_packets(), 2);
     assert!(a_rx.try_recv().is_err());
-    assert!(nodes[0].node.lookup.pending_lookups.contains_key(&c));
+    assert!(nodes[0].node.lookups.in_flight().contains_key(&c));
 
     drain_to_quiescence(&mut nodes).await;
     assert!(

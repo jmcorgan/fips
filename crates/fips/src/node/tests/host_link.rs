@@ -267,8 +267,8 @@ async fn the_adapter_copy_follows_a_discovery_response() {
     let target_fips = fips_core::identity::Ipv6Address::from_node_addr(&target);
     let coords = TreeCoordinate::from_addrs(vec![target, make_node_addr(0xF0)]).unwrap();
     node.register_identity(target, target_identity.pubkey_full());
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .entry(target)
         .or_insert_with(|| crate::proto::lookup::PendingLookup::new(Node::route_now()))
         .record(802);
@@ -887,7 +887,7 @@ async fn a_lookup_that_times_out_for_a_destination_evicted_while_it_waited_answe
 
     // A lookup sent at time 0 times out finally once each rung of the
     // configured ladder has passed.
-    node.lookup.pending_lookups.insert(
+    node.lookups.in_flight_mut().insert(
         *target.node_addr(),
         crate::proto::lookup::PendingLookup::new(crate::time::at::<HostClock>(0)),
     );
@@ -897,7 +897,7 @@ async fn a_lookup_that_times_out_for_a_destination_evicted_while_it_waited_answe
         node.check_pending_lookups(crate::time::at::<HostClock>(at))
             .await;
     }
-    assert!(node.lookup.pending_lookups.is_empty(), "timed out");
+    assert!(node.lookups.in_flight().is_empty(), "timed out");
 
     use crate::ipv6tun::icmp::{DestUnreachableCode, build_dest_unreachable};
     let us = node.identity().address().to_ipv6();

@@ -26,7 +26,7 @@ async fn test_request_decode_error() {
     let from = make_node_addr(0xAA);
     // Too-short payload: should log error and return without panic
     node.handle_lookup_request(&from, &[0x00; 5]).await;
-    assert!(node.lookup.recent_requests.is_empty());
+    assert!(node.lookups.recent().requests.is_empty());
 }
 
 #[tokio::test]
@@ -42,11 +42,11 @@ async fn test_request_dedup() {
 
     // First request: accepted
     node.handle_lookup_request(&from, payload).await;
-    assert_eq!(node.lookup.recent_requests.len(), 1);
+    assert_eq!(node.lookups.recent().requests.len(), 1);
 
     // Duplicate request: dropped
     node.handle_lookup_request(&from, payload).await;
-    assert_eq!(node.lookup.recent_requests.len(), 1);
+    assert_eq!(node.lookups.recent().requests.len(), 1);
 }
 
 #[tokio::test]
@@ -64,7 +64,7 @@ async fn test_request_target_is_self() {
     // Should succeed without panic (response send will fail silently
     // since we have no peers to route toward origin)
     node.handle_lookup_request(&from, payload).await;
-    assert!(node.lookup.recent_requests.contains_key(&777));
+    assert!(node.lookups.recent().requests.contains_key(&777));
 }
 
 #[tokio::test]
@@ -80,7 +80,7 @@ async fn test_request_ttl_zero_not_forwarded() {
 
     node.handle_lookup_request(&from, payload).await;
     // Request recorded, but not forwarded (TTL=0, and no peers anyway)
-    assert!(node.lookup.recent_requests.contains_key(&666));
+    assert!(node.lookups.recent().requests.contains_key(&666));
 }
 
 // ============================================================================
@@ -88,13 +88,12 @@ async fn test_request_ttl_zero_not_forwarded() {
 // ============================================================================
 
 /// Record `request_id` as outstanding for `target`, exactly as
-/// `initiate_lookup` does when it puts a request on the wire. The response
-/// handler correlates against this, so a unit test that hands the handler a
-/// response without it is testing the correlation gate rather than whatever
-/// it names.
+/// `Lookups::attempt` does when it makes a request. A response is correlated
+/// against this, so a unit test that hands the handler a response without it
+/// is testing the correlation gate rather than whatever it names.
 fn seed_pending_lookup(node: &mut Node, target: fips_core::identity::NodeAddr, request_id: u64) {
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .entry(target)
         .or_insert_with(|| crate::proto::lookup::PendingLookup::new(route_now()))
         .record(request_id);
@@ -133,7 +132,7 @@ async fn test_response_originator_caches_route() {
     let payload = &response.encode()[1..]; // skip msg_type
 
     // No entry in recent_requests for 555 → we're the originator
-    assert!(!node.lookup.recent_requests.contains_key(&555));
+    assert!(!node.lookups.recent().requests.contains_key(&555));
 
     node.handle_lookup_response(&from, payload).await;
 
@@ -162,7 +161,7 @@ async fn test_response_transit_needs_recent_request() {
     // Simulate being a transit node: record a recent_request for this ID
     let mut recent = RecentRequest::new(make_node_addr(0xDD), target, route_now());
     recent.forwarded_to.push(from);
-    node.lookup.recent_requests.insert(444, recent);
+    node.lookups.recent_mut().requests.insert(444, recent);
 
     // Handle response — should try to reverse-path forward to 0xDD
     // (will fail silently since 0xDD is not an actual peer)
@@ -357,7 +356,7 @@ async fn test_unsolicited_lookup_response_is_dropped_before_proof_verification()
     let body = signed_response_body(&target_identity, 900, &coords);
 
     assert!(
-        node.lookup.pending_lookups.is_empty(),
+        node.lookups.in_flight().is_empty(),
         "precondition: this node has no lookup outstanding for anything"
     );
 
@@ -398,13 +397,7 @@ async fn test_lookup_response_with_a_request_id_we_never_issued_is_dropped() {
     let coords = register_lookup_target(&mut node, &target_identity);
 
     node.initiate_lookup(&target, 5).await;
-    let issued = node
-        .lookup
-        .pending_lookups
-        .get(&target)
-        .unwrap()
-        .ids
-        .clone();
+    let issued = node.lookups.in_flight().get(&target).unwrap().ids.clone();
     assert_eq!(issued.len(), 1, "precondition: one attempt went out");
 
     let body = signed_response_body(&target_identity, issued[0] ^ 1, &coords);
@@ -415,7 +408,7 @@ async fn test_lookup_response_with_a_request_id_we_never_issued_is_dropped() {
         "a response bearing an id we never issued must not reach the coordinate cache"
     );
     assert!(
-        node.lookup.pending_lookups.contains_key(&target),
+        node.lookups.in_flight().contains_key(&target),
         "it must not cancel the lookup that is genuinely outstanding"
     );
     assert_eq!(node.metrics().lookup.resp_unsolicited.get(), 1);
@@ -433,7 +426,7 @@ async fn test_a_response_matching_a_pending_attempt_is_accepted_and_clears_the_p
     let coords = register_lookup_target(&mut node, &target_identity);
 
     node.initiate_lookup(&target, 5).await;
-    let issued = node.lookup.pending_lookups.get(&target).unwrap().ids[0];
+    let issued = node.lookups.in_flight().get(&target).unwrap().ids[0];
 
     let body = signed_response_body(&target_identity, issued, &coords);
     node.handle_lookup_response(&from, &body).await;
@@ -444,7 +437,7 @@ async fn test_a_response_matching_a_pending_attempt_is_accepted_and_clears_the_p
         "a response to our own outstanding request must be cached"
     );
     assert!(
-        !node.lookup.pending_lookups.contains_key(&target),
+        !node.lookups.in_flight().contains_key(&target),
         "accepting it must clear the pending lookup"
     );
     assert_eq!(node.metrics().lookup.resp_accepted.get(), 1);
@@ -465,13 +458,7 @@ async fn test_a_late_response_for_an_earlier_retry_attempt_is_still_accepted() {
 
     node.initiate_lookup(&target, 5).await;
     node.initiate_lookup(&target, 5).await;
-    let issued = node
-        .lookup
-        .pending_lookups
-        .get(&target)
-        .unwrap()
-        .ids
-        .clone();
+    let issued = node.lookups.in_flight().get(&target).unwrap().ids.clone();
     assert_eq!(issued.len(), 2, "precondition: two attempts, two ids");
 
     let body = signed_response_body(&target_identity, issued[0], &coords);
@@ -498,7 +485,7 @@ async fn test_a_second_genuine_response_after_the_first_is_accepted_is_dropped()
     let coords = register_lookup_target(&mut node, &target_identity);
 
     node.initiate_lookup(&target, 5).await;
-    let issued = node.lookup.pending_lookups.get(&target).unwrap().ids[0];
+    let issued = node.lookups.in_flight().get(&target).unwrap().ids[0];
     let body = signed_response_body(&target_identity, issued, &coords);
 
     node.handle_lookup_response(&from, &body).await;
@@ -535,7 +522,7 @@ async fn test_a_validly_signed_response_for_a_retired_lookup_is_dropped() {
     let coords = register_lookup_target(&mut node, &target_identity);
 
     node.initiate_lookup(&target, 5).await;
-    let issued = node.lookup.pending_lookups.get(&target).unwrap().ids[0];
+    let issued = node.lookups.in_flight().get(&target).unwrap().ids[0];
 
     // Drive the whole ladder: three retries, then the final timeout.
     let mut now = route_now();
@@ -544,7 +531,7 @@ async fn test_a_validly_signed_response_for_a_retired_lookup_is_dropped() {
         node.check_pending_lookups(now).await;
     }
     assert!(
-        !node.lookup.pending_lookups.contains_key(&target),
+        !node.lookups.in_flight().contains_key(&target),
         "precondition: the ladder retired the lookup"
     );
 
@@ -587,19 +574,19 @@ async fn test_recent_request_expiry() {
     // made that long ago. The clock moves forward rather than the request
     // being stamped in the past: a monotonic clock may not reach back past
     // the host's boot, as Windows' does not.
-    node.lookup.recent_requests.insert(
+    node.lookups.recent_mut().requests.insert(
         123,
         RecentRequest::new(make_node_addr(1), make_node_addr(0xF0), route_now()),
     );
     crate::time::advance(Duration::from_millis(11_000));
 
     // Insert a recent request
-    node.lookup.recent_requests.insert(
+    node.lookups.recent_mut().requests.insert(
         456,
         RecentRequest::new(make_node_addr(2), make_node_addr(0xF0), route_now()),
     );
 
-    assert_eq!(node.lookup.recent_requests.len(), 2);
+    assert_eq!(node.lookups.recent().requests.len(), 2);
 
     // Trigger purge via a new lookup request
     let target = make_node_addr(0xBB);
@@ -611,9 +598,9 @@ async fn test_recent_request_expiry() {
         .await;
 
     // Old entry (123) should be purged, recent entry (456) and new entry (789) kept
-    assert!(!node.lookup.recent_requests.contains_key(&123));
-    assert!(node.lookup.recent_requests.contains_key(&456));
-    assert!(node.lookup.recent_requests.contains_key(&789));
+    assert!(!node.lookups.recent().requests.contains_key(&123));
+    assert!(node.lookups.recent().requests.contains_key(&456));
+    assert!(node.lookups.recent().requests.contains_key(&789));
 }
 
 // ============================================================================
@@ -688,7 +675,7 @@ async fn test_a_full_dedup_cache_admits_the_new_request_by_evicting_the_oldest()
 
     flood_requests(&mut node, &from, 1, MAX_RECENT_LOOKUP_REQUESTS as u64).await;
     assert_eq!(
-        node.lookup.recent_requests.len(),
+        node.lookups.recent().requests.len(),
         MAX_RECENT_LOOKUP_REQUESTS,
         "precondition: the cache is full, or the rest observes nothing"
     );
@@ -697,15 +684,15 @@ async fn test_a_full_dedup_cache_admits_the_new_request_by_evicting_the_oldest()
     node.handle_lookup_request(&from, &payload).await;
 
     assert!(
-        node.lookup.recent_requests.contains_key(&u64::MAX),
+        node.lookups.recent().requests.contains_key(&u64::MAX),
         "the arriving request must be recorded, so its response can be routed back"
     );
     assert!(
-        !node.lookup.recent_requests.contains_key(&1),
+        !node.lookups.recent().requests.contains_key(&1),
         "room is made by dropping the oldest entry"
     );
     assert_eq!(
-        node.lookup.recent_requests.len(),
+        node.lookups.recent().requests.len(),
         MAX_RECENT_LOOKUP_REQUESTS,
         "the cache stays at its bound"
     );
@@ -734,16 +721,17 @@ async fn test_a_flooding_peer_evicts_only_its_own_dedup_entries() {
     flood_requests(&mut node, &flooder, 1000, MIN_RECENT_PER_PEER as u64 + 1).await;
 
     assert!(
-        node.lookup.recent_requests.contains_key(&7),
+        node.lookups.recent().requests.contains_key(&7),
         "a light peer's reverse-path entry must survive a neighbour's flood"
     );
     assert!(
-        !node.lookup.recent_requests.contains_key(&1000),
+        !node.lookups.recent().requests.contains_key(&1000),
         "the flooder's own oldest entry is what pays for its newest"
     );
     assert!(
-        node.lookup
-            .recent_requests
+        node.lookups
+            .recent()
+            .requests
             .contains_key(&(1000 + MIN_RECENT_PER_PEER as u64)),
         "and its newest is admitted rather than dropped"
     );
@@ -760,7 +748,7 @@ async fn test_a_node_whose_dedup_cache_is_flooded_still_answers_a_lookup_for_its
 
     flood_requests(&mut node, &flooder, 1, MAX_RECENT_LOOKUP_REQUESTS as u64).await;
     assert_eq!(
-        node.lookup.recent_requests.len(),
+        node.lookups.recent().requests.len(),
         MAX_RECENT_LOOKUP_REQUESTS,
         "precondition: the cache is full, or the lookup below is not tested against a flood"
     );
@@ -790,14 +778,15 @@ async fn test_the_dedup_index_stays_level_with_the_cache_across_insert_duplicate
     flood_requests(&mut node, &peers[1], 500, 5).await;
 
     let indexed: usize = node
-        .lookup
-        .recent_by_peer
+        .lookups
+        .recent()
+        .by_peer
         .values()
         .map(|ids| ids.len())
         .sum();
     assert_eq!(
         indexed,
-        node.lookup.recent_requests.len(),
+        node.lookups.recent().requests.len(),
         "every cached request is indexed exactly once"
     );
 
@@ -807,11 +796,11 @@ async fn test_the_dedup_index_stays_level_with_the_cache_across_insert_duplicate
     node.purge_expired_requests(future);
 
     assert!(
-        node.lookup.recent_requests.is_empty(),
+        node.lookups.recent().requests.is_empty(),
         "precondition: the purge removed everything"
     );
     assert!(
-        node.lookup.recent_by_peer.is_empty(),
+        node.lookups.recent().by_peer.is_empty(),
         "the index must not keep entries the cache no longer holds"
     );
 }
@@ -884,7 +873,7 @@ async fn test_request_forwarding_two_node() {
 
     // Node1 should have recorded the request
     assert!(
-        nodes[1].node.lookup.recent_requests.contains_key(&42),
+        nodes[1].node.lookups.recent().requests.contains_key(&42),
         "Node 1 should have recorded the forwarded request"
     );
 
@@ -949,13 +938,13 @@ async fn test_request_three_node_chain() {
 
     // Node1 should have been a transit node (has the request_id in recent_requests)
     assert!(
-        !nodes[1].node.lookup.recent_requests.is_empty(),
+        !nodes[1].node.lookups.recent().requests.is_empty(),
         "Node 1 should have recorded the forwarded request"
     );
 
     // Node2 should have received the request (it's the target)
     assert!(
-        !nodes[2].node.lookup.recent_requests.is_empty(),
+        !nodes[2].node.lookups.recent().requests.is_empty(),
         "Node 2 should have received the request"
     );
 
@@ -1001,7 +990,7 @@ async fn test_request_dedup_convergent_paths() {
 
     // Node2 (the target) must have received the request
     assert!(
-        nodes[2].node.lookup.recent_requests.contains_key(&300),
+        nodes[2].node.lookups.recent().requests.contains_key(&300),
         "Node 2 (target) should have received the request"
     );
 
@@ -1200,9 +1189,9 @@ async fn test_discovery_100_nodes() {
 async fn test_response_path_mtu_two_node() {
     // Two-node topology: node0 — node1
     // Node0 initiates lookup for node1. node1 is the target and generates
-    // the response: send_lookup_response folds in node1's own outgoing-link
-    // MTU before sending, so path_mtu reflects the target-edge link
-    // constraint (the test transport MTU, 1280) even with no transit hops.
+    // the response, folding in its own outgoing-link MTU before the send,
+    // so path_mtu reflects the target-edge link constraint (the test
+    // transport MTU, 1280) even with no transit hops.
     // Without that target-edge fold, a 2-node lookup would leave path_mtu
     // at u16::MAX since no transit min-fold runs.
     let edges = vec![(0, 1)];
@@ -1241,7 +1230,7 @@ async fn test_apply_outgoing_link_mtu_to_response_unknown_peer_noop() {
     // When next_hop is not a directly-connected peer (no entry in
     // self.peers), apply_outgoing_link_mtu_to_response is a no-op and the
     // response's path_mtu is left unchanged. Pins the early-return path.
-    let node = make_node();
+    let mut node = make_node();
     let unknown = make_node_addr(0x99);
 
     let coords = TreeCoordinate::from_addrs(vec![unknown, make_node_addr(0)]).unwrap();
@@ -1710,7 +1699,7 @@ async fn test_a_later_solicited_response_of_the_same_path_mtu_keeps_the_learn_ti
     node.handle_lookup_response(&from, &answer(806)).await;
 
     assert!(
-        !node.lookup.pending_lookups.contains_key(&target),
+        !node.lookups.in_flight().contains_key(&target),
         "precondition: the second response was accepted as solicited"
     );
     assert_eq!(
@@ -2000,22 +1989,17 @@ fn the_startup_sweep_age_filter_measures_advert_age_on_the_wall_clock() {
 /// Asserts:
 ///   1. **Sequence timing** — retries fire at the cumulative deadlines
 ///      (t=3100ms, 6100ms, 9100ms) and unreachable at t=15100ms.
-///   2. **Fresh `initiate_lookup` per attempt** — `req_initiated` counter
-///      increments by exactly one on each retry. The actual `request_id`
-///      is drawn via `rand::rng().random()` at the shell inside
-///      `initiate_lookup` and passed to `LookupRequest::new(...)`; it is
-///      not stored on the originator side, so per-attempt freshness is
-///      verified indirectly: each `req_initiated` increment corresponds
-///      to one fresh `initiate_lookup` call.
+///   2. **A new request per attempt** — `req_initiated` counter
+///      increments by exactly one on each retry. `Lookups::attempt` adds
+///      to it and draws a `request_id` each time it is called, so each
+///      increment corresponds to one request with an id of its own.
 ///   3. **Final-timeout state transitions** — `pending_lookups` entry is
 ///      removed, `lookup.resp_timed_out` counter ticks, queued packet
 ///      is drained, and an ICMPv6 Destination Unreachable frame is
 ///      emitted via the TUN sender.
 ///
-/// Skipped: direct request_id capture (originator does not record its
-/// own request_ids; would require production instrumentation). The
-/// `req_initiated` counter is the strongest cleanly-observable signal
-/// that `initiate_lookup` ran fresh on each attempt.
+/// Skipped: the request_ids themselves. The `req_initiated` counter is
+/// the signal that each attempt made a request.
 #[tokio::test]
 async fn test_check_pending_lookups_default_sequence_unreachable() {
     use crate::peer::ActivePeer;
@@ -2046,7 +2030,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     //   - has the target in its inbound bloom filter (so `may_reach` is true),
     //   - declares us as its parent (so `is_tree_peer` returns true).
     // The peer has no Noise session, so `send_encrypted_link_message` will
-    // fail at the wire-send step — but `initiate_lookup` already incremented
+    // fail at the wire-send step — but `Lookups::attempt` already incremented
     // `req_initiated` and the failure is logged at `debug!`. The state-
     // machine bookkeeping we want to test runs to completion either way.
     let peer_identity_full = Identity::generate();
@@ -2090,8 +2074,8 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // Inject a PendingLookup directly: attempt=1, last_sent_ms=0. This
     // mirrors the post-condition of a successful `maybe_initiate_lookup`
     // at t=0 without depending on wall-clock-derived `Self::now_ms()`.
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .insert(target_addr, PendingLookup::new(at::<HostClock>(0)));
 
     let baseline_initiated = node.metrics().lookup.req_initiated.get();
@@ -2101,8 +2085,8 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     node.check_pending_lookups(at::<HostClock>(3100)).await;
     {
         let entry = node
-            .lookup
-            .pending_lookups
+            .lookups
+            .in_flight()
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 2, "after retry #1, attempt should be 2");
@@ -2118,8 +2102,8 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     node.check_pending_lookups(at::<HostClock>(6100)).await;
     {
         let entry = node
-            .lookup
-            .pending_lookups
+            .lookups
+            .in_flight()
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 3, "after retry #2, attempt should be 3");
@@ -2135,8 +2119,8 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     node.check_pending_lookups(at::<HostClock>(9100)).await;
     {
         let entry = node
-            .lookup
-            .pending_lookups
+            .lookups
+            .in_flight()
             .get(&target_addr)
             .expect("still pending");
         assert_eq!(entry.attempt, 4, "after retry #3, attempt should be 4");
@@ -2151,7 +2135,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
     // --- Just-before-final: at t=15099ms the 6s window is not yet reached ---
     node.check_pending_lookups(at::<HostClock>(15_099)).await;
     assert!(
-        node.lookup.pending_lookups.contains_key(&target_addr),
+        node.lookups.in_flight().contains_key(&target_addr),
         "6s window not yet expired: pending_lookup must persist"
     );
     assert_eq!(
@@ -2174,7 +2158,7 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
 
     // Pending lookup is dropped.
     assert!(
-        !node.lookup.pending_lookups.contains_key(&target_addr),
+        !node.lookups.in_flight().contains_key(&target_addr),
         "final timeout must remove the pending_lookups entry"
     );
     // resp_timed_out counter ticked.
@@ -2183,11 +2167,11 @@ async fn test_check_pending_lookups_default_sequence_unreachable() {
         baseline_timed_out + 1,
         "final timeout must increment lookup.resp_timed_out"
     );
-    // No additional initiate_lookup on the timeout step.
+    // No request is made on the timeout step.
     assert_eq!(
         node.metrics().lookup.req_initiated.get(),
         baseline_initiated + 3,
-        "the final-timeout step must NOT call initiate_lookup"
+        "the final-timeout step must NOT make a request"
     );
     // Queued packet was drained from pending_tun_packets.
     assert!(
@@ -2446,7 +2430,7 @@ async fn native_datagrams_held_for_destinations_with_no_session_and_no_lookup_ar
         "precondition: the native queue must hold the destination limit"
     );
     assert!(
-        node.sessions.is_empty() && node.lookup.pending_lookups.is_empty(),
+        node.sessions.is_empty() && node.lookups.in_flight().is_empty(),
         "precondition: no held destination may have a session or a pending lookup"
     );
 
@@ -2474,7 +2458,7 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
 
     // A lookup in flight, as a successful `maybe_initiate_lookup` at t=0
     // leaves it; the send below is then deduplicated against it.
-    node.lookup.pending_lookups.insert(
+    node.lookups.in_flight_mut().insert(
         dest_addr,
         crate::proto::lookup::PendingLookup::new(at::<HostClock>(0)),
     );
@@ -2506,7 +2490,7 @@ async fn native_datagrams_held_while_a_lookup_is_pending_are_kept_and_released_a
         node.check_pending_lookups(at::<HostClock>(now_ms)).await;
     }
     assert!(
-        !node.lookup.pending_lookups.contains_key(&dest_addr),
+        !node.lookups.in_flight().contains_key(&dest_addr),
         "precondition: the lookup must have timed out after its last attempt"
     );
 
@@ -2838,7 +2822,7 @@ async fn a_tun_packet_to_a_destination_no_peer_filter_reaches_is_answered_with_n
     );
     assert_no_route(&answers[0]);
     assert_eq!(node.pending_tun_destinations(), 0, "nothing may be held");
-    assert!(node.lookup.pending_lookups.is_empty());
+    assert!(node.lookups.in_flight().is_empty());
     assert!(node.sessions.is_empty());
 }
 
@@ -2879,7 +2863,7 @@ async fn two_hundred_fifty_seven_unreachable_destinations_each_get_no_route_and_
     );
     assert_eq!(largest_held, 0, "no unreachable destination may be held");
     assert_eq!(
-        node.lookup.backoff.entry_count(),
+        node.lookups.backoff().entry_count(),
         0,
         "the default disabled backoff must record none of the misses"
     );
@@ -2913,7 +2897,7 @@ async fn a_tun_packet_whose_destination_only_a_non_tree_peer_filter_reaches_is_a
     );
     assert_no_route(&answers[0]);
     assert_eq!(node.pending_tun_destinations(), 0);
-    assert!(node.lookup.pending_lookups.is_empty());
+    assert!(node.lookups.in_flight().is_empty());
 }
 
 #[tokio::test]
@@ -2942,7 +2926,7 @@ async fn after_the_hold_a_packet_to_a_direct_peer_whose_session_setup_fails_is_n
     );
     assert!(node.sessions.is_empty(), "control: no session was started");
     assert!(
-        node.lookup.pending_lookups.is_empty(),
+        node.lookups.in_flight().is_empty(),
         "control: no lookup is pending"
     );
     assert_eq!(
@@ -3174,8 +3158,8 @@ async fn a_destination_first_held_inside_the_hold_whose_lookup_starts_later_is_a
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
     node.backdate_held_for_test(&dest, backdate);
     let first = node.pending_tun_since[&dest].since;
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .insert(dest, crate::proto::lookup::PendingLookup::new(route_now()));
     let deduplicated = node.metrics().lookup.req_deduplicated.get();
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
@@ -3251,7 +3235,7 @@ async fn a_stale_first_held_stamp_left_by_a_removal_site_that_does_not_clear_it_
     );
 
     // Each rung of the lookup ladder in turn, so the last ends the lookup.
-    let t0 = node.lookup.pending_lookups[&dest].initiated;
+    let t0 = node.lookups.in_flight()[&dest].initiated;
     let mut step = 0;
     for rung in node.config().node.lookup.attempt_timeouts_secs.clone() {
         step += rung * 1000;
@@ -3291,8 +3275,8 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
     let mut held = Vec::with_capacity(cap);
     for _ in 0..cap {
         let dest = registered_destination(&mut node);
-        node.lookup
-            .pending_lookups
+        node.lookups
+            .in_flight_mut()
             .insert(dest, PendingLookup::new(at::<HostClock>(0)));
         node.handle_tun_outbound(tun_packet(&node, &dest)).await;
         held.push(dest);
@@ -3300,8 +3284,8 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
     assert_eq!(node.pending_tun_destinations(), cap, "precondition: full");
 
     let late = registered_destination(&mut node);
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .insert(late, PendingLookup::new(at::<HostClock>(0)));
     node.handle_tun_outbound(tun_packet(&node, &late)).await;
 
@@ -3323,7 +3307,7 @@ async fn with_the_held_table_full_of_destinations_awaiting_lookups_a_new_destina
     assert_eq!(node.pending_tun_since.len(), cap, "no stamp for a refusal");
 
     // One destination's lookup ends; the tick releases it.
-    node.lookup.pending_lookups.remove(&held[0]);
+    node.lookups.in_flight_mut().remove(&held[0]);
     node.check_timeouts().await;
     let answers = drain_tun(&rx);
     assert_eq!(
@@ -3414,7 +3398,7 @@ async fn retransmits_riding_a_lookup_frozen_by_a_backward_clock_step_do_not_keep
     let mut frozen = crate::proto::lookup::PendingLookup::new(ahead);
     frozen.attempt = 4;
     frozen.last_sent = ahead;
-    node.lookup.pending_lookups.insert(dest, frozen);
+    node.lookups.in_flight_mut().insert(dest, frozen);
 
     let deduplicated = node.metrics().lookup.req_deduplicated.get();
     node.handle_tun_outbound(tun_packet(&node, &dest)).await;
@@ -3449,7 +3433,7 @@ async fn retransmits_riding_a_lookup_frozen_by_a_backward_clock_step_do_not_keep
         rounds.push((answers.len(), node.pending_tun_total_packets()));
     }
     assert!(
-        node.lookup.pending_lookups.contains_key(&dest),
+        node.lookups.in_flight().contains_key(&dest),
         "control: the lookup stayed pending throughout"
     );
     // (answers, packets still held) per round: a hold is kept one step, under
@@ -3602,8 +3586,9 @@ async fn lookup_raced_by_a_forger(
         process_available_packets(nodes).await;
         let ids: Vec<u64> = nodes[forger]
             .node
-            .lookup
-            .recent_requests
+            .lookups
+            .recent()
+            .requests
             .keys()
             .copied()
             .collect();
@@ -3661,7 +3646,7 @@ async fn a_forged_response_does_not_stop_the_genuine_response_being_relayed() {
         "precondition: the forgery reached the origin and failed its proof check"
     );
     assert!(
-        nodes[D].node.lookup.recent_requests.len() == 1,
+        nodes[D].node.lookups.recent().requests.len() == 1,
         "precondition: the target received the request and answered it"
     );
     assert!(
@@ -3702,7 +3687,7 @@ async fn the_genuine_response_survives_a_forgery_two_hops_up() {
         "precondition: the forgery reached the origin and failed its proof check"
     );
     assert!(
-        nodes[D].node.lookup.recent_requests.len() == 1,
+        nodes[D].node.lookups.recent().requests.len() == 1,
         "precondition: the target received the request and answered it"
     );
     assert!(
@@ -3746,7 +3731,7 @@ async fn the_genuine_response_is_still_accepted_after_eight_forgeries_through_th
         "precondition: forgeries reached the origin and failed its proof check"
     );
     assert!(
-        nodes[D].node.lookup.recent_requests.len() == 1,
+        nodes[D].node.lookups.recent().requests.len() == 1,
         "precondition: the target received the request and answered it"
     );
     assert!(
@@ -3765,7 +3750,7 @@ async fn transit_holding_a_request(upstream: &NodeAddr, target: &NodeAddr) -> No
     node.handle_lookup_request(upstream, &lookup_request_payload(0x5150, target))
         .await;
     assert!(
-        node.lookup.recent_requests.contains_key(&0x5150),
+        node.lookups.recent().requests.contains_key(&0x5150),
         "precondition: the request is recorded for the reverse path"
     );
     node

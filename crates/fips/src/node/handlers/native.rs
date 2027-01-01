@@ -308,11 +308,11 @@ impl Node {
     /// entry or a pending lookup.
     fn purge_native(&mut self) {
         let sessions = &self.sessions;
-        let lookups = &self.lookup.pending_lookups;
+        let lookups = &self.lookups;
         let before = self.pending_native.len();
         let mut datagrams = 0usize;
         self.pending_native.retain(|dest, held| {
-            let live = sessions.contains_key(dest) || lookups.contains_key(dest);
+            let live = sessions.contains_key(dest) || lookups.is_pending(dest);
             if !live {
                 datagrams += held.len();
             }

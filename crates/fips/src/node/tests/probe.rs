@@ -1018,7 +1018,7 @@ async fn a_probe_whose_lookup_is_answered_before_the_next_tick_reports_one_attem
     let id = start_probe(&mut nodes, 2).await;
     deliver_until_answered(&mut nodes).await;
     assert!(
-        !nodes[0].node.lookup.pending_lookups.contains_key(&far),
+        !nodes[0].node.lookups.in_flight().contains_key(&far),
         "precondition: the lookup ended before the probe was stepped again"
     );
 

@@ -36,11 +36,11 @@ fn held(node: &Node, dest: &NodeAddr) -> usize {
 /// been sent at time 0.
 async fn time_out_lookup(node: &mut Node, dest: &NodeAddr) {
     assert!(
-        node.lookup.pending_lookups.contains_key(dest),
+        node.lookups.in_flight().contains_key(dest),
         "precondition: a lookup is pending for the destination"
     );
-    node.lookup
-        .pending_lookups
+    node.lookups
+        .in_flight_mut()
         .insert(*dest, PendingLookup::new(crate::time::at::<HostClock>(0)));
     let mut at = 100;
     for rung in node.config().node.lookup.attempt_timeouts_secs.clone() {
@@ -49,7 +49,7 @@ async fn time_out_lookup(node: &mut Node, dest: &NodeAddr) {
             .await;
     }
     assert!(
-        !node.lookup.pending_lookups.contains_key(dest),
+        !node.lookups.in_flight().contains_key(dest),
         "precondition: the lookup timed out"
     );
 }
@@ -213,7 +213,7 @@ async fn packets_held_behind_a_session_whose_flush_fails_stay_held_in_order_and_
         node.find_next_hop(&dest).is_none(),
         "precondition: no route"
     );
-    node.lookup.pending_lookups.remove(&dest);
+    node.lookups.in_flight_mut().remove(&dest);
     let initiated = node.metrics().lookup.req_initiated.get();
     node.flush_pending_packets(&dest).await;
 

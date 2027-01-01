@@ -1,18 +1,14 @@
-//! Sans-IO mesh lookup protocol state.
+//! Mesh lookups, without I/O.
 //!
-//! Pure, runtime-agnostic mesh lookup state and rate limiting, migrated out
-//! of the async node shell. The async I/O handlers remain in
-//! `node::handlers::lookup`. The mesh lookup wire codec now lives here in
-//! `wire.rs` (the `LookupRequest` / `LookupResponse` structs), per the
-//! wire-migrates-with-subsystem policy.
-//!
-//! The sans-IO decision core lives in `core.rs`: it defines the `RoutingView`
-//! read-seam trait plus the `plan_forward` / `plan_initiate` LookupRequest
-//! planners and their `LookupAction` / `ForwardOutcome` types. The async
-//! shell decodes wire
-//! bytes, calls the planner, and drives the returned actions.
+//! [`Lookups`], in `core.rs`, is the owner of a node's lookups: the ones it
+//! started, the ones it passes on or answers for others, and the limits on
+//! both. It decides and changes this state, and asks the shell for the rest by
+//! the types of `effect.rs`: it reads the node through [`LookupView`] and
+//! returns [`LookupEffect`]s. In fips-mesh, `node::handlers::lookup` does the
+//! I/O. The wire codec of the two messages is `wire.rs`.
 
 mod core;
+mod effect;
 mod limits;
 mod state;
 mod wire;
@@ -21,27 +17,30 @@ mod wire;
 mod tests;
 
 #[doc(hidden)]
-pub use core::{
-    Classification, ForwardOutcome, Ineligibility, InitiateDecision, LookupAction, PollOutcome,
-    RequestOutcome, ResponseRoute, RoutingView, classify_request, classify_response,
-    initiate_failed, initiate_gate, on_response_accepted, plan_initiate, plan_transit_forward,
-    poll_pending,
+pub use core::Lookups;
+// The lookups lower an answer's path MTU themselves; only the node-level tests
+// ask for it alone.
+#[cfg(any(test, feature = "test-hooks"))]
+pub use core::fold_mtu;
+#[doc(hidden)]
+pub use effect::{
+    Eviction, Ineligibility, LookupCount, LookupEffect, LookupNote, LookupParams, LookupRefusal,
+    LookupReject, LookupSend, LookupStep, LookupView, Seen,
 };
-// The shell forwards through `plan_transit_forward`; the planner it wraps is
-// named directly only by the tests of its peer selection.
-#[cfg(test)]
-pub(crate) use core::plan_forward;
 #[doc(hidden)]
 pub use limits::{
-    BackoffEntry, LookupBackoff, LookupForwardRateLimiter, LookupSignRateLimiter,
-    MAX_BACKOFF_ENTRIES, MAX_FORWARD_ENTRIES, MAX_RECENT_LOOKUP_REQUESTS,
+    BackoffEntry, LookupBackoff, LookupForwardRateLimiter, MAX_BACKOFF_ENTRIES, MAX_FORWARD_ENTRIES,
 };
 #[cfg(test)]
 pub(crate) use state::MAX_RELAYED_DIGESTS;
 #[doc(hidden)]
-pub use state::{Lookup, PendingLookup, RecentRequest};
-// The eviction policy reads the share floor through `Lookup::peer_share`;
-// only the node-level regression tests name the constant itself.
-#[cfg(any(test, feature = "test-hooks"))]
-pub use state::MIN_RECENT_PER_PEER;
+pub use state::PendingLookup;
 pub use wire::{LookupRequest, LookupResponse};
+
+// The tables and their bounds are the lookups' own; only the node-level
+// regression tests name them.
+#[cfg(any(test, feature = "test-hooks"))]
+pub use {
+    limits::MAX_RECENT_LOOKUP_REQUESTS,
+    state::{MIN_RECENT_PER_PEER, RecentRequest, RecentRequests},
+};

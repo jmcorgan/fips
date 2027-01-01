@@ -1,10 +1,13 @@
 //! The census of the node's state, and the scan that keeps a peer's record
 //! closed.
 //!
-//! Every field of `Node`, of the supervisor, of the names, of the path driver,
-//! and of the runtime and its parts is listed here with what holds it: one of
-//! this module's per-peer map wrappers, the facets of the transition table
-//! whose rows it holds, or an exemption with its reason. The list is read
+//! Every field of `Node`, of the supervisor, of the names, of
+//! the path driver, and of the runtime and its parts is listed here with what
+//! holds it: one of this module's per-peer map wrappers, the facets of the
+//! transition table whose rows it holds, or an exemption with its reason. The
+//! fields of an owner in `fips-core` are listed in `fips_core::scan` in the
+//! same way and read against its source by that crate's tests; here its facets
+//! are held to those of the field of `Node` that has it. The list is read
 //! against the struct's source, so a field added with no line, or a line left
 //! for a field that is gone, fails whatever the field's type. A struct inside
 //! another has a list of its own, and the facets of the two lists are the
@@ -21,7 +24,7 @@ use std::sync::LazyLock;
 
 use crate::node::settle::table::Facet;
 use crate::testutil::with_lf;
-use fips_core::scan::{assert_listed, fields, gaps, item, member, plant, without};
+use fips_core::scan::{self, Owner, assert_listed, fields, gaps, item, member, plant, without};
 
 /// What holds a field.
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +61,10 @@ const FROM_FILES: &str = "loaded from the configuration and its files, not from 
 const NODE: &[(&str, Held)] = &[
     ("context", Exempt(NODE_WIDE)),
     ("supervisor", Exempt(NODE_WIDE)),
+    (
+        "work",
+        Exempt("what is left of the event being handled; it holds nothing between events"),
+    ),
     ("tree_state", Facets(&[Facet::Tree])),
     ("bloom_state", Facets(&[Facet::Bloom])),
     ("coord_cache", Exempt(BY_DEST)),
@@ -78,10 +85,7 @@ const NODE: &[(&str, Held)] = &[
     ("pending_tun_bound_log", Exempt(LATCH)),
     ("native", Exempt(NODE_WIDE)),
     ("pending_native", Exempt(HELD)),
-    ("lookup", Facets(&[Facet::LookupBackoff])),
-    ("discovery_sign_limiter", Exempt(BUDGET)),
-    ("backoff_bound_log", Exempt(LATCH)),
-    ("forward_bound_log", Exempt(LATCH)),
+    ("lookups", Facets(&[Facet::LookupBackoff])),
     ("probes", Exempt(BY_DEST)),
     ("next_link_id", Exempt("an allocator's next value")),
     ("stats", Exempt(COUNTS)),
@@ -504,6 +508,48 @@ fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_plante
     ];
     for (source, name, census) in parts {
         assert_listed(source, name, census);
+    }
+}
+
+/// The field of `Node` that holds each owner of `fips-core`. The owner's own
+/// fields are listed there, and read against its source by that crate's tests.
+const CORE_OWNERS: &[(&str, &str)] = &[("lookups", "Lookups<I>")];
+
+/// What holds each field of a `fips-core` owner, in this module's words.
+fn core_list(owner: &Owner) -> Vec<(&'static str, Held)> {
+    let held = |held: &scan::Held| match *held {
+        scan::Held::Exempt(reason) => Exempt(reason),
+        scan::Held::Facet(name) => {
+            let of_name = |facet: &Facet| format!("{facet:?}") == name;
+            let at = Facet::ALL.iter().position(of_name);
+            let at = at.unwrap_or_else(|| panic!("defect: the table has no facet {name}"));
+            Facets(&Facet::ALL[at..=at])
+        }
+    };
+    let fields = owner.fields.iter();
+    fields.map(|(field, by)| (*field, held(by))).collect()
+}
+
+#[test]
+fn an_owner_in_the_core_and_the_field_that_holds_it_name_the_same_facets() {
+    let listed: Vec<&str> = CORE_OWNERS.iter().map(|(_, name)| *name).collect();
+    let owners: Vec<&str> = scan::OWNERS.iter().map(|owner| owner.name).collect();
+    assert_eq!(listed, owners, "defect: an owner no field is named for");
+    for ((field, name), owner) in CORE_OWNERS.iter().zip(scan::OWNERS) {
+        let parts = core_list(owner);
+        assert_eq!(
+            split(("Node", NODE), field, (name, &parts)),
+            Vec::<String>::new(),
+            "defect: the facets of Node.{field}"
+        );
+        let node: Vec<(&str, Held)> = NODE.iter().filter(|(f, _)| f != field).copied().collect();
+        let node = [&node[..], &[(*field, Exempt(NODE_WIDE))]].concat();
+        let backed = parts.iter().filter(|(_, held)| matches!(held, Facets(_)));
+        assert_eq!(
+            split(("Node", &node), field, (name, &parts)).len(),
+            backed.count(),
+            "defect: a facet of {name} that Node.{field} does not list is not found"
+        );
     }
 }
 

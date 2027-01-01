@@ -17,6 +17,7 @@ mod dataplane;
 #[cfg(unix)]
 pub(crate) mod decrypt_worker;
 pub(crate) mod diag;
+mod effects;
 #[cfg(unix)]
 pub(crate) mod encrypt_worker;
 mod handlers;
@@ -45,6 +46,7 @@ pub(crate) mod stats_history;
 mod tests;
 mod tree;
 pub(crate) mod unsent;
+mod work;
 #[cfg(unix)]
 pub(crate) mod worker_set;
 
@@ -85,9 +87,7 @@ use crate::proto::fmp::wire::{
 };
 use crate::proto::fsp::Fsp;
 use crate::proto::fsp::quorum::LinkQuorum;
-use crate::proto::lookup::{
-    Lookup, LookupBackoff, LookupForwardRateLimiter, LookupSignRateLimiter,
-};
+use crate::proto::lookup::{LookupBackoff, LookupForwardRateLimiter, Lookups};
 use crate::proto::mmp::Mmp;
 use crate::proto::probe::{NextHopFacts, NoHopReason};
 use crate::proto::routing::{self, RouteClass, Router, RoutingErrorRateLimiter};
@@ -467,6 +467,10 @@ pub struct Node {
     /// authors the spawn/teardown ordering, both changed through its methods.
     supervisor: lifecycle::supervisor::Supervisor,
 
+    // === Work in hand ===
+    /// What is left to do of the event being handled. Empty between events.
+    work: work::Work<effects::NodeEffect>,
+
     // === Spanning Tree ===
     /// Local spanning tree state.
     tree_state: TreeState,
@@ -566,16 +570,9 @@ pub struct Node {
     pending_native: HashMap<NodeAddr, VecDeque<crate::node::handlers::PendingNative>>,
 
     // === Discovery ===
-    /// Discovery-subsystem state: recent-request dedup cache, in-flight
-    /// lookups, originator-side backoff, and transit-side forward limiter.
-    lookup: Lookup<crate::time::HostInstant>,
-    /// Signing budget for lookups we answer about ourselves (target-side),
-    /// keyed on the link peer the request arrived over.
-    discovery_sign_limiter: LookupSignRateLimiter<crate::time::HostInstant>,
-    /// Log latch for the lookup failure table at its bound.
-    backoff_bound_log: BoundLog<crate::time::HostInstant>,
-    /// Log latch for the lookup forward limiter at `MAX_FORWARD_ENTRIES`.
-    forward_bound_log: BoundLog<crate::time::HostInstant>,
+    /// The lookups: those in flight, the requests of others, and the limits
+    /// on both.
+    lookups: Lookups<crate::time::HostInstant>,
 
     // === Diagnostics ===
     /// In-flight `probe` jobs plus their per-target ownership claims. Driven
@@ -899,9 +896,12 @@ impl Node {
         let max_peers = config.node.limits.max_peers;
         let max_links = config.node.limits.max_links;
         let coords_response_interval_ms = config.node.session.coords_response_interval_ms;
-        let backoff_base_secs = config.node.lookup.backoff_base_secs;
-        let backoff_max_secs = config.node.lookup.backoff_max_secs;
-        let forward_min_interval_secs = config.node.lookup.forward_min_interval_secs;
+        let metrics = Arc::new(metrics::MetricsRegistry::new());
+        let lookup = &config.node.lookup;
+        let lookups = Lookups::new(
+            LookupBackoff::with_params(lookup.backoff_base_secs, lookup.backoff_max_secs),
+            LookupForwardRateLimiter::with_interval_ms(lookup.forward_min_interval_secs * 1000),
+        );
 
         let base_host_map = HostMap::from_peer_configs(config.peers());
         let hosts_path = std::path::PathBuf::from(crate::hosts::DEFAULT_HOSTS_PATH);
@@ -923,6 +923,7 @@ impl Node {
         Ok(Self {
             context,
             supervisor: lifecycle::supervisor::Supervisor::new(),
+            work: work::Work::new(),
             runtime: runtime::Runtime::new(
                 crate::ipv6tun::lifecycle::Handles::new(
                     identity.address().to_ipv6(),
@@ -950,7 +951,7 @@ impl Node {
             }),
             next_link_id: 1,
             stats: stats::NodeStats::new(),
-            metrics: std::sync::Arc::new(metrics::MetricsRegistry::new()),
+            metrics,
             stats_history: stats_history::StatsHistory::new(),
             index_allocator: IndexAllocator::new(),
             peers_by_index: settle::BindMap::default(),
@@ -986,13 +987,7 @@ impl Node {
             ),
             broken_quorum: LinkQuorum::new(),
             probes: handlers::probe::ProbeRegistry::new(),
-            lookup: Lookup::new(
-                LookupBackoff::with_params(backoff_base_secs, backoff_max_secs),
-                LookupForwardRateLimiter::with_interval_ms(forward_min_interval_secs * 1000),
-            ),
-            discovery_sign_limiter: LookupSignRateLimiter::new(),
-            backoff_bound_log: BoundLog::default(),
-            forward_bound_log: BoundLog::default(),
+            lookups,
             peering: peering::reconcile::Peering::new(),
             last_parent_reeval: None,
             last_congestion_log: None,
@@ -3556,7 +3551,7 @@ impl Node {
     /// Set the per-link-peer lookup signing budget (for tests).
     #[cfg(test)]
     pub(crate) fn set_discovery_sign_budget(&mut self, burst: f64, rate: f64) {
-        self.discovery_sign_limiter = LookupSignRateLimiter::with_params(burst, rate);
+        self.lookups.set_sign_budget(burst, rate);
     }
 
     /// Replace the bucket of Destination Unreachable replies to the host
@@ -3572,7 +3567,7 @@ impl Node {
     /// Disable the discovery forward rate limiter (for tests).
     #[cfg(test)]
     pub(crate) fn disable_discovery_forward_rate_limit(&mut self) {
-        self.lookup.forward_limiter.set_interval_ms(0);
+        self.lookups.forward_limiter_mut().set_interval_ms(0);
     }
 
     #[cfg(test)]
@@ -3816,7 +3811,7 @@ impl Node {
 
     /// Number of pending discovery lookups.
     pub fn pending_lookup_count(&self) -> usize {
-        self.lookup.pending_lookups.len()
+        self.lookups.pending().len()
     }
 
     /// Iterate over pending discovery lookups for diagnostics.
@@ -3828,12 +3823,12 @@ impl Node {
             &crate::proto::lookup::PendingLookup<crate::time::HostInstant>,
         ),
     > {
-        self.lookup.pending_lookups.iter()
+        self.lookups.pending()
     }
 
     /// Number of recent discovery requests tracked.
     pub fn recent_request_count(&self) -> usize {
-        self.lookup.recent_requests.len()
+        self.lookups.recent_count()
     }
 
     /// Count of destinations with queued TUN packets awaiting session setup.

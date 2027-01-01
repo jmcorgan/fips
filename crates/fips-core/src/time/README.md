@@ -42,10 +42,9 @@ same way, as rekey's `Ladder<I>`, `SetupFacts<I>` and `Carry<I>`,
 `proto::path::PathSet<I, D>`, `cache::CoordCache<E, I>` and
 `CacheEntry<I>`, the routing-error limits (`Router<I>`,
 `RoutingErrorRateLimiter<I>`, `rate_limit::PerAddrRateLimiter<I>`),
-`proto::fsp::quorum::LinkQuorum<I>`, the lookup state
-(`proto::lookup::Lookup<I>` and the backoff and forward limiter it holds),
-the lookup signing budget (`proto::lookup::LookupSignRateLimiter<I>`) and
-the log latch `utils::bound_log::BoundLog<I>` are.
+`proto::fsp::quorum::LinkQuorum<I>`, the lookups
+(`proto::lookup::Lookups<I>` and the three limiters it holds) and the log
+latch `utils::bound_log::BoundLog<I>` are.
 The fips-mesh crate fixes `I` with an alias over its `HostClock`'s instant;
 the core's tests use `testutil::TestInstant`.
 
@@ -55,8 +54,8 @@ state that is generic over `I` takes `I` instead, so the state does not
 become generic over a clock that nothing in it reads: the routing-error
 limiter is the field of `Router<I>`, whose error synthesis feeds one
 `now` to the limiter and to the view's cached coordinates, and the lookup
-backoff and forward limiter are fields of `Lookup<I>`. Both forms
-read one clock in fips-mesh, since `HostClock`'s instant is
+backoff, forward limiter and signing budget are fields of `Lookups<I>`.
+Both forms read one clock in fips-mesh, since `HostClock`'s instant is
 `HostInstant`.
 
 ## Invariants

@@ -3,7 +3,9 @@
 //! after everything the retry before it caused and before a tick gives up on
 //! any lookup, a first attempt nobody was asked for is not left pending and a
 //! retry is, and the lines about a full lookup table come once: the failure
-//! table's on the next tick, the forward limiter's with the request.
+//! table's on the next tick, the forward limiter's with the request. Also
+//! the settings a request goes out with, and that a refused lookup allocates
+//! nothing.
 //!
 //! Loopback nodes only, whose delivery is synchronous, on a stopped clock:
 //! every instant is one the test steps to.
@@ -12,7 +14,7 @@ use super::discovery::{claim_in_filter, insert_filter_peer, lookup_request_paylo
 use super::paths::{exchange, loopback, t2, two_transports};
 use super::spanning_tree::{
     LOOPBACK_REGISTRY, TestNode, cleanup_nodes, process_available_packets, run_tree_test,
-    verify_tree_convergence,
+    run_tree_test_with_configs, verify_tree_convergence,
 };
 use super::*;
 use crate::proto::lookup::{MAX_BACKOFF_ENTRIES, MAX_FORWARD_ENTRIES};
@@ -100,8 +102,9 @@ impl Fan {
         self.asked.map(|i| {
             self.nodes[i]
                 .node
-                .lookup
-                .recent_requests
+                .lookups
+                .recent()
+                .requests
                 .values()
                 .filter(|r| r.target == self.target)
                 .count()
@@ -147,7 +150,7 @@ async fn a_lookup_whose_second_copy_cannot_be_sent_still_asks_the_third_peer_and
         initiated + 1,
         "one request, however many copies"
     );
-    let pending = &fan.nodes[0].node.lookup.pending_lookups[&target];
+    let pending = &fan.nodes[0].node.lookups.in_flight()[&target];
     assert_eq!((pending.attempt, pending.ids.len()), (1, 1));
     process_available_packets(&mut fan.nodes).await;
     assert_eq!(
@@ -156,6 +159,48 @@ async fn a_lookup_whose_second_copy_cannot_be_sent_still_asks_the_third_peer_and
         "defect: the peers around the failed copy must both be asked"
     );
     cleanup_nodes(&mut fan.nodes).await;
+}
+
+/// What the neighbour takes off the wire has the hop limit the node is
+/// configured with, and asks for no smallest link.
+#[tokio::test]
+async fn a_request_goes_out_with_the_configured_hop_limit_and_for_links_of_any_size() {
+    use crate::proto::fmp::wire::{EncryptedHeader, strip_inner_header};
+    use crate::proto::lookup::LookupRequest;
+
+    let mut config = Config::new();
+    config.node.lookup.ttl = 7;
+    assert_ne!(Config::new().node.lookup.ttl, 7, "precondition");
+    let mut nodes = run_tree_test_with_configs(vec![config, Config::new()], &[(0, 1)]).await;
+    while process_available_packets(&mut nodes).await > 0 {}
+    let [asking, asked] = [0, 1].map(|i: usize| *nodes[i].node.node_addr());
+    let target = *Identity::generate().node_addr();
+    claim_in_filter(&mut nodes[0].node, &asked, &target);
+
+    let outcome = nodes[0].node.maybe_initiate_lookup(&target).await;
+    assert_eq!(outcome.fanout(), Some(1), "precondition");
+
+    let packet = nodes[1].packet_rx.try_recv().expect("one packet");
+    let header = EncryptedHeader::parse(&packet.data).expect("a frame of the link");
+    let link = nodes[1].node.get_peer(&asking).unwrap();
+    let plaintext = link
+        .noise_session()
+        .unwrap()
+        .open_unmarked(
+            &packet.data[header.ciphertext_offset()..],
+            header.counter,
+            &header.header_bytes,
+        )
+        .expect("the link's session opens it");
+    let (_, message) = strip_inner_header(&plaintext).unwrap();
+    let request = LookupRequest::decode(&message[1..]).expect("a request");
+    assert_eq!((request.target, request.origin), (target, asking));
+    assert_eq!(
+        (request.ttl, request.min_mtu),
+        (7, 0),
+        "defect: the settings"
+    );
+    cleanup_nodes(&mut nodes).await;
 }
 
 #[tokio::test]
@@ -219,8 +264,8 @@ async fn a_forward_whose_second_copy_cannot_be_sent_still_asks_the_third_peer_an
         forwarded + 1,
         "one request forwarded, however many copies"
     );
-    let id = fan.nodes[4].node.lookup.pending_lookups[&target].ids[0];
-    let sent_to = &fan.nodes[0].node.lookup.recent_requests[&id].forwarded_to;
+    let id = fan.nodes[4].node.lookups.in_flight()[&target].ids[0];
+    let sent_to = &fan.nodes[0].node.lookups.recent().requests[&id].forwarded_to;
     let asked = fan.asked.map(|i| *fan.nodes[i].node.node_addr());
     assert_eq!(sent_to[..], asked, "all three may answer");
     process_available_packets(&mut fan.nodes).await;
@@ -265,7 +310,7 @@ async fn a_retry_goes_out_after_what_the_failed_send_of_the_retry_before_it_caus
     exchange(&mut nodes).await;
     let taken = |nodes: &[TestNode]| {
         targets.map(|target| {
-            let recent = &nodes[1].node.lookup.recent_requests;
+            let recent = &nodes[1].node.lookups.recent().requests;
             recent.values().filter(|r| r.target == target).count()
         })
     };
@@ -394,7 +439,7 @@ async fn a_lookup_that_asked_nobody_does_not_hold_back_the_next_one() {
     );
     assert_eq!(outcome.fanout(), Some(0));
     assert!(
-        node.lookup.pending_lookups.is_empty(),
+        node.lookups.in_flight().is_empty(),
         "defect: a lookup that asked nobody must not stay pending"
     );
 
@@ -431,6 +476,33 @@ async fn a_lookup_that_asked_nobody_starts_the_targets_back_off() {
     );
 }
 
+/// A packet with no route asks for a lookup each time one is sent, and nearly
+/// all are refused: one is pending, or no peer claims the target.
+#[tokio::test]
+async fn a_refused_lookup_allocates_nothing() {
+    let mut node = make_node();
+    let [pending, unclaimed] = [0; 2].map(|_| *Identity::generate().node_addr());
+    insert_filter_peer(&mut node, &[pending], true);
+    let outcome = node.maybe_initiate_lookup(&pending).await;
+    assert_eq!(outcome.kind(), LookupOutcomeKind::Sent, "precondition");
+
+    for (target, refusal) in [
+        (pending, LookupOutcomeKind::Deduplicated),
+        (unclaimed, LookupOutcomeKind::BloomMiss),
+    ] {
+        let before = crate::testutil::allocations();
+        for _ in 0..10 {
+            let outcome = node.maybe_initiate_lookup(&target).await;
+            assert_eq!(outcome.kind(), refusal);
+        }
+        assert_eq!(
+            crate::testutil::allocations() - before,
+            0,
+            "defect: a lookup refused as {refusal:?} allocates"
+        );
+    }
+}
+
 /// A retry that finds nobody to ask is an attempt like any other: the lookup
 /// stays pending on it and has not failed. Only a first attempt that asks
 /// nobody ends its lookup.
@@ -457,14 +529,14 @@ async fn a_retry_that_asks_nobody_leaves_the_lookup_pending_and_is_not_logged_as
         "defect: a retry nobody was asked for must not be logged as sent"
     );
     assert_eq!(node.metrics().lookup.req_initiated.get(), 2);
-    let pending = node.lookup.pending_lookups.get(&target);
+    let pending = node.lookups.in_flight().get(&target);
     assert_eq!(
         pending.map(|p| (p.attempt, p.ids.len())),
         Some((2, 2)),
         "defect: a retry nobody was asked for must stay pending"
     );
     assert_eq!(
-        node.lookup.backoff.entry_count(),
+        node.lookups.backoff().entry_count(),
         0,
         "defect: a retry nobody was asked for is not yet a failed lookup"
     );
@@ -529,7 +601,7 @@ async fn a_full_lookup_failure_table_is_logged_on_the_tick_that_overfills_it_and
         let kind = node.maybe_initiate_lookup(&numbered(i)).await.kind();
         assert_eq!(kind, LookupOutcomeKind::BloomMiss, "precondition");
     }
-    assert_eq!(node.lookup.backoff.entry_count(), MAX_BACKOFF_ENTRIES);
+    assert_eq!(node.lookups.backoff().entry_count(), MAX_BACKOFF_ENTRIES);
     let outcome = node.maybe_initiate_lookup(&asked).await;
     assert_eq!(outcome.kind(), LookupOutcomeKind::Sent, "precondition");
 
@@ -591,7 +663,7 @@ async fn a_full_lookup_failure_table_is_logged_on_the_tick_that_overfills_it_and
     // Its minute below the bound starts here.
     advance(600_000);
     tick(&mut node).await;
-    assert_eq!(node.lookup.backoff.entry_count(), 0, "precondition");
+    assert_eq!(node.lookups.backoff().entry_count(), 0, "precondition");
     advance(59_999);
     tick(&mut node).await;
     assert_eq!(
@@ -619,14 +691,14 @@ async fn a_lookup_failure_table_overfilled_between_ticks_is_logged_on_the_next_t
     for i in 0..MAX_BACKOFF_ENTRIES {
         node.maybe_initiate_lookup(&numbered(i)).await;
     }
-    assert_eq!(node.lookup.backoff.entry_count(), MAX_BACKOFF_ENTRIES);
+    assert_eq!(node.lookups.backoff().entry_count(), MAX_BACKOFF_ENTRIES);
     let (logs, guard) = capture_logs_scoped();
 
     let over = numbered(MAX_BACKOFF_ENTRIES);
     let kind = node.maybe_initiate_lookup(&over).await.kind();
     assert_eq!(kind, LookupOutcomeKind::BloomMiss, "precondition");
     assert_eq!(
-        node.lookup.backoff.failure_count(&over),
+        node.lookups.backoff().failure_count(&over),
         1,
         "precondition: the lookup was counted as failed, in a full table"
     );
@@ -676,7 +748,7 @@ async fn a_full_lookup_forward_limiter_is_logged_with_the_request_that_overfills
         "precondition: every request was passed on"
     );
     assert_eq!(
-        node.lookup.forward_limiter.entry_count(),
+        node.lookups.forward_limiter().entry_count(),
         MAX_FORWARD_ENTRIES,
         "precondition: the limiter is exactly full"
     );
@@ -728,7 +800,7 @@ async fn a_full_lookup_forward_limiter_is_logged_with_the_request_that_overfills
     advance(10_000);
     tick(&mut node).await;
     assert_eq!(
-        node.lookup.forward_limiter.entry_count(),
+        node.lookups.forward_limiter().entry_count(),
         0,
         "defect: the tick must sweep the limiter"
     );

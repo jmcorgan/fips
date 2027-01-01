@@ -114,84 +114,9 @@ pub enum BloomReject {
     FillExceeded,
 }
 
-/// Discovery rejection reasons.
-///
-/// Each variant corresponds to a silent-rejection path in
-/// `crates/fips/src/node/handlers/lookup.rs` across request and response
-/// processing. Matching counters already exist on `LookupMetrics`;
-/// `record_reject` dispatches into them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum DiscoveryReject {
-    /// `LookupRequest::decode` returned an error. Tracked via
-    /// [`LookupMetrics::req_decode_error`](crate::node::metrics::LookupMetrics).
-    ReqDecodeError,
-    /// Request `request_id` already seen — dedup / loop protection.
-    /// Tracked via
-    /// [`LookupMetrics::req_duplicate`](crate::node::metrics::LookupMetrics).
-    ReqDuplicate,
-    /// A request this node originated, flooded to its bloom-matching tree
-    /// peers and circulated back to it by one of them. Dropped without being
-    /// recorded, so the answer is accepted here rather than reverse-path
-    /// forwarded to the peer that looped it. Tracked via
-    /// [`LookupMetrics::req_own_loopback`](crate::node::metrics::LookupMetrics).
-    ///
-    /// **This can occur in healthy operation**: a bloom false positive is
-    /// enough to send a copy back, so the rate rises with the bloom fill
-    /// ratio. It is counted apart from [`Self::ReqDuplicate`] by cause: this
-    /// is the node's own fan-out returning, while `ReqDuplicate` is a request
-    /// id the node has already recorded, seen again. Neither identifies the
-    /// peer that delivered the copy.
-    ReqOwnLoopback,
-    /// Request dedup cache (`recent_requests`) is at capacity, so the
-    /// `LookupRequest` is dropped without being forwarded. Tracked via
-    /// [`LookupMetrics::req_dedup_cache_full`](crate::node::metrics::LookupMetrics).
-    ///
-    /// Frozen at zero: a full cache now evicts its oldest entry and admits
-    /// the request, counted as
-    /// [`LookupMetrics::req_dedup_evicted`](crate::node::metrics::LookupMetrics).
-    /// The variant and its counter stay so an operator reading a dashboard
-    /// across versions does not find the series missing.
-    ReqDedupCacheFull,
-    /// This node is the lookup target, but the link peer the request
-    /// arrived from has spent its signing budget. Answering costs a fresh
-    /// Schnorr signature per request, so the budget bounds what one
-    /// neighbour can make this node sign. Tracked via
-    /// [`LookupMetrics::req_sign_rate_limited`](crate::node::metrics::LookupMetrics).
-    ReqSignRateLimited,
-    /// Request arrived with TTL=0 — no more forwarding hops allowed.
-    /// Tracked via
-    /// [`LookupMetrics::req_ttl_exhausted`](crate::node::metrics::LookupMetrics).
-    ReqTtlExhausted,
-    /// `LookupResponse::decode` returned an error. Tracked via
-    /// [`LookupMetrics::resp_decode_error`](crate::node::metrics::LookupMetrics).
-    RespDecodeError,
-    /// Response arrived for an originated request but the target's
-    /// public key was not in the identity cache, so the proof cannot
-    /// be verified. Tracked via
-    /// [`LookupMetrics::resp_identity_miss`](crate::node::metrics::LookupMetrics).
-    RespIdentityMiss,
-    /// Response proof signature failed verification. Tracked via
-    /// [`LookupMetrics::resp_proof_failed`](crate::node::metrics::LookupMetrics).
-    RespProofFailed,
-    /// Response arrived on the originator path but carries no
-    /// `request_id` this node has outstanding for the named target, so
-    /// it answers no lookup of ours. Expected to be nonzero in healthy
-    /// operation: the request is flooded to every qualifying tree peer,
-    /// so duplicate replies land here after the first is accepted.
-    /// Tracked via
-    /// [`LookupMetrics::resp_unsolicited`](crate::node::metrics::LookupMetrics).
-    RespUnsolicited,
-    /// Response could not be routed toward the origin. Tracked via
-    /// [`LookupMetrics::resp_no_route`](crate::node::metrics::LookupMetrics).
-    ///
-    /// Frozen at zero: the target answers along the reverse path the
-    /// request has just recorded, so there is no routing decision left to
-    /// fail, and nothing records this reason any more. The variant and its
-    /// counter stay so an operator reading a dashboard across versions does
-    /// not find the series missing.
-    RespNoRoute,
-}
+/// Discovery rejection reasons, which the lookups give. Matching counters
+/// already exist on `LookupMetrics`; `record_reject` dispatches into them.
+pub use fips_core::proto::lookup::LookupReject as DiscoveryReject;
 
 /// Noise-handshake rejection reasons.
 ///
@@ -528,7 +453,6 @@ mod tests {
             DiscoveryReject::ReqDecodeError,
             DiscoveryReject::ReqDuplicate,
             DiscoveryReject::ReqOwnLoopback,
-            DiscoveryReject::ReqDedupCacheFull,
             DiscoveryReject::ReqTtlExhausted,
             DiscoveryReject::ReqSignRateLimited,
             DiscoveryReject::RespDecodeError,

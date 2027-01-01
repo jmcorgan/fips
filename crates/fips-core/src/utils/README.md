@@ -7,12 +7,16 @@ as `fips_core::utils::...`.
 
 ## Files
 
-- `mod.rs`: declares the submodules. `bound_log`, `hash`, `onlink`,
-  `punch` and `routable` are `#[doc(hidden)]`: public because fips-mesh
-  uses them, and outside the crate's semver promise. `index` is documented.
+- `mod.rs`: declares the submodules. `bound_log`, `counts`, `hash`,
+  `onlink`, `punch` and `routable` are `#[doc(hidden)]`: public because
+  fips-mesh uses them, and outside the crate's semver promise. `index` is
+  documented.
 - `bound_log.rs`: `BoundLog`, the latch that holds the log of a table at its
   bound to two lines, one as it fills and one once it has had room for a
   minute, with how often it was full. It decides and never logs.
+- `counts.rs`: `Counts`, the trait by which an owner, a part that only
+  decides, adds to a family of counters that the host keeps. An owner that
+  keeps its own plain integers does not need it.
 - `hash.rs`: `HashMap`, `hashbrown`'s map with `KeyedHasher`, which
   builds SipHash-1-3 hashers under a 128-bit key drawn from the host's
   `EntropySource`. That is how `std` builds its own `HashMap`, which

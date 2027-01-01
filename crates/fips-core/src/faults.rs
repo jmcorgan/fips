@@ -883,6 +883,14 @@ faults! {
     /// A teardown drops the packet channels and detaches the IPv6 adapter
     /// after the TUN child, where the node does both before it.
     StopDropsLate,
+    /// A tick plans every lookup retry that is due before it sends any, so
+    /// a retry is planned without what the failed send of the one before it
+    /// caused.
+    RetriesPlannedFirst,
+    /// A lookup that no peer was asked for stays pending as one that was
+    /// sent, and is not counted as a failure, so the next lookup for its
+    /// target is taken for a repeat of it.
+    UnaskedLookupKept,
 }
 
 impl Fault {

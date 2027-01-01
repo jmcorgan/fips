@@ -22,6 +22,8 @@ use crate::node::stats::{
     ForwardingStatsSnapshot, LookupStatsSnapshot, NativeStatsSnapshot, TreeStatsSnapshot,
 };
 use fips_core::cache::HintOutcome;
+use fips_core::proto::lookup::LookupCount;
+use fips_core::utils::counts::Counts;
 
 /// An atomic counter.
 #[derive(Default)]
@@ -294,6 +296,9 @@ pub struct LookupMetrics {
     pub req_decode_error: Counter,
     pub req_duplicate: Counter,
     pub req_own_loopback: Counter,
+    /// Always zero: a full dedup cache evicts, which `req_dedup_evicted`
+    /// counts. It stays so that a dashboard read across versions does not find
+    /// the series missing.
     pub req_dedup_cache_full: Counter,
     pub req_dedup_evicted: Counter,
     pub req_sign_rate_limited: Counter,
@@ -313,6 +318,8 @@ pub struct LookupMetrics {
     pub resp_identity_miss: Counter,
     pub resp_proof_failed: Counter,
     pub resp_unsolicited: Counter,
+    /// Always zero: an answer goes back the way its request came, with no route
+    /// to fail to find. It stays as `req_dedup_cache_full` does.
     pub resp_no_route: Counter,
     pub resp_accepted: Counter,
     pub resp_timed_out: Counter,
@@ -326,14 +333,12 @@ impl LookupMetrics {
             DiscoveryReject::ReqDecodeError => self.req_decode_error.inc(),
             DiscoveryReject::ReqDuplicate => self.req_duplicate.inc(),
             DiscoveryReject::ReqOwnLoopback => self.req_own_loopback.inc(),
-            DiscoveryReject::ReqDedupCacheFull => self.req_dedup_cache_full.inc(),
             DiscoveryReject::ReqSignRateLimited => self.req_sign_rate_limited.inc(),
             DiscoveryReject::ReqTtlExhausted => self.req_ttl_exhausted.inc(),
             DiscoveryReject::RespDecodeError => self.resp_decode_error.inc(),
             DiscoveryReject::RespIdentityMiss => self.resp_identity_miss.inc(),
             DiscoveryReject::RespProofFailed => self.resp_proof_failed.inc(),
             DiscoveryReject::RespUnsolicited => self.resp_unsolicited.inc(),
-            DiscoveryReject::RespNoRoute => self.resp_no_route.inc(),
         }
     }
 
@@ -794,6 +799,32 @@ impl MetricsRegistry {
     }
 }
 
+/// The lookups count here: in their own family, and one in the errors'.
+impl Counts<LookupCount> for MetricsRegistry {
+    fn count(&self, what: LookupCount) {
+        let lookup = &self.lookup;
+        match what {
+            LookupCount::RequestReceived => lookup.req_received.inc(),
+            LookupCount::RequestEvicted => lookup.req_dedup_evicted.inc(),
+            LookupCount::RequestForUs => lookup.req_target_is_us.inc(),
+            LookupCount::RequestForwarded => lookup.req_forwarded.inc(),
+            LookupCount::RequestNoPeer => lookup.req_no_tree_peer.inc(),
+            LookupCount::RequestFallback => lookup.req_fallback_forwarded.inc(),
+            LookupCount::RequestTooSoon => lookup.req_forward_rate_limited.inc(),
+            LookupCount::LookupInitiated => lookup.req_initiated.inc(),
+            LookupCount::LookupDeduplicated => lookup.req_deduplicated.inc(),
+            LookupCount::LookupSuppressed => lookup.req_backoff_suppressed.inc(),
+            LookupCount::LookupUnclaimed => lookup.req_bloom_miss.inc(),
+            LookupCount::LookupTimedOut => lookup.resp_timed_out.inc(),
+            LookupCount::ResponseReceived => lookup.resp_received.inc(),
+            LookupCount::ResponseForwarded => lookup.resp_forwarded.inc(),
+            LookupCount::ResponseAccepted => lookup.resp_accepted.inc(),
+            LookupCount::ResponseMtuBelowFloor => self.errors.lookup_resp_mtu_below_floor.inc(),
+            LookupCount::Refused(why) => lookup.record_reject(why),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -859,13 +890,70 @@ mod tests {
     }
 
     #[test]
+    fn each_thing_the_lookups_count_has_a_counter_of_its_own() {
+        use LookupCount::*;
+        let refusals = [
+            DiscoveryReject::ReqDecodeError,
+            DiscoveryReject::ReqDuplicate,
+            DiscoveryReject::ReqOwnLoopback,
+            DiscoveryReject::ReqSignRateLimited,
+            DiscoveryReject::ReqTtlExhausted,
+            DiscoveryReject::RespDecodeError,
+            DiscoveryReject::RespIdentityMiss,
+            DiscoveryReject::RespProofFailed,
+            DiscoveryReject::RespUnsolicited,
+        ];
+        let mut counts = vec![
+            RequestReceived,
+            RequestEvicted,
+            RequestForUs,
+            RequestForwarded,
+            RequestNoPeer,
+            RequestFallback,
+            RequestTooSoon,
+            LookupInitiated,
+            LookupDeduplicated,
+            LookupSuppressed,
+            LookupUnclaimed,
+            LookupTimedOut,
+            ResponseReceived,
+            ResponseForwarded,
+            ResponseAccepted,
+            ResponseMtuBelowFloor,
+        ];
+        counts.extend(refusals.map(Refused));
+
+        let read = |m: &MetricsRegistry| {
+            let families = (m.lookup.snapshot(), m.errors.snapshot());
+            serde_json::to_value(families).expect("the counters serialize")
+        };
+        let zero = read(&MetricsRegistry::new());
+        let mut seen = Vec::new();
+        for what in counts {
+            let m = MetricsRegistry::new();
+            m.count(what);
+            let now = read(&m);
+            let mut moved = Vec::new();
+            for (family, before) in [0, 1].map(|i| (&now[i], &zero[i])) {
+                let fields = family.as_object().expect("a family is an object");
+                moved.extend(fields.iter().filter(|(name, n)| before[*name] != **n));
+            }
+            assert_eq!(moved.len(), 1, "defect: {what:?} moves {moved:?}");
+            let (name, n) = moved[0];
+            assert_eq!(*n, 1, "defect: {what:?} counts once");
+            assert!(!seen.contains(name), "defect: {what:?} shares {name}");
+            seen.push(name.clone());
+        }
+    }
+
+    #[test]
     fn discovery_record_reject_routes_to_field() {
         let m = LookupMetrics::default();
         m.record_reject(DiscoveryReject::ReqDuplicate);
         m.record_reject(DiscoveryReject::ReqDuplicate);
-        m.record_reject(DiscoveryReject::RespNoRoute);
+        m.record_reject(DiscoveryReject::RespUnsolicited);
         assert_eq!(m.req_duplicate.get(), 2);
-        assert_eq!(m.resp_no_route.get(), 1);
+        assert_eq!(m.resp_unsolicited.get(), 1);
         assert_eq!(m.req_decode_error.get(), 0);
     }
 

@@ -23,13 +23,14 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   requests served on the loop.
 - **Who decides.** Most decisions are not made here. The link and session
   rekey machines (`fips_core::proto::rekey`), the link path machine
-  (`fips_core::proto::path`), the settlement core (`fips_core::proto::settle`
-  through `../settle/`), the lookup and probe cores
-  (`fips_core::proto::lookup`, `fips_core::proto::probe`; fips-mesh
-  names them through `crate::proto`, its re-export of `fips_core::proto`)
-  and the native registry (`crate::native::link`) decide; the files here
-  read the clocks and the node's state, step those machines, and carry out
-  the outputs they return. Per-peer map writes go through the owners in `../settle/`.
+  (`fips_core::proto::path`), the settlement core
+  (`fips_core::proto::settle` through `../settle/`), the lookups
+  (`fips_core::proto::lookup::Lookups`), the probe core
+  (`fips_core::proto::probe`; fips-mesh names both cores through
+  `crate::proto`, its re-export of `fips_core::proto`) and the native
+  registry (`crate::native::link`) decide; the files here read the clocks
+  and the node's state, step those machines, and carry out the outputs they
+  return. Per-peer map writes go through the owners in `../settle/`.
 - **What it builds on.** A peer's state is `crate::peer::ActivePeer`
   (`crates/fips/src/peer/`); a session's is `../session/`'s `SessionEntry`.
 
@@ -94,11 +95,18 @@ re-exports `probe::ProbeJob` and `rekey::REKEY_HANDSHAKE`).
   generation and operator logs, heartbeats, and the removal of a peer
   whose link is dead or whose bundle has no path left
   (`check_link_heartbeats`, `route_link_dead`).
-- `lookup.rs`: LookupRequest and LookupResponse, forwarded to tree peers
-  whose filter holds the target (or matching non-tree peers when no tree
-  peer does), with request-id dedup and TTL; lookup initiation, retries
-  and backoff; and the path MTU folded into responses, from the link
-  sizes in `../path_mtu.rs`.
+- `lookup.rs`: the node's side of the lookups that the core's `Lookups` decides:
+  starting, retrying and giving up one, passing on or answering a LookupRequest,
+  and passing back a LookupResponse or acting on one this node asked for.
+  `maybe_initiate_lookup`, `check_pending_lookups`, `handle_lookup_request` and
+  `handle_lookup_response` build its `View` (the peers and their link sizes, the
+  tree place, what is concluded about the tree children's filters and the
+  identity), hand it the event and the node's counters, and run what it asks for
+  through the work queue. `carry_lookup` carries each
+  effect out, the writes of an answer to the coordinate cache, the path MTU map
+  and the session among them, and `log_lookup` has the text of nearly every
+  line. A lookup that is refused asks for nothing: its line is logged and the
+  queue is not run.
 - `path.rs`: the node's side of each link's path machine (FRC-1203):
   transport facts and parameters (`path_params`), path messages
   (`path_message`), the executor of the machine's decisions (`step_path`,
@@ -161,10 +169,10 @@ inline test module: `mmp.rs`, `session.rs` and `timeout.rs`.
 
 ## Rules for this level
 
-- A handler carries out decisions; it does not make one a core already
-  makes. Changing what a rekey, path, settlement, lookup or probe decision
-  is means changing the core in `crates/fips-core/src/proto/`, not adding a branch
-  here.
+- A handler carries out decisions; it does not make one a core or an owner
+  already makes. Changing what a rekey, path, settlement or probe decision is
+  means changing the core in `crates/fips-core/src/proto/`, and a lookup
+  decision its `lookup/`, not adding a branch here.
 - Per-peer map writes go through the named writers in `../settle/`, and
   node entry points that can change those maps end with `audit_live`.
 - Handshake leg timeouts and resends run on the monotonic interval clock

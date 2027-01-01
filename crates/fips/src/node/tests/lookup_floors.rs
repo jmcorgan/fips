@@ -72,7 +72,7 @@ async fn relayed_after(expiry: u64, secs: u64) -> bool {
     node.handle_lookup_request(&make_node_addr(0xAA), &request(1, *target.node_addr()))
         .await;
     assert_eq!(
-        node.lookup.recent_requests[&1].forwarded_to,
+        node.lookups.recent().requests[&1].forwarded_to,
         vec![via],
         "setup: the request is sent on"
     );

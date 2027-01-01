@@ -13,9 +13,11 @@ I/O. The decisions about rekeys, paths, settlement, routing, MMP, lookups
 and probes are made in `fips_core::proto` (`crates/fips-core/src/proto/`), which
 fips-mesh brings in as `crate::proto` for its own use; fips-mesh has no
 proto module of its own, and a library user names those types by
-their `fips_core::proto` path. The code here reads clocks and sockets, keeps
-the node's state, steps those cores and carries out what they return.
-What the node holds about one peer is `crate::peer` (`../peer/`).
+their `fips_core::proto` path. An owner is a part of the node that holds its
+state and decides by it, and does no I/O either: `Lookups`, for the lookups, is
+the core's (`fips_core::proto::lookup`). The code here reads clocks and sockets,
+keeps the node's state, steps those cores and carries out what they return. What
+the node holds about one peer is `crate::peer` (`../peer/`).
 `crates/fips-core/src/node/` is the core crate's counterpart, holding only the rate
 limiters and the stats history that `rate_limit.rs` and `stats_history.rs`
 here bind to the host clock.
@@ -81,6 +83,21 @@ here bind to the host clock.
   the list, and what a test needs to make every arm of the loop ready)
   exists only in test builds. `mod.rs` declares it first, so the macros
   are in scope in every module here.
+- `work.rs`: the work queue, what is left to do of the event being handled. A
+  part of the node that only decides returns the effects it asks for as a list,
+  and `run` carries them out one at a time, handing each one's answer to the
+  part that asked before anything else runs, and finishing what that leads to
+  before the effects that were waiting. An event raised while an effect is
+  carried out is finished before that effect is answered. The queue is `Node`'s
+  `work` field and is empty between events, a dropped or panicking one included;
+  the module doc names the one exception. It knows no kind of effect or answer:
+  a `Shell` names them, and its `Plain` bound keeps channels, closures, locks and
+  transport and task handles out of an effect; its doc names what the bound lets
+  through. Its tests are `tests/work.rs`.
+- `effects.rs`: `NodeEffect`, every effect an owner asks the node for, `Asker`,
+  the owner its answer goes back to, and the node as the queue's `Shell`, which
+  passes each on to the handler file that carries it out. The core's `LookupEffect` and `LookupStep` have their names on the host's
+  clock here. Its test is `tests/effects.rs`.
 - `names.rs`: `Names`, what the node calls the others: the host map and the
   display name each peer was given (its alias or short npub). A name shown is
   the host map's first; the periodic metrics lines and a removed peer's metrics
@@ -97,7 +114,8 @@ here bind to the host clock.
   adapter while one is attached. An entry a lookup response supplied
   carries the route-clock instant it was learned at, and expires a cache
   TTL later. Also the size a direct link carries (`effective_mtu`,
-  `next_mtu`), the seeding of a direct peer's entry from it
+  `next_mtu`, the latter also as a function of the peers and transports alone,
+  for the lookups' view), the seeding of a direct peer's entry from it
   (`seed_path_mtu_for_link_peer`, `seed_mtu`), and the lowering of the
   sessions routed over a link (`tighten_via`). The seed's log lines name
   `fips::node::handlers::lookup` as their module.
@@ -131,7 +149,8 @@ here bind to the host clock.
   handshake, MMP and transport families as plain `u64` on the loop;
   `MetricsRegistry` holds the forwarding, discovery, tree, bloom,
   congestion, error, native and dataplane families as atomics, readable
-  off the loop.
+  off the loop. An owner in the core counts in it through
+  `fips_core::utils::counts::Counts`, as the lookups do.
 - `reject.rs`: `RejectReason`, the typed reason every silent rejection
   records through `NodeStats::record_reject`, so operators see what is
   rejected in the counters rather than the logs.
@@ -188,7 +207,9 @@ Each has its own README.
   a debug build.
 - Decisions belong to the cores. A new rule about when to rekey, which
   path to use, how to settle a crossing or where to route goes in the
-  core, and the shell here carries out its outputs.
+  core, and the shell here carries out its outputs. One about a lookup goes in
+  its owner, `fips_core::proto::lookup::Lookups`, never in the handler that
+  carries out what it asks for.
 - Timers that must not move with a system clock step (handshake legs,
   the peering retry schedule, held LAN candidates, the link rekey
   machines) read a monotonic clock; check which clock a timer reads before

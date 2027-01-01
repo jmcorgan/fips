@@ -10,6 +10,39 @@ pub(crate) fn make_node_addr(val: u8) -> NodeAddr {
     NodeAddr::from_bytes(bytes)
 }
 
+std::thread_local! {
+    /// Allocations this thread has made.
+    static ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The test binary's allocator: the system's, counting each thread's
+/// allocations.
+struct Counting;
+
+// SAFETY: every call is passed to the system allocator unchanged.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        // A thread whose counter is already gone, as it exits, counts nothing.
+        let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+        // SAFETY: the caller's contract is the system allocator's.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: as above.
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// Allocations this thread has made so far, for a test that something on a
+/// packet's path makes none. `alloc_zeroed` and `realloc` reach `alloc`.
+pub(crate) fn allocations() -> u64 {
+    ALLOCATIONS.with(std::cell::Cell::get)
+}
+
 /// Collects emitted tracing events so a test can assert on a log line.
 ///
 /// Some behaviour is reported only in the log: a structured field an operator

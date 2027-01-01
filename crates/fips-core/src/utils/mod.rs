@@ -3,6 +3,8 @@
 #[doc(hidden)]
 pub mod bound_log;
 #[doc(hidden)]
+pub mod counts;
+#[doc(hidden)]
 pub mod hash;
 pub mod index;
 #[doc(hidden)]

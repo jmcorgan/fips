@@ -60,8 +60,9 @@ async fn a_lookup_whose_only_matching_tree_peer_is_its_sender_is_not_echoed_back
     assert!(
         !nodes[0]
             .node
-            .lookup
-            .recent_requests
+            .lookups
+            .recent()
+            .requests
             .contains_key(&request_id),
         "node 1 echoed the request back to node 0, which recorded it"
     );
