@@ -946,6 +946,38 @@ async fn test_bloom_outgoing_filter_to_parent_reannounced_when_child_leaves() {
     cleanup_nodes(&mut fx.nodes).await;
 }
 
+/// A peer that is not Full sends no filter, so this node's own filter names it
+/// while it is a peer. Once it is removed the filter must not, or the mesh
+/// would go on asking this node for it.
+#[tokio::test]
+async fn a_removed_peer_that_sends_no_filter_leaves_this_nodes_own_filter() {
+    use crate::proto::fmp::NodeProfile;
+    for profile in [NodeProfile::Leaf, NodeProfile::NonRouting] {
+        let profiles = [NodeProfile::Full, profile];
+        let mut nodes = run_tree_test_with_profiles(&profiles, &[(0, 1)], false).await;
+        let peer = *nodes[1].node.node_addr();
+        let named = |node: &Node| {
+            let bloom = &node.bloom_state;
+            let listed = bloom.leaf_dependents().contains(&peer);
+            (listed, bloom.base_filter().contains(&peer))
+        };
+        assert_eq!(
+            named(&nodes[0].node),
+            (true, true),
+            "control: a {profile:?} peer is named"
+        );
+
+        let removed = nodes[0].node.remove_active_peer(&peer);
+        assert!(removed.is_some(), "precondition: it was a peer");
+        assert_eq!(
+            named(&nodes[0].node),
+            (false, false),
+            "defect: a removed {profile:?} peer is still named"
+        );
+        cleanup_nodes(&mut nodes).await;
+    }
+}
+
 /// A child's filter that arrives after its tree announce reaches the parent
 /// through the ordinary filter-announce marking.
 #[tokio::test]
