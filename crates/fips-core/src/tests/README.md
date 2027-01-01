@@ -13,7 +13,7 @@ module of that file, sees its private items and keeps its test names.
 
 - `scan.rs`: tests for `scan.rs` (`scan::tests::...`): every owner of this
   crate (`scan::OWNERS`) only decides, in each source of its directory and
-  of those below it but `tests`, and has each of its fields listed; a struct
+  of those below it but the tests, and has each of its fields listed; a struct
   made up for the test whose fields are listed passes, and one with a field
   no list names fails; an owner made up for the test passes, and one that
   reads a clock fails.

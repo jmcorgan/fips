@@ -3,7 +3,6 @@
 
 use crate::node::Node;
 use crate::node::reject::{RejectReason, SessionReject};
-use crate::node::session::SessionEntry;
 use crate::proto::fsp::FspAction;
 use crate::proto::fsp::quorum::QuorumVerdict;
 use crate::proto::probe::LookupOutcomeKind;
@@ -336,23 +335,6 @@ impl Node {
                 warmup_packets = n,
                 "Reset coords warmup counter after PathBroken"
             );
-        }
-    }
-
-    /// Cache the identity of `dest` from its session entry if the identity
-    /// cache has none.
-    ///
-    /// A lookup's answer is verified against the target's cached key, so a
-    /// lookup for a destination whose identity has been evicted runs to its
-    /// timeout and drops the packets queued for it as unreachable. A session
-    /// whose handshake completed holds the key it authenticated; one still
-    /// being set up has proven no key, and nothing it holds is cached.
-    fn cache_session_identity(&mut self, dest: &NodeAddr) {
-        if self.has_cached_identity(dest) {
-            return;
-        }
-        if let Some(key) = self.sessions.get(dest).and_then(SessionEntry::peer_key) {
-            self.register_identity(*dest, key.public_key(secp256k1::Parity::Even));
         }
     }
 

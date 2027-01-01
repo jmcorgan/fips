@@ -32,7 +32,6 @@ use tokio::sync::mpsc;
 use crate::ipv6tun::lifecycle::Handles;
 use crate::node::acl::PeerAclReloader;
 use crate::node::unsent::UnsentQueue;
-use adapter::Adapter;
 use features::Features;
 use inlets::Inlets;
 use pools::Pools;
@@ -40,6 +39,7 @@ use published::Published;
 use seams::Seams;
 use watch::Watch;
 
+pub(in crate::node) use adapter::Adapter;
 pub(in crate::node) use adopted::MismatchEvidence;
 #[cfg(test)]
 pub(in crate::node) use transports::TransportDropState;

@@ -522,7 +522,10 @@ fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_plante
 
 /// The field of `Node` that holds each owner of `fips-core`. The owner's own
 /// fields are listed there, and read against its source by that crate's tests.
-const CORE_OWNERS: &[(&str, &str)] = &[("lookups", "Lookups<I>")];
+const CORE_OWNERS: &[(&str, &str)] = &[
+    ("lookups", "Lookups<I>"),
+    ("identity_cache", "IdentityCache"),
+];
 
 /// What holds each field of a `fips-core` owner, in this module's words.
 fn core_list(owner: &Owner) -> Vec<(&'static str, Held)> {

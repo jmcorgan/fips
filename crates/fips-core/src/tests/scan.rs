@@ -6,8 +6,8 @@ use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Every source in `dir` and in the directories below it, but for those of a
-/// directory named `tests`.
+/// Every source in `dir` and in the directories below it, but for its tests: a
+/// file `tests.rs`, or those of a directory named `tests`.
 fn sources(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).expect("the owner's directory reads") {
@@ -16,7 +16,7 @@ fn sources(dir: &Path) -> Vec<PathBuf> {
             if path.file_name().is_some_and(|name| name != "tests") {
                 found.extend(sources(&path));
             }
-        } else if path.extension().is_some_and(|kind| kind == "rs") {
+        } else if path.extension().is_some_and(|kind| kind == "rs") && !path.ends_with("tests.rs") {
             found.push(path);
         }
     }
@@ -61,6 +61,7 @@ fn a_source_in_a_directory_below_an_owners_is_read_and_a_test_is_not() {
         "tests/core.rs",
         "part/mod.rs",
         "part/deep/state.rs",
+        "part/deep/tests.rs",
         "part/tests/mod.rs",
     ] {
         let path = dir.join(file);

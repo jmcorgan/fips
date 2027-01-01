@@ -67,7 +67,11 @@ fn every_part_of_the_node_with_effects_is_held_to_the_rules_of_an_owner() {
 
     let joined = std::fs::read_to_string(src.join("node/effects.rs")).expect("the source reads");
     let mut scanned: Vec<&str> = OWNERS.iter().map(|(.., effects)| *effects).collect();
-    scanned.extend(fips_core::scan::OWNERS.iter().map(|owner| owner.effects));
+    scanned.extend(
+        fips_core::scan::OWNERS
+            .iter()
+            .filter_map(|owner| owner.effects),
+    );
     scanned.sort_unstable();
     let mut effects = carried(&joined);
     effects.sort();

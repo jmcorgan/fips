@@ -14,7 +14,7 @@ use crate::node::metrics::MetricsRegistry;
 use crate::node::runtime::Transports;
 use crate::node::settle::PeerMap;
 use crate::node::work::run;
-use crate::node::{Node, NodeError, diag, path_mtu};
+use crate::node::{Node, NodeError, diag, identities, path_mtu};
 use crate::proto::bloom::{BloomState, Standing};
 use crate::proto::fsp::should_apply_path_mtu;
 use crate::proto::lookup::{
@@ -142,9 +142,10 @@ impl Node {
             ladder: &config.lookup.attempt_timeouts_secs,
         };
         let (keys, sessions) = (&mut self.identity_cache, &self.sessions);
+        let adapter = &self.runtime.adapter;
         let key = |prefix: &NodePrefix| {
             let max = config.cache.identity_size;
-            let found = keys.resolve(prefix, sessions, Self::now_ms(), max);
+            let found = identities::resolve(keys, sessions, adapter, prefix, max);
             found.map(|(_, key)| key)
         };
         (&mut self.lookups, view, &self.metrics, params, key)

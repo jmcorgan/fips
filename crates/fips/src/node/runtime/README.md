@@ -24,7 +24,8 @@ drops it because decrypt workers are turned off, or the node goes.
   of its TUN device and DNS responder (`../../ipv6tun/lifecycle.rs`), made with
   the node; the node's end of the link to it and the two receivers of what it
   sends, from the attach until the loop takes them or a stop drops them; and
-  what the node last published of its payload limit. The attach, the detach
+  what the node last published of its payload limit. `tell` sends the adapter
+  what an owner of the node returned for it. The attach, the detach
   and the order inside each are in `../handlers/host_link.rs`.
 - `adopted.rs`: `Adopted`, a field of `Transports`: which transports were
   adopted from a NAT traversal, the peer and address each was adopted for, and

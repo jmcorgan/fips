@@ -3988,12 +3988,12 @@ fn test_identity_cache_lru_eviction() {
 
     // Insert first two with explicit timestamps to ensure deterministic ordering
     let prefix1 = id1.node_addr().prefix();
-    node.identity_cache
-        .insert(prefix1, (*id1.node_addr(), id1.pubkey_full(), 1000));
-
-    let prefix2 = id2.node_addr().prefix();
-    node.identity_cache
-        .insert(prefix2, (*id2.node_addr(), id2.pubkey_full(), 2000));
+    for (id, used) in [(&id1, 1000), (&id2, 2000)] {
+        let news = node
+            .identity_cache
+            .register(*id.node_addr(), id.pubkey_full(), used, 2);
+        assert_eq!(news, None, "no adapter is told");
+    }
 
     assert_eq!(node.identity_cache_len(), 2);
 
@@ -11815,11 +11815,10 @@ fn registering_an_identity_into_a_full_store_never_evicts_the_entry_just_registe
     let mut node = make_node_with(config);
     for i in 0..3u64 {
         let other = Identity::generate();
-        let prefix = other.node_addr().prefix();
-        node.identity_cache.insert(
-            prefix,
-            (*other.node_addr(), other.pubkey_full(), u64::MAX - i),
-        );
+        let news =
+            node.identity_cache
+                .register(*other.node_addr(), other.pubkey_full(), u64::MAX - i, 3);
+        assert_eq!(news, None, "no adapter is told");
     }
 
     let newest = Identity::generate();

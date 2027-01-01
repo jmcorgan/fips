@@ -187,23 +187,6 @@ impl Node {
         self.queue_native(key, payload);
     }
 
-    /// Cache the key a native flow supplied for `peer` before a session is
-    /// started for it.
-    ///
-    /// If there is no route, the discovery lookup verifies its answer against
-    /// this cache, and `initiate_session` registers the key only after a send
-    /// succeeds, so without this the answer is dropped. Only on a miss, the
-    /// same rule `cache_session_identity` follows: when no route is known, a
-    /// key already cached from DNS, a handshake or a configured peer keeps its
-    /// own parity. The presence check refreshes that entry, so it is not the
-    /// oldest one when the answer arrives.
-    fn cache_flow_key(&mut self, peer: &NodeAddr, pubkey: secp256k1::PublicKey) {
-        let prefix = peer.prefix();
-        if self.lookup_by_fips_prefix(&prefix).is_none() {
-            self.register_identity(*peer, pubkey);
-        }
-    }
-
     /// Hold a native datagram until its destination's session establishes.
     ///
     /// Bounded the same way the TUN queue is, and by the same configured

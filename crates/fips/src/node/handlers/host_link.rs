@@ -214,7 +214,9 @@ impl Node {
                 .collect();
             ordered!(
                 Mark::Part("identity feed"),
-                self.identity_cache.attach(host_link.clone(), held)
+                for news in self.identity_cache.attach(held) {
+                    host_link.send(news.into());
+                }
             );
         }
         ordered!(
@@ -406,28 +408,6 @@ impl Node {
             .unwrap_or_else(|| peer.addr());
         let prefix = addr.prefix();
         self.lookup_by_fips_prefix(&prefix)
-    }
-
-    /// Tell the adapter to forget each key the node can no longer route to.
-    /// Called on every tick.
-    pub(in crate::node) fn sweep_identities(&mut self) {
-        let sessions = &self.sessions;
-        self.identity_cache.sweep(|addr, key| {
-            sessions
-                .get(addr)
-                .and_then(|entry| entry.key())
-                .map(|k| PeerKey::from_xonly(&k))
-                == Some(*key)
-        });
-        #[cfg(debug_assertions)]
-        for (addr, entry) in &self.sessions {
-            if let Some(key) = entry.key() {
-                debug_assert!(
-                    self.identity_cache.told(&PeerKey::from_xonly(&key)),
-                    "the session to {addr} holds a key the adapter was never told of"
-                );
-            }
-        }
     }
 
     /// Forward one IPv6 packet from the host as the adapter would, for tests

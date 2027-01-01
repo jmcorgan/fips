@@ -139,9 +139,9 @@ The node's side of the run-time seam is in `crates/fips/src/node`:
   (`HostLink`) and the receivers (`DatagramRx`, `LearnedRx`) until
   `dataplane/rx_loop.rs` takes them to drain the adapter's datagrams and
   learned keys (`Learned`). `handlers/session/` hands the adapter refusals
-  and deliveries (`Refusal`, `Deliver`), and `identities.rs` and
-  `path_mtu.rs` push the keys the node knows and its path MTUs
-  (`FromMesh::KnownKey`, `FromMesh::PathMtu`). The node names the remote end
+  and deliveries (`Refusal`, `Deliver`), `identities.rs` sends the keys the
+  node knows (`FromMesh::KnownKey`) through `runtime/adapter.rs`'s `tell`, and
+  `path_mtu.rs` pushes its path MTUs (`FromMesh::PathMtu`). The node names the remote end
   of each of these, of a held packet and of a path-MTU seed by `PeerKey`, so
   `handlers/handshake.rs`, `handlers/lookup.rs`, `handlers/path.rs`,
   `handlers/redial.rs`, `handlers/timeout.rs`, `settle/exec/cross.rs`,

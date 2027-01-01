@@ -5,6 +5,7 @@
 //! `../handlers/host_link.rs`; the start and stop of the adapter's device and
 //! DNS responder are called from `../lifecycle/mod.rs`.
 
+use fips_core::node::identities::KeyNews;
 use tokio::sync::mpsc;
 
 use super::{Kept, or_idle};
@@ -53,6 +54,15 @@ pub(in crate::node) struct Taken {
     pub(in crate::node) learned: Kept<Learned>,
 }
 
+impl From<KeyNews> for FromMesh {
+    fn from(news: KeyNews) -> Self {
+        match news {
+            KeyNews::Known(peer) => Self::KnownKey { peer },
+            KeyNews::Forgotten { key: peer, learned } => Self::ForgotKey { peer, learned },
+        }
+    }
+}
+
 impl Adapter {
     /// The adapter whose handles are `ipv6tun`, not attached.
     pub(in crate::node) fn new(ipv6tun: Handles) -> Self {
@@ -91,8 +101,8 @@ impl Adapter {
     }
 
     /// Drop the node's ends of the link held here, the sender first. The
-    /// path MTU map and the identity cache hold clones of the sender, and the
-    /// adapter sees the link end when those have gone too.
+    /// path MTU map holds a clone of the sender, and the adapter sees the link
+    /// end when that has gone too.
     pub(in crate::node) fn unlink(&mut self) {
         self.host_link = None;
         self.datagram_rx = None;
@@ -112,6 +122,17 @@ impl Adapter {
     /// logged and warned of it.
     pub(in crate::node) fn mtu(&self) -> &NodeMtuFeed {
         &self.mtu
+    }
+
+    /// Send the adapter what an owner of the node has to tell it, in order.
+    /// Nothing is sent while there is no link; an owner that was not told of
+    /// an adapter then has nothing to tell.
+    pub(in crate::node) fn tell<T: Into<FromMesh>>(&self, news: impl IntoIterator<Item = T>) {
+        if let Some(host_link) = &self.host_link {
+            for news in news {
+                host_link.send(news.into());
+            }
+        }
     }
 
     /// Push the node-wide payload `limit` to the adapter if it differs from

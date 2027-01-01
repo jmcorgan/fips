@@ -126,9 +126,9 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   cannot drift, and the control socket's `path_show`, `path_pin` and
   `path_unpin`.
 - `host_link.rs`: the node's end of the link to the IPv6 adapter
-  (`crate::ipv6tun`): the attach in `start()`, the node-wide payload limit
-  and per-peer limits it pushes, the keys it adds and removes, and
-  `handle_datagram`, which sends, queues or refuses an adapter datagram
+  (`crate::ipv6tun`): the attach in `start()`, which replays the per-peer
+  limits and the keys the adapter asked for, the node-wide payload limit it
+  pushes, and `handle_datagram`, which sends, queues or refuses an adapter datagram
   in the order the TUN path always used (node-wide limit, identity, path
   MTU, send). A packet of at most 1280 bytes on a narrower path is sent
   as IPv6 fragments rather than refused. The destination's session is

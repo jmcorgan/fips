@@ -74,7 +74,8 @@ tests.
   read, channel, log line or use of `Node`, and that its fields are private; and
   that every module with effects of its own is on its list of owners, and every
   kind of effect the node's queue takes on that list or on `fips-core`'s, whose
-  owners that crate's tests scan. The scan is `fips_core::scan`'s; it goes by
+  owners that crate's tests scan. An owner there that asks for nothing through
+  the queue names no effects. The scan is `fips_core::scan`'s; it goes by
   names and finds a planted line of each kind.
 - `scans.rs`: that no code of fips-mesh outside its tests builds,
   renews or closes a link's rekey or path machine but through the

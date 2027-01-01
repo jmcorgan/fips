@@ -60,8 +60,8 @@ here bind to the host clock.
   `REKEY_JITTER_SECS`, the constructors (`with_identity`, which builds every
   node and takes every setting from the config; `new`, which takes the identity
   from `Config::create_identity`; and `leaf_only`), accessors and counters,
-  link, handshake, peer and session bookkeeping entry points, the identity cache
-  and pending-packet accessors, routing reads (`find_next_hop`; `preview_next_hop`,
+  link, handshake, peer and session bookkeeping entry points, the pending-packet
+  accessors, routing reads (`find_next_hop`; `preview_next_hop`,
   which picks a hop for a diagnostic without touching the coordinate cache; the
   `NodeRoutingView` seam handed to the routing core), snapshot publication, the
   app-owned TUN, UDP socket and BLE radio seams, and the link send path
@@ -120,9 +120,12 @@ here bind to the host clock.
   writer through `&mut Node` and lock-free readers, and the host map
   reloader. Its module doc says which resources are deliberately not
   `Reloadable`.
-- `identities.rs`: the identity cache, keyed by bytes 1 to 15 of a node's
-  IPv6 address, which also tells the IPv6 adapter which keys the node can
-  route to.
+- `identities.rs`: the node's side of the identity cache, whose owner is the
+  core's `IdentityCache` (`fips_core::node::identities`). It hands the cache
+  each event with the clock, the configured size and the keys sessions have
+  proven, and tells the IPv6 adapter of the keys the cache says the node can or
+  can no longer route to. This goes past the work queue, because telling the
+  adapter is not waited for and has no answer.
 - `path_mtu.rs`: per-destination path MTU state, each change pushed to the
   adapter while one is attached. An entry a lookup response supplied
   carries the route-clock instant it was learned at, and expires a cache

@@ -602,9 +602,9 @@ fn read(
         Row::IdentityCache => {
             let mut entries: Vec<_> = node
                 .identity_cache
-                .iter()
-                .filter(|(_, e)| e.0 == *peer)
-                .map(|(_, e)| e.2)
+                .values()
+                .filter(|e| e.0 == *peer)
+                .map(|e| e.2)
                 .collect();
             entries.sort_unstable();
             format!("{entries:?}")
@@ -1006,7 +1006,9 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             node.peering.reconciler.retry_pending.insert(*peer, retry);
         }
         Row::IdentityCache => {
-            node.identity_cache.touch(&peer.prefix(), now_ms() + 4242);
+            // A peer not promoted yet has no entry to mark, and gets none.
+            let (cache, prefix) = (&mut node.identity_cache, peer.prefix());
+            let _ = cache.resolve(&prefix, now_ms() + 4242, usize::MAX, |_| None);
         }
         Row::LookupBackoff => {
             // The default configuration disables the backoff, which then

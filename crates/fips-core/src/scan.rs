@@ -18,15 +18,18 @@ use crate::proto::rekey::code_text;
 /// An owner that this crate has.
 pub struct Owner {
     /// Its directory below `src/`. Every source there and in the directories
-    /// below it is the owner's, and only decides, but for those of a directory
-    /// named `tests`.
+    /// below it is the owner's, and only decides, but for its tests: a file
+    /// `tests.rs`, or those of a directory named `tests`.
     pub dir: &'static str,
     /// The file there that has its type.
     pub file: &'static str,
     /// Its type, as the struct is declared.
     pub name: &'static str,
-    /// The type of its effects, as fips-mesh's work queue names it.
-    pub effects: &'static str,
+    /// The type of its effects, as fips-mesh's work queue names it, or `None`
+    /// if it asks for nothing through the queue. Such an owner returns what
+    /// there is to tell another part, and whoever called it tells it at once:
+    /// telling is not waited for and has no answer.
+    pub effects: Option<&'static str>,
     /// Every field of it, with what holds the field.
     pub fields: &'static [(&'static str, Held)],
 }
@@ -48,31 +51,50 @@ const LATCH: Held = Held::Exempt("a node-wide log latch");
 /// The owners of this crate. Its tests hold each to the rules of an owner and
 /// its fields to this list; fips-mesh's hold every effect its queue carries to
 /// an owner on this list or its own, and the facets to its table.
-pub const OWNERS: &[Owner] = &[Owner {
-    dir: "proto/lookup",
-    file: "core.rs",
-    name: "Lookups<I>",
-    effects: "LookupEffect",
-    fields: &[
-        (
-            "recent",
-            Held::Exempt(
-                "the requests of others, which age out; a removed peer's stay until they do",
+pub const OWNERS: &[Owner] = &[
+    Owner {
+        dir: "proto/lookup",
+        file: "core.rs",
+        name: "Lookups<I>",
+        effects: Some("LookupEffect"),
+        fields: &[
+            (
+                "recent",
+                Held::Exempt(
+                    "the requests of others, which age out; a removed peer's stay until they do",
+                ),
             ),
-        ),
-        (
-            "pending",
-            Held::Exempt(
-                "keyed by a destination, a link peer or not; no change to a held peer writes it",
+            (
+                "pending",
+                Held::Exempt(
+                    "keyed by a destination, a link peer or not; no change to a held peer writes it",
+                ),
             ),
-        ),
-        ("backoff", Held::Facet("LookupBackoff")),
-        ("forward_limiter", BUDGET),
-        ("sign_limiter", BUDGET),
-        ("backoff_bound_log", LATCH),
-        ("forward_bound_log", LATCH),
-    ],
-}];
+            ("backoff", Held::Facet("LookupBackoff")),
+            ("forward_limiter", BUDGET),
+            ("sign_limiter", BUDGET),
+            ("backoff_bound_log", LATCH),
+            ("forward_bound_log", LATCH),
+        ],
+    },
+    Owner {
+        dir: "node/identities",
+        file: "mod.rs",
+        name: "IdentityCache",
+        effects: None,
+        fields: &[
+            ("entries", Held::Facet("Identity")),
+            (
+                "feed",
+                Held::Exempt("what the adapter was told, which a sweep takes back, not a peer"),
+            ),
+            (
+                "learned",
+                Held::Exempt("a node-wide count of the adapter's reports"),
+            ),
+        ],
+    },
+];
 
 /// `text` with each CRLF line ending made LF. `include_str!` gives a file as it
 /// is checked out, and a checkout on Windows can end its lines with CRLF; a

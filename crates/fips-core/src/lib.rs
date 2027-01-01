@@ -23,8 +23,8 @@
 //!   `proto::probe`, the non-wire parts of `proto::lookup`, `proto::mmp` and
 //!   `proto::path` other than the `PATH_` constants the docs show, the FMP
 //!   and FSP lifecycle cores, the spanning tree's state and
-//!   `proto::bloom::BloomState`), the node's rate limiters and
-//!   statistics history (`node`), the per-address limiter
+//!   `proto::bloom::BloomState`), the node's identity cache, rate limiters
+//!   and statistics history (`node`), the per-address limiter
 //!   (`proto::rate_limit`), `utils::bound_log`, `utils::counts`,
 //!   `utils::hash`, `utils::onlink`, `utils::punch` and `utils::routable`,
 //!   and single items elsewhere, such as the Noise session's worker

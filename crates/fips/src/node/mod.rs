@@ -105,6 +105,7 @@ use crate::utils::index::IndexAllocator;
 use crate::{Config, ConfigError, Identity};
 use fips_core::cache::{Funding, Placed};
 use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
+use fips_core::node::identities::IdentityCache;
 use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
@@ -540,7 +541,7 @@ pub struct Node {
     // === Identity Cache ===
     /// Maps Ipv6Address prefix bytes (bytes 1-15) to (NodeAddr, PublicKey).
     /// Enables reverse lookup from IPv6 destination to session/routing identity.
-    identity_cache: identities::IdentityCache,
+    identity_cache: IdentityCache,
 
     // === Pending TUN Packets ===
     /// The IPv6 adapter's datagrams queued while waiting for session
@@ -939,7 +940,7 @@ impl Node {
             handshakes: settle::HandshakeMap::default(),
             peers: settle::PeerMap::default(),
             sessions: HashMap::new(),
-            identity_cache: identities::IdentityCache::new(),
+            identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
             pending_tun_packets: HashMap::new(),
             pending_tun_since: HashMap::new(),
             routing_hold: handlers::session::RoutingHold::default(),
@@ -3759,57 +3760,6 @@ impl Node {
             .collect()
     }
 
-    /// Register a node in the identity cache for Ipv6Address → NodeAddr lookup.
-    pub(crate) fn register_identity(&mut self, node_addr: NodeAddr, pubkey: secp256k1::PublicKey) {
-        let max = self.config().node.cache.identity_size;
-        self.identity_cache
-            .register(node_addr, pubkey, Self::now_ms(), max);
-    }
-
-    /// Look up a destination by Ipv6Address prefix (bytes 1-15 of the IPv6 address).
-    ///
-    /// The store is bounded and evicts by age without regard to the session
-    /// table, so a live session peer's entry can age out while its traffic is
-    /// still arriving. On a miss, an established session whose address carries
-    /// the prefix answers instead, with the key its handshake proved, and its
-    /// entry is registered again so the next lookup hits the store.
-    pub(crate) fn lookup_by_fips_prefix(
-        &mut self,
-        prefix: &fips_core::identity::NodePrefix,
-    ) -> Option<(NodeAddr, secp256k1::PublicKey)> {
-        let max = self.config().node.cache.identity_size;
-        self.identity_cache
-            .resolve(prefix, &self.sessions, Self::now_ms(), max)
-    }
-
-    /// Check if a node's identity is in the cache (without LRU touch).
-    pub(crate) fn has_cached_identity(&self, addr: &NodeAddr) -> bool {
-        let prefix = addr.prefix();
-        self.identity_cache.contains_key(&prefix)
-    }
-
-    /// Number of identity cache entries.
-    pub fn identity_cache_len(&self) -> usize {
-        self.identity_cache.len()
-    }
-
-    /// Iterate over identity cache entries.
-    ///
-    /// Returns `(NodeAddr, PublicKey, last_seen_ms)` for each cached identity.
-    /// Used by the `show_identity_cache` control query.
-    pub fn identity_cache_iter(
-        &self,
-    ) -> impl Iterator<Item = (&NodeAddr, &secp256k1::PublicKey, u64)> {
-        self.identity_cache
-            .values()
-            .map(|(addr, pk, ts)| (addr, pk, *ts))
-    }
-
-    /// Configured maximum identity cache size.
-    pub fn identity_cache_max(&self) -> usize {
-        self.config().node.cache.identity_size
-    }
-
     /// Number of pending discovery lookups.
     pub fn pending_lookup_count(&self) -> usize {
         self.lookups.pending().len()
@@ -3845,12 +3795,11 @@ impl Node {
     /// otherwise, under the key cached for `dest` or held by its session.
     #[cfg(test)]
     pub(crate) fn queue_pending_tun_packet_for_test(&mut self, dest: NodeAddr, packet: Vec<u8>) {
-        let prefix = dest.prefix();
         let key = self
             .identity_cache
-            .iter()
-            .find(|(p, _)| **p == prefix)
-            .map(|(_, entry)| entry.1.x_only_public_key().0)
+            .values()
+            .find(|entry| entry.0.prefix() == dest.prefix())
+            .map(|entry| entry.1.x_only_public_key().0)
             .or_else(|| self.sessions.get(&dest).and_then(|s| s.key()))
             .expect("the destination's key is cached or held by its session; use test_hold");
         self.test_hold(

@@ -7,9 +7,10 @@
 
 use super::Node;
 use super::probes::{ProbeAnswer, ProbeEffect};
-use super::work::{Effect, Shell, Work};
+use super::work::{Effect, Plain, Shell, Work};
 use crate::proto::lookup;
 use crate::time::HostInstant;
+use fips_core::node::identities::KeyNews;
 
 /// What the lookups ask the node to do, on the host's clock.
 pub(in crate::node) type LookupEffect = lookup::LookupEffect<HostInstant>;
@@ -42,6 +43,13 @@ pub(in crate::node) enum Answer {
     /// What the probes asked for came to this.
     Probe(ProbeAnswer),
 }
+
+// What an owner has the adapter told is carried in place, not through the
+// queue, and is plain data all the same.
+const _: () = {
+    const fn plain<T: Plain>() {}
+    plain::<KeyNews>();
+};
 
 impl Effect for NodeEffect {
     type Asker = Asker;
