@@ -20,12 +20,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped lookup answers that came back slowly.
   `node.lookup.forward_min_interval_secs` above 2 runs at 2: a longer one
   refused other nodes' lookup retries. A value below 2 is kept, with a
-  warning. `node.bloom.child_echo_threshold` below 0.8 runs at 0.8: at a
-  smaller one the check against a tree child returning this node's own
-  filter also refused honest filters by chance. `1.0` or above still turns
-  the check off. The `mtu` of any transport below 256 runs at 256: with a
+  warning. `node.bloom.child_echo_threshold` below 0.8 runs at 0.8, which
+  has the same effect as any other value below 1.0 now (see "Routing and
+  discovery" below). The `mtu` of any transport below 256 runs at 256: with a
   smaller one, links might not form, or form and carry no traffic. The
   defaults are not affected.
+
+#### Routing and discovery
+
+- The guard against tree children that send this node's own filter back
+  reports differently, because such a filter is no longer refused (see
+  "Fixed"). `bloom.child_role_rejected` is now always 0: move an alert on it
+  to the new `bloom.child_returns`, which counts the returned filters. They
+  are stored and are in `bloom.accepted` too, so do not add them to the
+  dropped ones. `bloom.child_pauses` counts the times the node held back for
+  some seconds what such children bring. `fipsctl show bloom` has a new field
+  `returns` for each peer: `doubted`, `looped` or `elsewhere` for such a
+  child, else `null`. The warning `FilterAnnounce from a tree child returns
+  the filter we sent it, kept its previous filter` is replaced by `A tree
+  child returns the filter we sent it`, with the fields `was` and `now`; it
+  comes at most once in five minutes for each child. Values of
+  `node.bloom.child_echo_threshold` below 1.0 no longer differ from each
+  other, and 1.0 or above still turns the guard off.
 
 #### Control tools
 
@@ -276,6 +292,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [@Levi0804](https://github.com/Levi0804))
 
 #### Routing and discovery
+
+- Nodes that left the mesh no longer stay in its bloom filters for good when
+  a tree child sends this node's own filter back. A peer does so when it has
+  another parent and this node has not learned it, or when a node below it
+  holds such a child. v0.6.0 refused the filter only if it held nearly all of
+  what the child had been sent. One that held five sixths was passed on, and
+  the entries in it went round and never disappeared. Where the check did
+  refuse, it kept the child's older filter for as long as the returns went
+  on. It also refused an honest child under which a large part of the mesh
+  had just moved, and nodes there could then not be looked up. A node now
+  stores every filter of a child, and decides only what it passes on. For
+  10 s that is the child's last honest filter. After that it is nothing if
+  another tree peer claims the child and what was below it, and otherwise
+  the child's filter, with a pause of at most 16 s now and then in which the
+  entries that only go round disappear. During a pause, nodes behind the
+  child cannot be looked up from elsewhere. An honest filter ends all this
+  at once. Nothing on the wire changes, and a node that set
+  `node.bloom.child_echo_threshold` to 1.0 to avoid refusals can remove the
+  setting.
+
+  Some cases remain. Entries go on going round where a node that runs v0.6.0
+  is part of the loop and keeps an old filter, where one trip round the loop
+  takes more than 16 s, and where no updated node is on the loop. And at a
+  node with a single child or a single node above it, a large region that
+  has just moved under a child can look like a returned filter by chance, in
+  one of 50 cases for a region of 1,000 nodes. Those nodes are then passed on
+  only after 18 s, or up to about a minute, and in a mesh near the limit of
+  about 2,000 nodes perhaps not until something changes there.
 
 - A node no longer goes missing from what a peer tells the rest of the mesh
   after a short break in their link. When one end had dropped the link and
