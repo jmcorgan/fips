@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+#### Library surface and internals
+
+- **Source-breaking for consumers of the library crate**:
+  `fips::nostr::classify_datagram` is gone. A UDP transport with no
+  classifier already discards the punch packets of a NAT traversal, so a
+  caller that gave that function to `UdpTransport::set_classifier` needs
+  nothing in its place. A classifier of your own still decides alone, and can
+  test for those packets with `fips::is_punch_packet`.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a

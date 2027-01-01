@@ -82,8 +82,8 @@ pub struct UdpTransport {
     /// DNS resolution cache for hostname addresses, and the lookups in
     /// flight. Shared with the lookup tasks, which store their answers.
     dns_cache: Arc<StdMutex<dns::DnsState>>,
-    /// The classifier a subsystem registered for received datagrams; `None`
-    /// uses the default filter.
+    /// The classifier registered for received datagrams; `None` uses the
+    /// default filter.
     classifier: Option<Classifier>,
 }
 
@@ -1613,20 +1613,6 @@ mod tests {
 
         t_recv.stop_async().await.unwrap();
         t_send.stop_async().await.unwrap();
-    }
-
-    #[test]
-    fn test_is_punch_packet_helper() {
-        use crate::nostr::is_punch_packet;
-        // PUNCH_MAGIC ("NPTC", be)
-        assert!(is_punch_packet(&[0x4E, 0x50, 0x54, 0x43, 0xAA, 0xBB]));
-        // PUNCH_ACK_MAGIC ("NPTA", be)
-        assert!(is_punch_packet(&[0x4E, 0x50, 0x54, 0x41]));
-        // Non-magic packet
-        assert!(!is_punch_packet(&[0x01, 0x02, 0x03, 0x04]));
-        // Too short
-        assert!(!is_punch_packet(&[0x4E, 0x50, 0x54]));
-        assert!(!is_punch_packet(&[]));
     }
 
     #[tokio::test]

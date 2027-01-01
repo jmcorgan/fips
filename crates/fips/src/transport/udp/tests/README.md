@@ -13,10 +13,9 @@ child module of its source file and can reach that file's private items.
   and, on Linux and macOS, a per-peer connected socket's drain thread. The
   tests register a classifier that discards only datagrams starting `0xAA`,
   so a registered classifier can be told apart from the default filter.
-  The classifier the Nostr rendezvous registers
-  (`crate::nostr::classify_datagram`) is checked to discard both punch
-  packets, alone and on a started instance. Being a child of `classify`,
-  the module also reaches the receive loop, which is private to `mod.rs`.
+  A started and an adopted instance with no classifier are checked to
+  keep both punch packets from FMP. Being a child of `classify`, the
+  module also reaches the receive loop, which is private to `mod.rs`.
 
 - `binder.rs`: tests for `binder.rs`, Linux only. An instance whose
   interface is missing starts with no socket and reports the interface

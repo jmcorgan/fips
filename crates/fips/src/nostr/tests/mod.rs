@@ -1428,6 +1428,19 @@ fn documentation_addresses_are_punchable_but_not_advertisable() {
     assert!(is_unroutable_direct_advert_ip(ip));
 }
 
+/// The punch prefixes and their test are defined in fips-core and keep the
+/// public paths a library user names them by. Removing a re-export fails to
+/// compile here.
+#[test]
+fn the_punch_packet_names_keep_their_public_paths() {
+    assert!(crate::is_punch_packet(
+        &crate::nostr::PUNCH_MAGIC.to_be_bytes()
+    ));
+    assert!(crate::nostr::is_punch_packet(
+        &crate::nostr::PUNCH_ACK_MAGIC.to_be_bytes()
+    ));
+}
+
 /// B4: strict-fresh path returns Fresh; the offer is well within TTL and
 /// not expired.
 #[test]
