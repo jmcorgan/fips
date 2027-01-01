@@ -3746,6 +3746,11 @@ async fn removing_an_unheard_peering_keeps_the_estimate_its_session_made() {
         Some(address.as_str()),
         "defect: the release names the kept session's node by its session"
     );
+    assert_eq!(
+        node.runtime.seams.take_gone(),
+        [],
+        "defect: a session that stays is told of as gone"
+    );
 }
 
 #[tokio::test]

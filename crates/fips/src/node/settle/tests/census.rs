@@ -257,6 +257,7 @@ const SEAMS: &[(&str, Held)] = &[
     ("udp_fd_tx", Exempt(CHANNEL)),
     ("ble_radio", Exempt(NODE_WIDE)),
     ("tick", Exempt(TEST)),
+    ("gone", Exempt("a test's list of the sessions that ended")),
 ];
 
 /// Every field of the runtime's features, with what holds it.

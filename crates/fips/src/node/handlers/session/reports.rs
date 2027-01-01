@@ -22,7 +22,7 @@ impl Node {
     }
 
     /// Emit a teardown log summarizing lifetime session MMP metrics.
-    pub(in crate::node) fn log_session_mmp_teardown(session_name: &str, mmp: &MmpSessionState) {
+    pub(super) fn log_session_mmp_teardown(session_name: &str, mmp: &MmpSessionState) {
         let m = &mmp.metrics;
         let jitter_ms = mmp.receiver.jitter_us() as f64 / 1000.0;
 

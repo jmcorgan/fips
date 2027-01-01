@@ -227,7 +227,7 @@ it holds the node to. In outline:
   received setups), `session_handshake_size.rs` (a handshake message of the
   wrong size dropped before the session table is asked), `session_steps.rs`
   (what a step does first, where that is what it is for, and when a session says
-  that it is up), `session_packets.rs`
+  that it is up and is told of as gone), `session_packets.rs`
   (what a data message allocates each way, and what one sent from the hold does,
   that a frame moves its session to new
   keys before it is delivered, the size a session's own message is known by, and

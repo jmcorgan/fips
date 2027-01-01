@@ -6,9 +6,11 @@ method named for what it wants: what the session to a destination is for a
 datagram (`toward`, a `Toward`), its key (`key`, `peer_key`, `proven`,
 `known`), its path MTU (`path_mtu`, `routed`, `path_gone`), a message that
 never left (`unsent`), the coordinates to be sent again (`rewarm`), and which
-are idle (`idle`). `end` ends one and returns what it leaves (`Gone`); its
-caller logs that and names the node, by the name from before or after the end
-as each always has.
+are idle (`idle`). `end` ends one, whatever the reason, and returns which it was
+(`Gone`) and what it measured. Its caller hands that to the node's `session_gone`,
+with the name from before the end or without one, as each line always had it. A new
+session whose first setup is refused is not among these: it goes in `sent`, and
+only its opener is told.
 
 It also decides who may open one: `admit` for a session of this node's own,
 which only a full table refuses, and `admit_setup` for a received setup, which

@@ -161,10 +161,9 @@ impl Node {
         // session to it sends them; the held-packet backstop answers them
         // with no route if nothing can reach it.
         if departed.heard
-            && let Some(gone) = self.sessions.end(node_addr)
-            && let Some(mmp) = &gone.mmp
+            && let Some(ended) = self.sessions.end(node_addr)
         {
-            Self::log_session_mmp_teardown(&peer_name, mmp);
+            self.session_gone(ended, Some(&peer_name));
         }
 
         // Release the path MTU state this peer's promotion seeded: the link it

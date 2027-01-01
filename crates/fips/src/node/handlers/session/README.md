@@ -37,7 +37,8 @@ session opens. The module is `node::handlers::session`.
   to the size of their handshake message.
 - `carry.rs`: the sessions told of an event (`tell_sessions`), what they ask for
   through the work queue (`SessionEffect`), carried out, and the text of its
-  lines. A session that is up has what is held for it sent here (`session_up`).
+  lines. A session that is up has what is held for it sent here (`session_up`),
+  and every one that has ended comes here once (`session_gone`).
 - `reports.rs`: the reports that fall due, those that arrive, and the path MTU a
   peer reports. What each changes is decided by `Sessions`.
 - `signals.rs`: CoordsRequired, PathBroken and MtuExceeded as they arrive, which

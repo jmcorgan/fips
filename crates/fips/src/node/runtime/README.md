@@ -69,8 +69,9 @@ drops it because decrypt workers are turned off, or the node goes.
 - `seams.rs`: `Seams`, what an embedder or a test arms on the node before its
   start: the sender of each UDP listen socket's descriptor (Unix), the slot of
   the BLE radio the embedder supplies (Android, and test builds), and the tick
-  period a test sets. What each promises an embedder is on the `Node` methods
-  that arm it. In a build with neither seam the struct is empty.
+  period a test sets. A test build also keeps the list of the sessions that ended
+  there. What each promises an embedder is on the `Node` methods that arm it. In a
+  build with neither seam the struct is empty.
 - `transports.rs`: `Transports`, the node's transports by id, with four things
   kept beside them: the allocator of the ids; the record of adopted transports
   (`adopted.rs`); the last sample of each one's kernel drops, which the tick

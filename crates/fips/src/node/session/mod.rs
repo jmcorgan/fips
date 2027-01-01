@@ -38,9 +38,11 @@ pub(crate) use host::{GlobalTags, SessionClock, SessionInstant, ThreadJitter, se
 use host::{millis, with_env, with_scratch};
 #[cfg(test)]
 pub(crate) use host::{session_after, session_at};
+#[cfg(test)]
+pub(in crate::node) use table::Gone;
 pub(in crate::node) use table::{
-    Arrival, Booked, Estimate, Exceeded, Notified, Opened, Refused, SessionEvent, Sessions, Toward,
-    Unheard, Unreadable,
+    Arrival, Booked, Ended, Estimate, Exceeded, Notified, Opened, Refused, SessionEvent, Sessions,
+    Toward, Unheard, Unreadable,
 };
 
 /// The rekey machine of one session: its first handshake (this node's own
@@ -1053,9 +1055,9 @@ impl SessionEntry {
         }
     }
 
-    /// Leave the session no counter to seal another message on. Only the tests
-    /// of a send to a worker need it, which run on Unix.
-    #[cfg(all(test, unix))]
+    /// Leave the session no counter to seal another message on. The next poll
+    /// of its machine ends it.
+    #[cfg(test)]
     pub(crate) fn spend_counters(&mut self) {
         if let Some(keys) = self.keys_mut() {
             keys.spend_counters();

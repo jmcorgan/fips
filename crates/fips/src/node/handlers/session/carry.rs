@@ -10,7 +10,7 @@ use crate::node::session::effect::{
     Ask, Call, Frame, Metrics, Sent, SessionAnswer, SessionAsked, SessionEffect, SessionNote,
     SessionView, SetupCame, Unmade, WarmupFor, What,
 };
-use crate::node::session::{SessionEvent, Sessions};
+use crate::node::session::{Ended, SessionEvent, Sessions};
 use crate::node::unsent::Unsent;
 use crate::node::work::run;
 use crate::node::{Node, NodeError};
@@ -127,6 +127,24 @@ impl Node {
             Role::Initiator => info!(src = %src, "Session established (initiator, XK)"),
             Role::Responder => info!(src = %src, "Session established (responder, XK)"),
         }
+    }
+
+    /// Take what a session that has ended leaves: log what it measured, if it was
+    /// up. Every end of a session comes here once, whatever ended it, for
+    /// whoever has to know of it. A session that its peer's removal leaves in
+    /// place has not ended.
+    ///
+    /// `name` is what the line calls the destination, from before the end.
+    /// Without one, it is the name that is left after it.
+    pub(in crate::node) fn session_gone(&mut self, ended: Ended, name: Option<&str>) {
+        let Ended { gone, mmp } = ended;
+        if let Some(mmp) = &mmp {
+            let left = || self.peer_display_name(&gone.dest);
+            let name = name.map_or_else(left, str::to_string);
+            Self::log_session_mmp_teardown(&name, mmp);
+        }
+        #[cfg(test)]
+        self.runtime.seams.session_gone(gone);
     }
 
     /// Have the message `ask` asks for made, send it, log the line every send of

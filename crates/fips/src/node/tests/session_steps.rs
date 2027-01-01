@@ -1,7 +1,8 @@
 //! In what order a session's steps are carried out, where the order is what the
 //! step is for: a msg3 before what is held for the session it completes, that
 //! before the line that says the session is up, once, and what a session leaves
-//! before the line that says it is gone.
+//! before the line that says it is gone; and that every end of a session is told
+//! of, once.
 
 use super::discovery::{assert_no_route, drain_tun, install_tun_channel, tun_packet};
 use super::host_link::install_initiating;
@@ -10,8 +11,9 @@ use super::spanning_tree::{cleanup_nodes, populate_all_coord_caches, run_tree_te
 use super::*;
 use crate::ipv6tun::link::PeerKey;
 use crate::native::registry::FlowKey;
+use crate::node::probes::{ProbeAsk, ProbeEffect};
 use crate::node::session::effect::{Ask, SessionAnswer, SessionEffect, Setup};
-use crate::node::session::session_at;
+use crate::node::session::{Gone, session_at};
 use crate::node::unsent::Unsent;
 use crate::testutil::{capture_logs_acting, capture_logs_scoped};
 use std::sync::{Arc, Mutex};
@@ -138,6 +140,96 @@ async fn each_side_says_once_that_a_session_is_up_and_neither_again_when_it_is_r
         assert_eq!(logs.lines_with(&moved).len(), 1, "precondition: {role}");
     }
     assert_eq!(ups(&logs), [0, 0], "defect: at a rekey");
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// What ends a session.
+#[derive(Clone, Copy, Debug)]
+enum End {
+    /// Its machine, out of counters or of attempts.
+    Machine,
+    /// The restart of its peer.
+    Restart,
+    /// Nothing sent or received on it for too long.
+    Idle,
+    /// The probe that opened it.
+    Probe,
+    /// The removal of the peer it is with.
+    Removal,
+}
+
+/// Whoever uses a session is to be told when it is gone, whatever ended it, and
+/// one that was never up is none of theirs.
+#[tokio::test]
+async fn each_end_of_a_session_is_told_of_once_with_its_key_and_whether_it_was_up() {
+    let mut nodes = run_tree_test(3, &[(0, 1), (0, 2)], false).await;
+    let peers = [1, 2].map(|i| nodes[i].node.identity().clone());
+    let node = &mut nodes[0].node;
+    for (by, up) in [
+        (End::Machine, true),
+        (End::Machine, false),
+        (End::Restart, true),
+        (End::Restart, false),
+        (End::Idle, true),
+        (End::Probe, true),
+        (End::Probe, false),
+        (End::Removal, true),
+        (End::Removal, false),
+    ] {
+        let peer = &peers[usize::from(up)];
+        let dest = *peer.node_addr();
+        if up {
+            super::host_link::install_established(node, peer);
+        } else {
+            install_initiating(node, peer);
+        }
+        let later = session_at(1_000_000);
+        match by {
+            End::Machine => {
+                if up {
+                    node.get_session_mut(&dest).unwrap().spend_counters();
+                }
+                node.poll_session_rekeys(later).await;
+            }
+            End::Restart => {
+                assert!(node.close_session(&dest));
+            }
+            End::Idle => node.purge_idle_sessions(later),
+            End::Probe => {
+                let (id, target, ask) = (1, dest, ProbeAsk::CloseSession);
+                node.carry_probe(ProbeEffect { id, target, ask }).await;
+            }
+            End::Removal => {
+                let _ = node.remove_active_peer(&dest);
+            }
+        }
+        assert!(
+            node.get_session(&dest).is_none(),
+            "precondition: {by:?} {up}"
+        );
+        let key = Some(peer.pubkey());
+        assert_eq!(
+            node.runtime.seams.take_gone(),
+            [Gone { dest, key, up }],
+            "defect: what is told of an end by {by:?}"
+        );
+    }
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// The opener is told that there is no session, and nobody else ever had it.
+#[tokio::test]
+async fn a_session_whose_first_setup_cannot_be_sent_is_not_told_of_as_gone() {
+    let mut nodes = run_tree_test(2, &[(0, 1)], false).await;
+    let (b, key) = {
+        let far = nodes[1].node.identity();
+        (*far.node_addr(), far.pubkey_full())
+    };
+    nodes[0].node.get_peer_mut(&b).unwrap().spend_counters();
+    let opened = nodes[0].node.initiate_session(b, key).await;
+    assert!(opened.is_err(), "precondition: the setup is not sent");
+    assert!(nodes[0].node.get_session(&b).is_none(), "precondition");
+    assert_eq!(nodes[0].node.runtime.seams.take_gone(), [], "defect");
     cleanup_nodes(&mut nodes).await;
 }
 

@@ -14,7 +14,8 @@ use crate::node::AppOwnedUdpSocket;
 #[cfg(all(ble_available, any(target_os = "android", test)))]
 use crate::transport::ble::io_android::BleRadioSlot;
 
-/// The seams armed on the node, each `None` until it is.
+/// The seams armed on the node, each `None` until it is, and what a test build
+/// notes of the sessions that end.
 #[derive(Default)]
 pub(in crate::node) struct Seams {
     /// Sender for each UDP listen socket the transport spawn binds — its raw
@@ -44,6 +45,10 @@ pub(in crate::node) struct Seams {
     /// `TICK`.
     #[cfg(test)]
     tick: Option<std::time::Duration>,
+
+    /// Each session that ended, in order, since a test last took them.
+    #[cfg(test)]
+    gone: Vec<crate::node::session::Gone>,
 }
 
 impl Seams {
@@ -96,5 +101,17 @@ impl Seams {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(in crate::node) fn set_tick(&mut self, period: std::time::Duration) {
         self.tick = Some(period);
+    }
+
+    /// Note that a session has ended.
+    #[cfg(test)]
+    pub(in crate::node) fn session_gone(&mut self, gone: crate::node::session::Gone) {
+        self.gone.push(gone);
+    }
+
+    /// The sessions that ended since this was last asked, in order.
+    #[cfg(test)]
+    pub(in crate::node) fn take_gone(&mut self) -> Vec<crate::node::session::Gone> {
+        std::mem::take(&mut self.gone)
     }
 }

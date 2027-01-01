@@ -236,10 +236,8 @@ impl Node {
     /// The probe queues none, so it has none to remove.
     fn close_for_probe(&mut self, id: u64, target: &NodeAddr) {
         let name = self.peer_display_name(target);
-        if let Some(gone) = self.sessions.end(target)
-            && let Some(mmp) = &gone.mmp
-        {
-            Self::log_session_mmp_teardown(&name, mmp);
+        if let Some(ended) = self.sessions.end(target) {
+            self.session_gone(ended, Some(&name));
         }
         if !node_fault!(ClampEntryKept) {
             self.path_mtu_lookup_release(target);

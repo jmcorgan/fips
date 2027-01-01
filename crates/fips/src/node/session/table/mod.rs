@@ -80,11 +80,24 @@ pub(in crate::node) enum Toward {
     Absent,
 }
 
-/// What a session that ended leaves for whoever ended it.
-#[must_use = "a session ended, and what it measured is logged"]
+/// A session is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) struct Gone {
-    /// What it measured, if it was established.
-    pub mmp: Option<MmpSessionState>,
+    /// The destination.
+    pub(in crate::node) dest: NodeAddr,
+    /// Its key, as far as the session knew it ([`SessionEntry::key`]).
+    pub(in crate::node) key: Option<XOnlyPublicKey>,
+    /// Whether the session was up, so that whoever used it was told so.
+    pub(in crate::node) up: bool,
+}
+
+/// What a session that ended leaves for whoever ended it.
+#[must_use = "a session ended, which the node is told of"]
+pub(in crate::node) struct Ended {
+    /// Which it was.
+    pub(in crate::node) gone: Gone,
+    /// What it measured, if it was up.
+    pub(in crate::node) mmp: Option<MmpSessionState>,
 }
 
 /// The sessions, with what bounds how many there are, how many setups a link
@@ -365,10 +378,20 @@ impl Sessions {
         entries.map(|(addr, _)| *addr).collect()
     }
 
-    /// End the one to `dest`, if there is one.
-    pub(in crate::node) fn end(&mut self, dest: &NodeAddr) -> Option<Gone> {
+    /// End the one to `dest`, if there is one. This is the only end of a session
+    /// that has been opened: one whose first setup is refused never was
+    /// ([`Self::opened`]).
+    pub(in crate::node) fn end(&mut self, dest: &NodeAddr) -> Option<Ended> {
         let entry = self.table.remove(dest)?;
-        Some(Gone { mmp: entry.mmp })
+        let gone = Gone {
+            dest: *dest,
+            key: entry.key(),
+            up: entry.is_established(),
+        };
+        Some(Ended {
+            gone,
+            mmp: entry.mmp,
+        })
     }
 }
 

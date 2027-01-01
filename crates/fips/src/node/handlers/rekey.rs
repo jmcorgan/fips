@@ -518,14 +518,15 @@ impl Node {
     /// session to it sends them, and the held-packet backstop answers them
     /// if nothing can reach it or they outlive the age bound.
     pub(in crate::node) fn close_session(&mut self, addr: &NodeAddr) -> bool {
-        let gone = self.sessions.end(addr);
-        if let Some(mmp) = gone.as_ref().and_then(|gone| gone.mmp.as_ref()) {
-            Self::log_session_mmp_teardown(&self.peer_display_name(addr), mmp);
+        let ended = self.sessions.end(addr);
+        let held = ended.is_some();
+        if let Some(ended) = ended {
+            self.session_gone(ended, None);
         }
         if !node_fault!(ClampEntryKept) {
             self.path_mtu_lookup_release(addr);
         }
-        gone.is_some()
+        held
     }
 
     /// Send `node_addr`'s rekey msg1 on its link, without dialing: the first

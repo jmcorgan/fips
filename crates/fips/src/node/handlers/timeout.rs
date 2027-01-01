@@ -658,10 +658,8 @@ impl Node {
         for addr in self.sessions.idle(now, Duration::from_millis(timeout_ms)) {
             // The name both lines have is the one from before the session goes.
             let name = self.peer_display_name(&addr);
-            if let Some(gone) = self.sessions.end(&addr)
-                && let Some(mmp) = &gone.mmp
-            {
-                Self::log_session_mmp_teardown(&name, mmp);
+            if let Some(ended) = self.sessions.end(&addr) {
+                self.session_gone(ended, Some(&name));
             }
             if node_fault!(IdlePurgeAnswersHeld) {
                 self.release_held_tun(&addr);
