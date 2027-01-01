@@ -193,8 +193,9 @@ that adds its backend and its arm in the cascade.
 - A send only queues. Path messages have their own queue, which the
   writer drains first, so a data queue that is full does not refuse them
   (`tests/lane.rs`). A writer or reader removes only its own channel, by
-  id, from BLE's own pool; BLE does not use `../stream.rs`, the
-  connection lifecycle rules TCP, Tor and Nym share.
+  id, from BLE's own pool; BLE uses neither `../pool.rs` nor the table of
+  connections in fips-core behind it, which hold the connection lifecycle
+  rules TCP, Tor and Nym share.
 - On this line the lifecycle suite in `../tests/conformance/` exempts BLE
   from every rule, with the reasons in its `kinds.rs`: a close still
   aborts the channel's writer, the node does not close a channel that

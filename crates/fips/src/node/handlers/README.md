@@ -81,14 +81,14 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   starting, retrying and giving up one, passing on or answering a LookupRequest,
   and passing back a LookupResponse or acting on one this node asked for.
   `maybe_initiate_lookup`, `check_pending_lookups`, `handle_lookup_request` and
-  `handle_lookup_response` build its `View` (the peers and their link sizes, the
-  tree place, what is concluded about the tree children's filters and the
-  identity), hand it the event and the node's counters, and run what it asks for
-  through the work queue. `carry_lookup` carries each
-  effect out, the writes of an answer to the coordinate cache, the path MTUs
-  and the session among them, and `log_lookup` has the text of nearly every
-  line. A lookup that is refused asks for nothing: its line is logged and the
-  queue is not run.
+  `handle_lookup_response` build its `View` (the peers with their profiles and
+  link sizes, the tree place, what is concluded about the tree children's
+  filters, and the node's own identity and profile), hand it the event and the
+  node's counters, and run what it asks for through the work queue.
+  `carry_lookup` carries each effect out, the writes of an answer to the
+  coordinate cache, the path MTUs and the session among them, and `log_lookup`
+  has the text of nearly every line. A lookup that is refused asks for nothing:
+  its line is logged and the queue is not run.
 - `path.rs`: the node's side of each link's path machine (FRC-1203):
   transport facts and parameters (`path_params`), path messages
   (`path_message`), the executor of the machine's decisions (`step_path`,
