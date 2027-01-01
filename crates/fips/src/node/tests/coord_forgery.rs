@@ -594,6 +594,10 @@ async fn a_path_broken_without_a_cached_identity_starts_a_lookup_this_node_can_v
         .node
         .handle_session_datagram(&p1, &encoded[1..], false)
         .await;
+    assert!(
+        nodes[0].node.has_cached_identity(&dest),
+        "defect: the answer can be verified only while the session lasts"
+    );
     for _ in 0..10 {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         crate::node::tests::spanning_tree::process_available_packets(&mut nodes).await;

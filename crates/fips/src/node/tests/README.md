@@ -223,7 +223,11 @@ it holds the node to. In outline:
 - **End-to-end sessions:** `session.rs` (the largest file),
   `session_peer_coords.rs`, `session_admission.rs` (the node's own sessions
   held to the session table cap and not to the half-open share that bounds
-  received setups), `session_idle_floor.rs` (an idle session held for at
+  received setups), `session_handshake_size.rs` (a handshake message of the
+  wrong size dropped before the session table is asked), `session_steps.rs`
+  (what a step does first, where that is what it is for, and when a session says
+  that it is up),
+  `session_idle_floor.rs` (an idle session held for at
   least 90 s, whatever is configured), `nested_signal.rs` (no routing signal
   answers a routing signal), `fsp_envelope.rs`, `held_tun.rs` (host packets
   held behind a lost route or a session in setup, their release, what is left

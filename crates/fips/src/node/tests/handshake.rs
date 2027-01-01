@@ -3708,8 +3708,13 @@ async fn removing_an_unheard_peering_keeps_the_estimate_its_session_made() {
         .path_mtu
         .seed_source_mtu(1200);
 
+    let clamped = fips_core::identity::Ipv6Address::from_node_addr(&initiator_addr);
+    node.path_mtu_lookup_insert(clamped, 1200);
+    let (log, guard) = crate::testutil::capture_logs_scoped();
+
     node.remove_active_peer(&initiator_addr);
 
+    drop(guard);
     assert!(
         node.get_peer(&initiator_addr).is_none(),
         "precondition: the peering was removed"
@@ -3724,6 +3729,22 @@ async fn removing_an_unheard_peering_keeps_the_estimate_its_session_made() {
     assert_eq!(
         mtu, 1200,
         "defect: removing an unheard peering reset the estimate its kept session made"
+    );
+    // The line names the node as it did when the session was out of the table
+    // during the release, by its address and not by the session's npub.
+    let released = log
+        .line("Released path_mtu_lookup entry for an invalidated path")
+        .expect("precondition: the entry was released");
+    let address = initiator_addr.short_hex();
+    assert_ne!(
+        node.peer_display_name(&initiator_addr),
+        address,
+        "precondition: the kept session would give another name"
+    );
+    assert_eq!(
+        crate::testutil::log_field(&released, "dest"),
+        Some(address.as_str()),
+        "defect: the release names the kept session's node by its session"
     );
 }
 

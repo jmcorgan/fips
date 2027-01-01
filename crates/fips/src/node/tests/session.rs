@@ -6674,6 +6674,98 @@ async fn test_a_setup_that_would_grow_a_full_table_is_refused_and_counted() {
     cleanup_nodes(&mut nodes).await;
 }
 
+/// Deliver to `nodes[1]`, over its link from `nodes[0]`, a new stranger's
+/// setup that names `src` as its source.
+async fn deliver_setup_naming(nodes: &mut [TestNode], src: NodeAddr) {
+    let node0_addr = *nodes[0].node.node_addr();
+    let node1_addr = *nodes[1].node.node_addr();
+    let setup = forge_setup_from_stranger(nodes);
+    let datagram = SessionDatagram::new(src, node1_addr, setup).with_ttl(64);
+    let encoded = datagram.encode();
+    nodes[1]
+        .node
+        .handle_session_datagram(&node0_addr, &encoded[1..], false)
+        .await;
+}
+
+/// Two peered nodes, nodes[1] with room for `max_sessions` sessions and
+/// `burst` setups over a link, which do not refill during a test.
+async fn make_metered_capped_pair(max_sessions: usize, burst: u32) -> Vec<TestNode> {
+    let configs = (0..2)
+        .map(|_| {
+            let mut config = Config::new();
+            config.node.limits.max_sessions = max_sessions;
+            config.node.rate_limit.session_setup_burst = burst;
+            config.node.rate_limit.session_setup_rate = 0.001;
+            config
+        })
+        .collect();
+    let mut nodes = run_tree_test_with_configs(configs, &[(0, 1)]).await;
+    verify_tree_convergence(&nodes);
+    populate_all_coord_caches(&mut nodes);
+    nodes
+}
+
+/// The cap comes before the limiter, so that a table some strangers filled
+/// does not also use up what the link they came over may still open.
+#[tokio::test]
+async fn a_setup_refused_by_the_full_table_costs_the_link_peer_no_token() {
+    let mut nodes = make_metered_capped_pair(1, 2).await;
+    // Takes the first of the two tokens, and the table's one place.
+    establish_pair_session(&mut nodes).await;
+    for _ in 0..3 {
+        deliver_forged_setup_over_link(&mut nodes).await;
+    }
+    let refused = &nodes[1].node.stats().session;
+    assert_eq!(
+        (refused.table_full, refused.setup_rate_limited),
+        (3, 0),
+        "precondition: the table refused all three"
+    );
+
+    let peer = *nodes[0].node.node_addr();
+    nodes[1].node.remove_session(&peer).expect("the session");
+    deliver_forged_setup_over_link(&mut nodes).await;
+
+    assert_eq!(
+        nodes[1].node.stats().session.setup_rate_limited,
+        0,
+        "defect: a setup the full table refused took a token of its link peer's"
+    );
+    assert_eq!(nodes[1].node.sessions.len(), 1, "it opens a session");
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// The half-open share is asked about a setup that joins an entry only after
+/// the limiter, since whether it takes a place is known only from the entry's
+/// machine.
+#[tokio::test]
+async fn a_setup_refused_on_joining_an_entry_costs_the_link_peer_a_token() {
+    let mut nodes = make_metered_capped_pair(2, 2).await;
+    let claimed = *Identity::generate().node_addr();
+    deliver_setup_naming(&mut nodes, claimed).await;
+    assert_eq!(
+        nodes[1].node.sessions.len(),
+        1,
+        "precondition: the first setup opened the entry, the whole share of two"
+    );
+    deliver_setup_naming(&mut nodes, claimed).await;
+    let counts = |nodes: &[TestNode]| {
+        let refused = &nodes[1].node.stats().session;
+        (refused.half_open_full, refused.setup_rate_limited)
+    };
+    assert_eq!(counts(&nodes), (1, 0), "precondition: the share refused it");
+
+    deliver_setup_naming(&mut nodes, claimed).await;
+
+    assert_eq!(
+        counts(&nodes),
+        (1, 1),
+        "defect: a setup the share refused on joining an entry took no token"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
 #[tokio::test]
 async fn test_a_full_session_table_still_serves_a_setup_naming_an_existing_entry() {
     // The guard against writing the cap as "refuse strangers". A setup for an
@@ -8374,7 +8466,7 @@ async fn test_setup_naming_a_session_its_overdue_poll_ends_is_admitted_against_t
 /// `rekeys[i]` says whether node `i` rekeys after a single sent message;
 /// otherwise it never starts a rekey of its own. The session is opened from
 /// node 0, which says nothing about which node later initiates a rekey.
-async fn rekey_pair(rekeys: [bool; 2], timeout_secs: Option<u64>) -> Vec<TestNode> {
+pub(super) async fn rekey_pair(rekeys: [bool; 2], timeout_secs: Option<u64>) -> Vec<TestNode> {
     let configs = rekeys
         .iter()
         .map(|&rekeys| {
@@ -8404,7 +8496,7 @@ async fn rekey_pair(rekeys: [bool; 2], timeout_secs: Option<u64>) -> Vec<TestNod
 /// Send one data frame from `nodes[from]` across its rekey trigger, deliver
 /// it, then poll `nodes[from]`'s session rekey machines so its trigger sends
 /// a rekey SessionSetup, and assert it now holds an initiated rekey.
-async fn start_rekey(nodes: &mut [TestNode], from: usize) {
+pub(super) async fn start_rekey(nodes: &mut [TestNode], from: usize) {
     let peer = *nodes[1 - from].node.node_addr();
     nodes[from]
         .node
@@ -11548,6 +11640,58 @@ async fn a_path_mtu_release_is_admitted_after_a_backward_wall_clock_step() {
         "a release a full interval after the last must be admitted although the \
          system clock stepped back"
     );
+}
+
+/// Both signals ask for the same warmup, so a sender that alternates them
+/// draws no more of them than one that repeats one.
+#[tokio::test]
+async fn a_coords_required_right_after_a_path_broken_sends_no_second_warmup() {
+    use crate::proto::routing::{CoordsRequired, PathBroken};
+
+    let mut nodes = run_tree_test(2, &[(0, 1)], false).await;
+    verify_tree_convergence(&nodes);
+    populate_all_coord_caches(&mut nodes);
+    establish_pair_session(&mut nodes).await;
+    let node1_addr = *nodes[1].node.node_addr();
+    let reporter = NodeAddr::from_bytes([0xBB; 16]);
+    let broken = PathBroken::new(node1_addr, reporter).encode();
+    let wanted = CoordsRequired::new(node1_addr, reporter).encode();
+    // Each warmup takes one send counter.
+    let sent = |nodes: &[TestNode]| {
+        let entry = nodes[0].node.get_session(&node1_addr);
+        entry.expect("session present").send_counter()
+    };
+
+    let before = sent(&nodes);
+    let node = &mut nodes[0].node;
+    node.handle_path_broken(&reporter, &reporter, &broken[5..])
+        .await;
+    assert_eq!(
+        sent(&nodes),
+        before + 1,
+        "control: the PathBroken is answered with a warmup"
+    );
+    // The report dropped the coordinates a warmup carries.
+    populate_all_coord_caches(&mut nodes);
+    let node = &mut nodes[0].node;
+    node.handle_coords_required(&reporter, &wanted[5..]).await;
+    assert_eq!(
+        sent(&nodes),
+        before + 1,
+        "defect: the two signals have a budget each"
+    );
+
+    let session = &nodes[0].node.config().node.session;
+    let interval_ms = session.coords_response_interval_ms;
+    crate::time::advance(Duration::from_millis(interval_ms + 100));
+    let node = &mut nodes[0].node;
+    node.handle_coords_required(&reporter, &wanted[5..]).await;
+    assert_eq!(
+        sent(&nodes),
+        before + 2,
+        "control: once the interval has passed the CoordsRequired is answered"
+    );
+    cleanup_nodes(&mut nodes).await;
 }
 
 #[tokio::test]
