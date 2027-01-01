@@ -45,11 +45,6 @@
 //! cost dominates; on a real NIC (or `--network=host` benches) the
 //! single skb walk through the TX stack lands the expected win.
 
-// On Windows nothing inside this module is called (the pool isn't
-// spawned by `Node::start` in `lifecycle/mod.rs`). Silence the cascade of
-// dead-code warnings rather than gate every function individually.
-#![cfg_attr(not(unix), allow(dead_code))]
-
 use crate::node::handlers::path::SendReport;
 use crate::node::unsent::UnsentNote;
 #[cfg(test)]

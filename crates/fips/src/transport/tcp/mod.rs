@@ -992,6 +992,12 @@ impl Transport for TcpTransport {
         self.state
     }
 
+    /// Whether the accept loop has ended by itself; a transport with no
+    /// `bind_addr` has none.
+    fn recv_task_finished(&self) -> Option<bool> {
+        self.accept_task.as_ref().map(JoinHandle::is_finished)
+    }
+
     fn mtu(&self) -> u16 {
         self.config.mtu()
     }
@@ -1854,6 +1860,10 @@ mod accept_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "tests/again.rs"]
 mod again_tests;
+
+#[cfg(test)]
+#[path = "tests/exit.rs"]
+mod exit_tests;
 
 #[cfg(test)]
 mod tests {

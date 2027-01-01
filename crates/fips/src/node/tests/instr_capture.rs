@@ -69,6 +69,7 @@ fn unconditional_steps() -> Vec<Step> {
         Step::PollProbes,
         Step::PollTransportDiscovery,
         Step::SampleTransportCongestion,
+        Step::PollTransportExits,
     ];
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     steps.push(Step::ActivateConnectedUdpSessions);

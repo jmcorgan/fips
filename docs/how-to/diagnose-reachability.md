@@ -335,7 +335,7 @@ at start, `UDP interface detached` when it goes away, and
 whose `stats.packets_recv` does not move is not reaching anything;
 check the firewall and the peer's address.
 
-## Find out why a node is degraded
+## Find out why a node is degraded or faulted
 
 ```sh
 fipsctl show status | jq -r .state
@@ -354,9 +354,20 @@ is named only by its own line, so search for both:
 journalctl -u fips -b | grep -E \
   -e 'DEGRADED|[Ff]ailed to (start|initialize TUN)|TUN read error|panicked' \
   -e 'DNS responder not started|Crypto worker|binding keeps dying' \
+  -e 'Transport stopped listening' \
   -e 'interface (absent|detached|is present but|still missing)' \
   -e 'interface (recovered|stable again|bound)'
 ```
+
+`faulted` means every transport that came up has since stopped
+listening, so no new session can come in. Sessions over TCP, Tor and
+Bluetooth go on, and so do those with UDP peers on Linux and macOS once
+the node has a connected socket for the peer. Any others, as over
+Ethernet, fall silent, and the node drops those peers after
+`node.link_dead_timeout_secs`. The log has
+`Transport stopped listening: its task ended`, at warn, for each
+transport. This is a fault in the daemon: keep the log, and restart the
+daemon to clear it.
 
 Where the daemon does not log to the journal, search its log file, or
 `logread -e fips` on OpenWrt; the

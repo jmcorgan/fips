@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+#### Health
+
+- A node now notices when a transport stops listening while it runs, because
+  the task that takes its packets or connections has ended. It logs
+  `Transport stopped listening: its task ended` once, with the transport, and
+  reports `degraded`, or the new state `faulted` when no other transport is
+  left. Before, it went on reporting `running`. A `faulted` node takes no new
+  session, but still sends. It keeps a session over a TCP, Tor or Bluetooth
+  connection, and one with a UDP peer that has a connected socket of its own,
+  as on Linux and macOS; it hears nothing more on any other, as over Ethernet,
+  and drops that peer after `node.link_dead_timeout_secs`. It can be stopped as
+  usual, and a restart clears the state. A transport that waits for its
+  interface is not counted. `faulted` is a new value of `state` in
+  `fipsctl show status`, and `NodeState::Faulted` a new variant for a program
+  that embeds the node, so a `match` that lists every state needs an arm for
+  it.
+
 ### Changed
 
 #### Library surface and internals

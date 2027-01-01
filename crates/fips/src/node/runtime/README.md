@@ -45,7 +45,9 @@ drops it because decrypt workers are turned off, or the node goes.
   network detector's changes. A start opens the first three and is handed the
   receivers of the others; the loop takes all five at once (`take`), or none
   where there is no packet channel. It keeps the sender of each channel it
-  opens, so the channel stays open after the loop has taken the receiver.
+  opens, so the channel stays open after the loop has taken the receiver. A
+  transport's receive loop therefore has no reason of its own to end while the
+  node runs, and one that does is reported as a fault.
 - `pools.rs`: `Pools`, the encrypt and decrypt worker pools and the receivers
   of what their workers send back: the frames a decrypt worker opened or could
   not, and the sends an encrypt worker found unreachable. The decrypt channel
@@ -72,7 +74,9 @@ drops it because decrypt workers are turned off, or the node goes.
   takes and forwarding reads to mark congestion; and a watch on each UDP socket
   that can hold a listen port past its transport's stop. A stop takes the
   transports out one by one and then waits on the watched sockets, so the next
-  start of the same node can bind the same port. Taking a transport out leaves
+  start of the same node can bind the same port. `finished` names the
+  transports whose listening task has ended by itself, which
+  `../lifecycle/mod.rs` reports on each tick. Taking a transport out leaves
   both its drop sample and the record of its adoption. The cleanup of an
   adopted transport drops the record, then the sample, then the transport; a
   failed adoption drops the record first, the transport after every path on it,

@@ -93,7 +93,7 @@ use super::vet::Provenance;
 pub(crate) enum Gate {
     /// Pre-`Running` (or post-drain terminal): the core is inert.
     NotRunning,
-    /// `Running`/`Degraded`: the core actively reconciles.
+    /// `Running`/`Degraded`/`Faulted`: the core actively reconciles.
     Reconciling,
     /// `Draining`: the drain gate — clear the schedule, suppress reflexes,
     /// desired set is empty.
@@ -102,12 +102,13 @@ pub(crate) enum Gate {
 
 impl Gate {
     /// Map the published [`NodeState`] to the gate:
-    /// `Running`/`Degraded` → `Reconciling`; `Draining` → `Suspended`;
+    /// `Running`/`Degraded`/`Faulted` → `Reconciling`, since the three differ
+    /// only in what an operator is told; `Draining` → `Suspended`;
     /// everything else (`Created`/`Starting`/`Stopping`/`Stopped`/`Failed`) →
     /// `NotRunning`.
     pub(crate) fn from_state(state: NodeState) -> Self {
         match state {
-            NodeState::Running | NodeState::Degraded => Gate::Reconciling,
+            NodeState::Running | NodeState::Degraded | NodeState::Faulted => Gate::Reconciling,
             NodeState::Draining => Gate::Suspended,
             NodeState::Created
             | NodeState::Starting
@@ -1614,6 +1615,7 @@ mod tests {
     fn gate_from_state_maps_all_variants() {
         assert_eq!(Gate::from_state(NodeState::Running), Gate::Reconciling);
         assert_eq!(Gate::from_state(NodeState::Degraded), Gate::Reconciling);
+        assert_eq!(Gate::from_state(NodeState::Faulted), Gate::Reconciling);
         assert_eq!(Gate::from_state(NodeState::Draining), Gate::Suspended);
         for s in [
             NodeState::Created,

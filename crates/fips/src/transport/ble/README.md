@@ -44,6 +44,9 @@ that adds its backend and its arm in the cascade.
     UUID and the bound PSM, and starts the scan and probe loop;
     `stop_async` stops them and every connection. With
     `accept_connections` off there is no listener, and so no advertising.
+    `recv_task_finished` tells the node when the accept loop has ended by
+    itself. The scan's end is not reported: it ends whenever the scanner
+    does, and the listener goes on.
   - Pubkey exchange: each side sends `[0x00][x-only public key:32]` on a
     new channel and reads the other's, each under a 5 s timeout, so a
     peer that neither drains nor answers cannot hold the task. A channel

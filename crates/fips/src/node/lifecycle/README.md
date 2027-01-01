@@ -28,7 +28,13 @@ and the DNS responder.
 - **Health.** When start-up's pending set empties, the machine resolves
   health once: no transport up is `Failed` (fatal); at least one transport
   up but a configured optional child failed or absent is `Degraded`;
-  everything configured up is `Full`. A child that was not configured never
+  everything configured up is `Full`. While the node runs it resolves health
+  again on each child exit and presence edge, in a method of its own: no
+  transport left is `Faulted` and never `Failed`, and the machine stays in
+  its running state, so the node still sends, serves the sessions that
+  something other than the ended task receives for, and can be
+  stopped and drained. `Faulted` changes only what an operator is told, and
+  stays until a restart, since nothing puts an exited transport back. A child that was not configured never
   counts, and worker-pool losses are `Degraded` at most. The machine
   carries this fork to the driver as `Action::PublishState`; the other
   transitions of the published `NodeState` (`Starting`, `Draining`,
@@ -40,7 +46,8 @@ and the DNS responder.
   `Event::ChildAbsent` and `Event::ChildPresent` move it in and out of a
   reversible set, and health is recomputed on every transition in both
   directions. An absent transport still counts as up, so a node that boots
-  before its interface waits rather than failing. There is no restart
+  before its interface waits rather than failing, and one whose only
+  interface goes is `Degraded` and not `Faulted`. There is no restart
   action: rebinding belongs to the transport's own binder task.
 - **Shutdown.** `stop` tears down at once: it seeds the machine at `Running`
   from the children observed present (`reconstruct_supervised_up`) and executes
@@ -73,7 +80,9 @@ and the DNS responder.
   with `stop_child`. The steps between two children, such as the peers'
   connection and the adapter's attach, are in `start` and `execute_teardown`
   themselves; `drain_transport_presence`, which turns
-  interface presence edges into machine events; the outbound dial
+  interface presence edges into machine events; `poll_transport_exits`, which
+  the tick calls to report each transport whose listening task has ended by
+  itself as an exited child, logging one line for it; the outbound dial
   (`initiate_peer_connections`, `initiate_peer_connection`,
   `initiate_connection`, `open_dial`, `poll_pending_connects` for
   connection-oriented transports); the discovery polls the receive loop's
@@ -102,8 +111,9 @@ and the DNS responder.
   start fills it; a teardown takes the Nostr engine, the mDNS handle, the
   transports and the watched sockets, drops the packet channel, the adapter's
   link and the netmon receiver and task, leaves the exit and presence channels
-  for the next start to replace, and leaves the pools running. The tests are an
-  inline `mod tests` block driving synthetic event sequences.
+  for the next start to replace, and leaves the pools running. The tests drive
+  synthetic event sequences: an inline `mod tests` block, and
+  `tests/supervisor.rs` for a running node whose transports exit.
 - `workers.rs`: what a crypto worker pool that started short, or lost
   workers since, means for the node. `pool_start` keeps a pool with any
   live worker and reports its child up only if every worker started;
@@ -116,6 +126,7 @@ and the DNS responder.
   only, let a node test count what the encrypt pool took, wait for the
   decrypt pool and take what it opened without naming the fields that hold
   them. Its tests are an inline block.
+- `tests/`: unit tests of these files, kept out of the sources.
 
 The peering decisions the discovery polls feed are in `../peering/`; the
 receive loop that calls the polls on its tick is `../dataplane/rx_loop.rs`.
@@ -138,5 +149,5 @@ order of a start, a stop and a drain, the writes of the state included) and
   transport publishes `Failed` before it tears down what did come up.
 - A subsystem whose death should not change node health does not become a
   `Child`.
-- New unit tests go in a separate test file, not in a further inline
+- New unit tests go in a file under `tests/`, not in a further inline
   block.

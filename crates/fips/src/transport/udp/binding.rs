@@ -27,9 +27,7 @@ pub(super) struct Bound {
     /// Whether it is IPv6 and receives IPv6 only.
     pub(super) only_v6: bool,
     /// The index of the interface it is bound to, read when it was bound;
-    /// `None` for a socket bound to no interface. Read only by the binder,
-    /// which exists only where `udp.interface` does.
-    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+    /// `None` for a socket bound to no interface.
     pub(super) if_index: Option<u32>,
 }
 
@@ -56,14 +54,31 @@ impl Binding {
         self.bound.load_full()
     }
 
-    /// Whether the receive loop of the socket held now is still running.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn alive(&self) -> bool {
+    /// Whether the receive loop held now has ended, or `None` when none is
+    /// held.
+    pub(super) fn finished(&self) -> Option<bool> {
         self.recv_task
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .is_some_and(|task| !task.is_finished())
+            .map(JoinHandle::is_finished)
+    }
+
+    /// Why nothing more comes in on the socket bound to `interface` when its
+    /// index was `bound_index`, or `None` while it is good: the interface is
+    /// gone, it is replaced by another of the same name, or the receive loop
+    /// has ended. The loop does not end with the interface.
+    pub(super) fn detach_reason(
+        &self,
+        interface: &str,
+        bound_index: Option<u32>,
+    ) -> Option<&'static str> {
+        match super::io::interface_index(interface) {
+            None => Some("interface gone"),
+            Some(now) if bound_index != Some(now) => Some("interface replaced"),
+            Some(_) if self.finished() != Some(false) => Some("socket died"),
+            Some(_) => None,
+        }
     }
 
     /// Hold `bound`, read by `recv_task`, in place of whatever was held.
@@ -92,6 +107,19 @@ impl Binding {
             task.abort();
         }
         task
+    }
+
+    /// Abort the receive loop held now, leaving it held as one that ended by
+    /// itself is.
+    #[cfg(test)]
+    pub(super) fn abort_receive(&self) {
+        if let Some(task) = &*self
+            .recv_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            task.abort();
+        }
     }
 }
 

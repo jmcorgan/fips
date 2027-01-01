@@ -28,14 +28,20 @@ second channel.
   `send_lane`, `connect` and `connection_state`, `close_connection`,
   `discover`, `mark_verified` and `clear_verified`, `congestion`,
   `transport_stats` and `live_stats`, and accessors for MTU, state,
-  role, path kind, medium, local address and interface presence. It is
+  role, path kind, medium, local address, interface presence and whether
+  the task that listens has ended. It is
   an enum rather than a trait object so that it can offer async methods,
   which the synchronous `Transport` trait cannot express. Each method
   matches every arm; adding a transport means adding its arm to each.
 - `Transport`: a synchronous trait every transport also implements. The
   UDP, TCP, Tor, Nym, Ethernet and BLE transports all return
   `NotSupported` from its `start`, `stop` and `send`; the node uses the
-  handle's async methods instead.
+  handle's async methods instead. `recv_task_finished` says whether the
+  task that listens has ended by itself, and the node asks it once a tick.
+  Its default, `None`, means nothing to watch: a kind that only dials keeps
+  it, and one with a listener answers `None` while it has none. A missing
+  task must never read as an ended one, or a healthy node that only dials
+  is called faulted. Its doc lists the tasks it does not watch.
 - `TransportError`: the error every transport returns. `is_transient()`
   is true only for `InterfaceUnavailable`, an interface that is absent or
   mid-rebind, whose state is worth keeping. `is_unreachable()` is true for
@@ -64,8 +70,8 @@ second channel.
 
 - `mod.rs`: everything listed above, plus `take_finished_connect` for the
   background connects of the stream transports, and the module
-  declarations with their platform gates. It declares `conformance` and
-  `error_tests` from `tests/` and still carries an inline `mod tests`
+  declarations with their platform gates. It declares `conformance`,
+  `error_tests` and `exit_tests` from `tests/` and still carries an inline `mod tests`
   block.
 - `framing.rs`: `read_fmp_packet`, which recovers frame boundaries from a
   byte stream using the 4-byte FMP prefix (version and phase, flags,

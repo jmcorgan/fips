@@ -36,7 +36,11 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   `DNS_CACHE_MAX_ENTRIES` 256 names). `congestion()` reports the kernel
   drop counter. `accept_connections()` is false under `outbound_only`,
   otherwise the configured value; the node's handshake handler is the
-  gate that consults it. It carries an inline `mod tests` block.
+  gate that consults it. `recv_task_finished` tells the node when nothing
+  receives here any more: the receive loop has ended or its interface has
+  gone, and the binder that would replace the socket, if there is one, has
+  ended too. It carries an inline `mod tests`
+  block and declares `exit_tests` from `tests/`.
 - `binding.rs`: `Binding`, the slot the instance's socket and receive
   loop live in, which every reader takes the socket from at the time it
   needs it, and `Opener`, the one routine that opens a socket (on the

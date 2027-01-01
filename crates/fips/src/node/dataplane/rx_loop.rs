@@ -280,7 +280,10 @@ impl Node {
                     mark!(Mark::Arm(Arm::Packets));
                     match packet {
                         Some(p) => self.process_packet(p).await,
-                        None => break, // channel closed
+                        // Every sender is gone. A started node keeps one of
+                        // its own, so this ends only the loop of a node whose
+                        // channel was made without one, as some tests do.
+                        None => break,
                     }
                     // Drain remaining ready inbound packets in a tight loop
                     // before going back to select!: at line rate the kernel
@@ -348,19 +351,17 @@ impl Node {
                     }
                 }
                 // Runtime child-liveness. Placed AFTER `packet_rx` so the hot
-                // inbound path keeps its `biased` priority. A directly-observable
-                // child (the mDNS/Nostr monitor) exited on its own; feed the
-                // FSM, which republishes health (Degraded here — a Running node
-                // always has ≥1 transport up). `on_child_exited` only ever emits
-                // `PublishState`; other variants are ignored defensively.
+                // inbound path keeps its `biased` priority. The mDNS or the Nostr
+                // rendezvous ended on its own, as their monitor found; feed the
+                // FSM, which republishes health. The exits of transports and
+                // of crypto workers are found by the tick and do not come here.
                 maybe_child = child_exit_rx.recv() => {
                     mark!(Mark::Arm(Arm::ChildExit));
                     if let Some(child) = maybe_child {
                         self.step_child_exited(child);
-                        // A transport child exiting leaves the bound set, so
-                        // it can be the one that was holding the node's egress
-                        // MTU down. `is_bound()` is `is_operational()` plus the
-                        // presence refinement, and this moves the first half.
+                        // Neither child is a transport, so the set of bound
+                        // transports is as it was and this finds the limit
+                        // already published.
                         self.refresh_tun_mss_ceiling();
                     }
                 }
@@ -826,6 +827,14 @@ impl Node {
                     crate::instr::Domain::Tick,
                     crate::instr::Step::PollWorkerLiveness,
                     self.poll_worker_liveness()
+                );
+                // Transports whose listening task has ended since the last
+                // tick.
+                instr_step!(
+                    instr_on,
+                    crate::instr::Domain::Tick,
+                    crate::instr::Step::PollTransportExits,
+                    self.poll_transport_exits()
                 );
                 // Debug-build sweep of the peer-lifecycle map invariant
                 // (leaked machines / machine-less legs); two map scans,

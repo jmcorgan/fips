@@ -258,8 +258,23 @@ pub enum NodeState {
     /// Operational but degraded: ≥1 transport is up and the
     /// node is serving, but one or more configured optional children (a
     /// transport beyond the first, Nostr, mDNS, TUN, DNS, or a worker pool)
-    /// failed to start. Still operational — a degraded node serves traffic.
+    /// failed to start or has since ended, or an interface is away. Still
+    /// operational — a degraded node serves traffic.
     Degraded,
+    /// Running, but every transport that came up has since lost the task
+    /// that listens on it, so no new session can come in. The node still
+    /// sends. A session goes on if something else receives for it: the task of
+    /// its TCP, Tor or BLE connection, or its UDP peer's own connected socket,
+    /// which only Linux and macOS open. On any other, as over Ethernet, the
+    /// node hears nothing more, and drops the peer after
+    /// `node.link_dead_timeout_secs`.
+    ///
+    /// The state says this and changes nothing the node does: it peers,
+    /// retries, stops and drains as a `Running` node would. It stays until the
+    /// node is restarted, whatever comes up later. Unlike `Failed`, which a
+    /// start ends in, it is reached only by a node that is running; a
+    /// `Degraded` node still has a transport up.
+    Faulted,
     /// Bounded graceful drain in progress: a shutdown
     /// `Disconnect` has been broadcast and the node is waiting for peers to
     /// clear (bounded by `node.drain_timeout_secs`) before teardown. Not
@@ -278,9 +293,14 @@ pub enum NodeState {
 
 impl NodeState {
     /// Check if node is operational. A `Degraded` node is operational — it is
-    /// serving, just missing an optional child.
+    /// serving, just missing an optional child. So is a `Faulted` one: it
+    /// still sends, serves the sessions something still receives for, and can
+    /// take a transport handed to it.
     pub fn is_operational(&self) -> bool {
-        matches!(self, NodeState::Running | NodeState::Degraded)
+        matches!(
+            self,
+            NodeState::Running | NodeState::Degraded | NodeState::Faulted
+        )
     }
 
     /// Check if node can be started. A `Failed` node is not restartable
@@ -290,10 +310,13 @@ impl NodeState {
         matches!(self, NodeState::Created | NodeState::Stopped)
     }
 
-    /// Check if node can be stopped. Both `Running` and `Degraded` nodes are
-    /// operational and can be stopped or drained.
+    /// Check if node can be stopped. `Running`, `Degraded` and `Faulted` nodes
+    /// are operational and can be stopped or drained.
     pub fn can_stop(&self) -> bool {
-        matches!(self, NodeState::Running | NodeState::Degraded)
+        matches!(
+            self,
+            NodeState::Running | NodeState::Degraded | NodeState::Faulted
+        )
     }
 }
 
@@ -304,6 +327,7 @@ impl fmt::Display for NodeState {
             NodeState::Starting => "starting",
             NodeState::Running => "running",
             NodeState::Degraded => "degraded",
+            NodeState::Faulted => "faulted",
             NodeState::Draining => "draining",
             NodeState::Failed => "failed",
             NodeState::Stopping => "stopping",

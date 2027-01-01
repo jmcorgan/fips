@@ -1309,6 +1309,12 @@ impl<I: BleIo> Transport for BleTransport<I> {
         self.state
     }
 
+    /// Whether the accept loop has ended by itself; a transport that accepts
+    /// no connections has none.
+    fn recv_task_finished(&self) -> Option<bool> {
+        self.accept_task.as_ref().map(JoinHandle::is_finished)
+    }
+
     fn mtu(&self) -> u16 {
         self.config.mtu()
     }
@@ -2703,6 +2709,10 @@ mod psm_tests;
 #[cfg(test)]
 #[path = "tests/advertise.rs"]
 mod advertise_tests;
+
+#[cfg(test)]
+#[path = "tests/exit.rs"]
+mod exit_tests;
 
 #[cfg(test)]
 mod tests {

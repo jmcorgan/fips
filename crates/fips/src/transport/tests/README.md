@@ -21,6 +21,16 @@ private items.
   `SendFailed` of it shows, the kernel's `ENETUNREACH`, `EHOSTUNREACH`
   and `ENETDOWN` among them, while leaving any other error a
   `SendFailed`, neither of them transient.
+- `exit.rs`: declared from `mod.rs` as `mod exit_tests`. What
+  `recv_task_finished` answers through the handle, for every kind that needs
+  no interface: nothing to watch before a start and after a stop; still
+  listening for a started UDP transport and for a TCP or BLE one that
+  accepts connections; and nothing to watch for a started transport that
+  only dials (TCP with no `bind_addr`, Tor in `socks5` mode, Nym, BLE with
+  `accept_connections` off, loopback). A task that does end by itself is
+  tested beside each transport, in its own `tests/exit.rs`; those of Ethernet
+  and of Tor in `directory` mode, which this file does not start, ask through
+  the handle there.
 - `medium.rs`: declared from `../medium.rs` as its `tests` module. The
   medium classifiers, which are pure, from facts captured on a Linux VM
   host's interfaces and from the layouts the kernel gives a Wi-Fi interface:

@@ -80,6 +80,9 @@ can reach that file's private items.
 - `advertise.rs`: a transport that accepts no connections does not
   advertise, and one that does advertises its listener's PSM. Declared from
   `mod.rs` as `mod advertise_tests`.
+- `exit.rs`: which task's end `recv_task_finished` reports: the accept
+  loop's, and not the scan's, with a listener and without one. Declared from
+  `mod.rs` as `mod exit_tests`.
 - `bluez.rs`: tests for the scan-start and dial-address decisions of the
   BlueZ backend in `io_linux.rs`: which cached device objects scan start
   removes, which LE address type a dial uses, and which local address it

@@ -2059,7 +2059,9 @@ impl Node {
         }
         self.supervisor.publish(NodeState::Starting);
 
-        // Create packet channel for transport -> Node communication
+        // Create packet channel for transport -> Node communication. It stays
+        // open while the node runs, so a transport's receive loop that ends
+        // then is a fault, which `poll_transport_exits` reports.
         let packet_buffer_size = self.config().node.buffers.packet_channel;
         let packet_tx = self.runtime.inlets.open_packets(packet_buffer_size);
 
@@ -2788,13 +2790,48 @@ impl Node {
         }
     }
 
-    /// Tell the supervisor FSM that `child` exited on its own at runtime, and
-    /// publish the health it resolves. Shared by the child-exit channel's arm
-    /// in the rx loop and the tick's worker-liveness sweep, which steps the FSM
-    /// directly because it runs on the loop that drains that channel.
-    pub(in crate::node) fn step_child_exited(&mut self, child: Child) {
-        if let Some(ns) = self.supervisor.note(Event::ChildExited { child }) {
+    /// Tell the supervisor FSM that `child` exited on its own at runtime,
+    /// publish the health it resolves, and return whether it resolved one: a
+    /// child already known to have exited, and any exit while the node is not
+    /// running, resolves none. Shared by the exit channels' arms in the rx loop
+    /// and the tick's two sweeps, for crypto workers and for transports, which
+    /// step the FSM directly because they run on the loop that drains those
+    /// channels.
+    pub(in crate::node) fn step_child_exited(&mut self, child: Child) -> bool {
+        let resolved = self.supervisor.note(Event::ChildExited { child });
+        if let Some(ns) = resolved {
             self.supervisor.publish(ns);
+        }
+        resolved.is_some()
+    }
+
+    /// The tick's sweep for transports whose listening task has ended by
+    /// itself. Each is reported to the supervisor as exited, and logged, once:
+    /// the machine no longer has it up at the next sweep. It holds nothing up
+    /// for an adopted transport either, so the end of one is not reported.
+    ///
+    /// An ended task means a fault only because the packet channel is open: a
+    /// receive loop returns of its own accord when the channel's receiver is
+    /// gone. This sweep runs on the loop that holds the receiver, and the sender
+    /// the node keeps (`Inlets::open_packets`) keeps that loop from ending. Run
+    /// from anywhere else, it could report transports that did nothing wrong.
+    ///
+    /// The transport stays where it is. It still sends, and may still carry
+    /// sessions that another task or thread receives for, so the node's MTU
+    /// limit does not change with it.
+    pub(in crate::node) fn poll_transport_exits(&mut self) {
+        for id in self.runtime.transports.finished() {
+            if !self.step_child_exited(Child::Transport(id)) {
+                continue;
+            }
+            if let Some(transport) = self.runtime.transports.get(&id) {
+                warn!(
+                    transport_id = %id,
+                    transport_type = transport.transport_type().name,
+                    name = transport.name(),
+                    "Transport stopped listening: its task ended"
+                );
+            }
         }
     }
 
@@ -2940,9 +2977,12 @@ impl Node {
     /// - if the loop drained (FSM in `Draining`), close the window
     ///   (`DrainDeadlineElapsed`) and tear down **without re-broadcasting** —
     ///   the fan-out already went out at drain entry;
-    /// - otherwise the loop exited some other way (the packet channel closed
-    ///   while still `Running` — the degenerate/error path), so fall back to the
-    ///   immediate [`Self::stop`] (which broadcasts and tears down).
+    /// - otherwise the loop ended without draining, so fall back to the
+    ///   immediate [`Self::stop`] (which broadcasts and tears down). The loop
+    ///   returned an error, or its future was dropped, as by an embedder that
+    ///   races it against something else. The packet channel is not a way
+    ///   here: it does not close while the node runs, whatever becomes of its
+    ///   transports, since the node keeps a sender.
     pub async fn finish_shutdown(&mut self) {
         if self.supervisor.is_draining() {
             self.supervisor.publish(NodeState::Stopping);

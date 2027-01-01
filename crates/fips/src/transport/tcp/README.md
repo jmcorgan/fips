@@ -24,7 +24,8 @@ depths set here.
   - Lifecycle: `start_async` binds the listener when `bind_addr` is
     configured and spawns the accept loop; `stop_async` aborts it, tears
     down every pooled connection and stops writers still draining after a
-    close.
+    close. `recv_task_finished` tells the node when the accept loop has
+    ended by itself.
   - Sending: `send_async` connects on send when no connection exists;
     `send_existing` and `send_lane` use only a pooled connection or one a
     finished background connect produced. All of them only queue the frame
@@ -53,9 +54,9 @@ depths set here.
     `TCP_MAXSEG` on Linux for the logs only; it bounds nothing.
   - `stuck_writer` (test only) pools a connection whose writer never
     finishes, for the conformance suite's stop rule.
-  - It declares `mss_tests` and `again_tests` (Linux only), `lane_tests`
-    and `accept_tests` (Unix only) from `tests/`, and still carries an
-    inline `mod tests` block.
+  - It declares `mss_tests` and `again_tests` (Linux only), `lane_tests`,
+    `accept_tests` (Unix only) and `exit_tests` from `tests/`, and still
+    carries an inline `mod tests` block.
 - `pool.rs`: the pool types. `TcpConnection` holds a data queue
   (`SEND_QUEUE_DEPTH`, 64) and a path-message queue (`PATH_QUEUE_DEPTH`,
   8), the two task handles, the logged MTU, when it was established, its

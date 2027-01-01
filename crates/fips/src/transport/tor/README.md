@@ -48,15 +48,16 @@ string fails the start.
     first-frame and idle deadlines; `tor_receive_loop` wraps the shared
     receive loop, applies those deadlines to inbound connections only, and
     keeps the inbound and outbound pool counts through the pool entry's
-    `Direction`.
+    `Direction`. `recv_task_finished` tells the node when the accept loop,
+    which only `directory` mode has, has ended by itself.
   - `spawn_monitoring_task` queries the control port every 10 s and caches
     a `TorMonitoringInfo` (bootstrap phase, circuit, traffic, network
     liveness, version, dormancy) that `cached_monitoring()` returns. When a
     query leaves the connection out of step, the cache is cleared and the
     next round opens and authenticates a new connection.
   - `stuck_writer` (test only) serves the conformance suite's stop rule.
-  - It declares `monitoring_tests` and `accept_tests` (Unix only) from
-    `tests/` and still carries an inline `mod tests` block.
+  - It declares `monitoring_tests`, `accept_tests` (Unix only) and
+    `exit_tests` from `tests/` and still carries an inline `mod tests` block.
 - `control.rs`: `TorControlClient`, a minimal async client for the Tor
   control protocol over TCP or, on Unix, a Unix socket: `AUTHENTICATE`
   (with `AUTHCHALLENGE` for cookies) and the `GETINFO` queries behind
@@ -70,8 +71,8 @@ string fails the start.
 - `mock_control.rs` (test only): a control port that speaks enough of the
   protocol, `AUTHCHALLENGE` included, for the tests to authenticate and
   query against.
-- `tests/`: the control-client tests, the monitoring-task test and the
-  accept loop's descriptor-shortage test. Its
+- `tests/`: the control-client tests, the monitoring-task test, the
+  accept loop's descriptor-shortage test and the test of its end. Its
   README describes what each checks.
 
 ## Rules for this level

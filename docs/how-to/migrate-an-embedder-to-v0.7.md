@@ -41,3 +41,22 @@ transports it made from such sockets.
 
 **Recorded in** the CHANGELOG's Unreleased section: the Library surface
 entry on the record of the UDP sockets taken over from NAT traversals.
+
+## `NodeState` has a new state, `Faulted`
+
+**What changed.** A running node now notices when a transport stops listening
+because the task that takes its packets or connections has ended.
+`Node::state` then answers `NodeState::Degraded` while another transport is
+left, and the new `NodeState::Faulted` when none is. In v0.6 it went on
+answering as before. `NodeState` is not marked `#[non_exhaustive]`, so a
+`match` on it without a wildcard arm no longer builds.
+
+A `Faulted` node takes no new session, but still sends, and keeps a session
+that something else still receives for, such as a TCP connection.
+`is_operational` and `can_stop` are true for it.
+
+**What to do.** Add an arm for `Faulted`. To have the node listen again, stop
+it and start it.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Health entry on a
+transport that stops listening.

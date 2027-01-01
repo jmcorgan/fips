@@ -109,11 +109,16 @@ it holds the node to. In outline:
   of a peer already removed),
   `refused_start.rs` (a start refused after its transports came up: the
   state it ends in and whether the transports are closed),
-  `health.rs` (a start publishes its health once, counting an interface edge
+  `health.rs` (what a node may do while `Faulted`; a start publishes its
+  health once, counting an interface edge
   that comes after its last child; reading the queued edges at a start
   publishes nothing, while the receive loop publishes the health of each edge
-  it reads; and a stop and a drain forget which children had failed or were
-  absent),
+  it reads; a stop and a drain forget which children had failed or were
+  absent; and, on real UDP, a transport that stops listening is logged and
+  published once, as `Degraded` beside another and as `Faulted` when it was
+  the last, after which the node still runs its loop, retries, answers
+  `show_status`, drains, stops and starts again, while a node that only dials,
+  waits for its interface or drains reports nothing),
   `link_created_at.rs` (the creation time `show_links` reports),
   `tun_warning.rs`, `app_tun.rs` (the app-owned TUN, and the order in which a
   node dropped without a stop drops its adapter, its transports and its packet
@@ -133,7 +138,8 @@ it holds the node to. In outline:
   the dial that starts the first fetch),
   `bootstrap.rs` (the
   hole-punched traversal hand-over and its adopted transports, which take the
-  operator's UDP settings but not its interface, a traversal
+  operator's UDP settings but not its interface, one adopted by a node with no
+  listener left, a traversal
   that finishes while the peer is being dialled in another way, the inputs
   the node pushes to the Nostr engine, and LAN advert dials), `startup_sweep_clock.rs`,
   `instr_capture.rs`, `task_wait.rs` and `order.rs` (the steps of the tick,

@@ -86,6 +86,13 @@ pub(in crate::node) struct Taken {
 impl Inlets {
     /// Open the channel transports deliver packets on, which holds `size` of
     /// them, and return a sender for the transports of this start.
+    ///
+    /// A transport's receive loop returns without a fault only when this
+    /// channel is closed, which it is once its receiver is gone. The node's
+    /// loop holds the receiver for as long as it runs, and the sender kept here
+    /// keeps that loop from ending while the node runs.
+    /// `Node::poll_transport_exits` relies on both when it takes an ended
+    /// receive loop for a fault.
     pub(in crate::node) fn open_packets(&mut self, size: usize) -> PacketTx {
         let (tx, rx) = packet_channel(size);
         self.packet_tx = Some(tx.clone());

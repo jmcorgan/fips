@@ -1281,6 +1281,12 @@ impl Transport for TorTransport {
         self.state
     }
 
+    /// Whether the accept loop has ended by itself; only `directory` mode has
+    /// one.
+    fn recv_task_finished(&self) -> Option<bool> {
+        self.accept_task.as_ref().map(JoinHandle::is_finished)
+    }
+
     fn mtu(&self) -> u16 {
         self.config.mtu()
     }
@@ -1592,6 +1598,10 @@ mod monitoring_tests;
 #[cfg(all(test, unix))]
 #[path = "tests/accept.rs"]
 mod accept_tests;
+
+#[cfg(test)]
+#[path = "tests/exit.rs"]
+mod exit_tests;
 
 #[cfg(test)]
 mod tests {

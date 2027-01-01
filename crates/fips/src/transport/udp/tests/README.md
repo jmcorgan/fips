@@ -1,9 +1,10 @@
 # UDP transport tests
 
-Unit tests for files in `crates/fips/src/transport/udp/`. Each file here is the test
-module of the source file of the same name one level up, declared from that
-file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so it stays a
-child module of its source file and can reach that file's private items.
+Unit tests for files in `crates/fips/src/transport/udp/`. Each file here but
+`exit.rs` is the test module of the source file of the same name one level up,
+declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`,
+so it stays a child module of its source file and can reach that file's private
+items.
 
 - `classify.rs`: tests for `classify.rs`, the datagram classification hook.
   The default filter discards the two reserved punch-packet prefixes and
@@ -26,6 +27,17 @@ child module of its source file and can reach that file's private items.
   on the presence channel, and one whose interface is replaced by a new
   one of the same name between two looks binds to the new one. The root
   tests are `#[ignore]`d and run by `testing/root-tests.sh`.
+
+- `exit.rs`: tests for `mod.rs`, declared from it as `mod exit_tests`. What
+  `recv_task_finished` reports when a task ends by itself: the end of the
+  receive loop; and, on Linux and macOS, for an instance bound to an
+  interface, only the end of its binder with no receive loop running, or with
+  one whose interface is gone or replaced. An
+  instance that waits for its interface, one whose binder will replace an
+  ended loop, and one that still receives without its binder are not
+  reported. It binds no interface, so it needs no privilege: the instance
+  names one no host has, or the loopback with the index the test records for
+  it.
 
 `mod.rs` and `dns.rs` still carry inline `mod tests` blocks.
 Those blocks predate the rule that unit tests live in this directory, and

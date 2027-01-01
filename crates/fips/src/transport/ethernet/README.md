@@ -50,6 +50,9 @@ loop exits after 5 consecutive errors and the beacon sender after 3
 consecutive send failures, and their exit is the detach signal. Each
 presence edge is published to the node, which uses it for health (unless
 the interface is configured `optional`) and for its egress MTU floor.
+`recv_task_finished` reports the transport to the node as one that no longer
+listens only when the binder itself has ended and either no receive loop runs
+or the device it reads from is gone or replaced.
 
 ## Wire format
 
@@ -72,7 +75,7 @@ the interface is configured `optional`) and for its egress MTU floor.
   whose source is a group address, since taking one as a peer would send
   link traffic to every host on the segment. It declares `rebind_tests`
   (Linux only), `detach_tests`, `congestion_tests`, `medium_tests`,
-  `frame_tests` and `mtu_tests` from `tests/`, and still carries an inline
+  `frame_tests`, `mtu_tests` and `exit_tests` from `tests/`, and still carries an inline
   `mod tests` block.
 - `io.rs`: the socket abstraction. It selects the platform `PacketSocket`
   by `#[path]` (`io_linux.rs` or `io_macos.rs`, compiled as its child

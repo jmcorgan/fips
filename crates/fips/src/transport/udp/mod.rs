@@ -418,6 +418,21 @@ impl UdpTransport {
         }
     }
 
+    /// End the receive loop as a panic would, its handle still held, and
+    /// return once it is gone.
+    #[cfg(test)]
+    pub(crate) async fn end_receive(&self) {
+        self.binding.abort_receive();
+        assert!(
+            crate::testutil::wait_until(
+                || self.binding.finished() == Some(true),
+                Duration::from_secs(5)
+            )
+            .await,
+            "precondition: the receive loop held ends"
+        );
+    }
+
     /// Log a socket just bound at start or adopted, with `message`.
     fn log_started(&self, buffers: &binding::Buffers, message: &str) {
         let local_addr = self
@@ -578,6 +593,23 @@ impl Transport for UdpTransport {
 
     fn state(&self) -> TransportState {
         self.state
+    }
+
+    /// Whether nothing receives here any more. An instance bound to an
+    /// interface has a binder that replaces a socket nothing comes in on, so
+    /// there the binder must have ended too. Without it the socket held is
+    /// good until the interface goes or the receive loop ends.
+    fn recv_task_finished(&self) -> Option<bool> {
+        let binding = &self.binding;
+        match (&self.binder_task, self.config.interface.as_deref()) {
+            (Some(binder), Some(interface)) => Some(
+                binder.is_finished()
+                    && binding.get().is_none_or(|bound| {
+                        binding.detach_reason(interface, bound.if_index).is_some()
+                    }),
+            ),
+            _ => binding.finished(),
+        }
     }
 
     fn mtu(&self) -> u16 {
@@ -928,6 +960,10 @@ fn cache_store(
 // ============================================================================
 // Tests
 // ============================================================================
+
+#[cfg(test)]
+#[path = "tests/exit.rs"]
+mod exit_tests;
 
 #[cfg(test)]
 mod tests {

@@ -774,10 +774,14 @@ impl DiscoveredPeer {
 // Transport Trait
 // ============================================================================
 
-/// Transport trait defining the interface for transport drivers.
+/// The synchronous half of what a transport offers: its identity, state and
+/// limits, and what it has discovered.
 ///
-/// This is a simplified synchronous trait. Actual implementations would
-/// be async and use channels for event delivery.
+/// Starting, stopping, sending and connecting are async, which this trait
+/// cannot express. They are methods of each transport, reached through
+/// [`TransportHandle`]; `start`, `stop` and `send` here return `NotSupported`
+/// on every transport that opens a socket or a radio. Received frames come
+/// back on the packet channel a transport is made with.
 pub trait Transport {
     /// Get the transport identifier.
     fn transport_id(&self) -> TransportId;
@@ -832,6 +836,34 @@ pub trait Transport {
     /// from their pool and drop the underlying stream.
     fn close_connection(&self, _addr: &TransportAddr) {
         // Default no-op for connectionless transports
+    }
+
+    /// Whether the task that listens on this transport has ended by itself:
+    /// the receive loop of a UDP or Ethernet transport, the accept loop of a
+    /// TCP, Tor or BLE one.
+    ///
+    /// - `None`: there is nothing to watch. The transport has no listener (a
+    ///   dial-only kind, or a configuration that accepts nobody), was never
+    ///   started, or has been stopped. This is not an end.
+    /// - `Some(false)`: something still listens, or will again. A transport
+    ///   bound to an interface has a binder that replaces a receive loop when
+    ///   it ends, so a loop its binder will replace is not finished, nor is
+    ///   one waiting for its interface.
+    /// - `Some(true)`: the task ended and nothing here starts it again. A stop
+    ///   takes the task's handle, so it never reads this way. A transport whose
+    ///   binder has ended reads this way too once its interface has gone or
+    ///   been replaced: its receive loop then waits on a socket nothing comes in
+    ///   on, and does not end by itself.
+    ///
+    /// Only the listening task is watched. Not reported: the tasks of one
+    /// connection; the receive threads of peers with a connected UDP socket;
+    /// the Ethernet beacon, the BLE scan and the Tor control-port monitor; the
+    /// macOS BPF reader thread, whose end the binder sees; and a binder that
+    /// ends while its receive loop still reads from the interface, since frames
+    /// arrive until the interface goes.
+    /// Default: `None`.
+    fn recv_task_finished(&self) -> Option<bool> {
+        None
     }
 }
 
@@ -1191,6 +1223,23 @@ impl TransportHandle {
             TransportHandle::Ble(t) => t.state(),
             #[cfg(test)]
             TransportHandle::Loopback(t) => t.state(),
+        }
+    }
+
+    /// Whether the task that listens on this transport has ended by itself.
+    /// See [`Transport::recv_task_finished`] for the three answers.
+    pub fn recv_task_finished(&self) -> Option<bool> {
+        match self {
+            TransportHandle::Udp(t) => t.recv_task_finished(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            TransportHandle::Ethernet(t) => t.recv_task_finished(),
+            TransportHandle::Tcp(t) => t.recv_task_finished(),
+            TransportHandle::Tor(t) => t.recv_task_finished(),
+            TransportHandle::Nym(t) => t.recv_task_finished(),
+            #[cfg(ble_available)]
+            TransportHandle::Ble(t) => t.recv_task_finished(),
+            #[cfg(test)]
+            TransportHandle::Loopback(t) => t.recv_task_finished(),
         }
     }
 
@@ -1782,6 +1831,10 @@ pub(crate) fn family_name(addr: SocketAddr) -> &'static str {
 #[cfg(test)]
 #[path = "tests/error.rs"]
 mod error_tests;
+
+#[cfg(test)]
+#[path = "tests/exit.rs"]
+mod exit_tests;
 
 #[cfg(test)]
 mod tests {

@@ -68,7 +68,7 @@ per-message behaviour the router hands off to lives in `../handlers/`,
   rekeys and purges, path MTU expiry, peering retries, tree and filter
   checks, stats, MMP, heartbeats, link rekeys, lookups, probes, transport
   discovery, congestion sampling, connected UDP activation, worker
-  liveness and, in debug builds, the peer map audit); `process_packet`;
+  liveness, transports that stopped listening and, in debug builds, the peer map audit); `process_packet`;
   and the handling of the IPv6 adapter's datagrams and learned keys.
   Tests on a frozen clock call `tick` to run every timer the daemon runs,
   in its order. The path machines run on their own timer arm, not here.

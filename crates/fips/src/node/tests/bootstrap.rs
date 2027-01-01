@@ -156,6 +156,40 @@ async fn test_failed_adopted_traversal_cleans_up_transport() {
     );
 }
 
+/// The hand-over brings its own socket, so it does not depend on the
+/// listeners the node has lost.
+#[tokio::test]
+async fn a_faulted_node_still_adopts_a_traversal() {
+    let mut config = Config::new();
+    config.node.control.enabled = false;
+    config.dns.enabled = false;
+    config.transports.udp = TransportInstances::Single(UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        ..Default::default()
+    });
+    let mut node = make_node_with(config);
+    node.start().await.expect("precondition: the node starts");
+    match node.runtime.transports.values().next() {
+        Some(TransportHandle::Udp(udp)) => udp.end_receive().await,
+        _ => panic!("precondition: a UDP transport"),
+    }
+    node.poll_transport_exits();
+    assert_eq!(node.state(), NodeState::Faulted, "precondition");
+
+    let handoff = EstablishedTraversal::new(
+        "sess-faulted",
+        make_peer_identity().npub(),
+        "127.0.0.1:9".parse().unwrap(),
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    let adopted = node
+        .adopt_established_traversal(handoff)
+        .await
+        .expect("defect: a node with no listener left refuses a hole-punched path");
+    assert!(node.runtime.transports.contains_key(&adopted.transport_id));
+    node.stop().await.unwrap();
+}
+
 /// A transport's drop sample as the tick leaves it while the kernel drops.
 fn dropping_sample() -> TransportDropState {
     TransportDropState {

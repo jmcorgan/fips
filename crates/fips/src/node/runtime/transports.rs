@@ -132,6 +132,20 @@ impl Transports {
         self.handles.is_empty()
     }
 
+    /// The transports whose listening task has ended by itself, by ascending
+    /// id. A transport with nothing to listen on is not one of them, and one
+    /// that is named stays named until it is taken out.
+    pub(in crate::node) fn finished(&self) -> Vec<TransportId> {
+        let mut ended: Vec<TransportId> = self
+            .handles
+            .iter()
+            .filter(|(_, handle)| handle.recv_task_finished() == Some(true))
+            .map(|(id, _)| *id)
+            .collect();
+        ended.sort_by_key(|id| id.as_u32());
+        ended
+    }
+
     /// Whether the last sample of any transport found new kernel drops.
     pub(in crate::node) fn dropping(&self) -> bool {
         self.drops.values().any(|s| s.dropping)

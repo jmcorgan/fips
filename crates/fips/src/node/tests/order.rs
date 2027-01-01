@@ -146,6 +146,7 @@ const TICK_STEPS: &[&str] = &[
     "ActivateConnectedUdpSessions",
     #[cfg(unix)]
     "PollWorkerLiveness",
+    "PollTransportExits",
     #[cfg(debug_assertions)]
     "DebugAssertPeerMapsCoherent",
 ];

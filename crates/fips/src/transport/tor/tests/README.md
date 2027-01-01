@@ -53,8 +53,13 @@ can reach its private items.
   the lowered limit reaches no other test. Declared from `mod.rs` as
   `mod accept_tests`.
 
+- `exit.rs`: an onion-service accept loop that ended by itself is reported by
+  `recv_task_finished`, asked through `TransportHandle` as the node asks. The
+  transport is started in `directory` mode with a
+  hostname file the test writes. Declared from `mod.rs` as `mod exit_tests`.
+
 `mod.rs` and `control.rs` still carry inline `mod tests` blocks. Those blocks
 predate the rule that unit tests live in this directory; a new test for
 either file belongs here. The modules declared from this directory take
-topic names (`control_tests`, `monitoring_tests`, `accept_tests`) so they sit
+topic names (`control_tests`, `monitoring_tests`, `accept_tests`, `exit_tests`) so they sit
 beside the inline `tests` module.

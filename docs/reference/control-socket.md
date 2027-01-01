@@ -201,6 +201,7 @@ that still answers means a stalled main loop.
 | ------- | ------- |
 | `running` | Everything configured came up, and no interface the node waits on is missing. |
 | `degraded` | The node is serving, through at least one transport, but something configured is missing now. The causes are in the table below. |
+| `faulted` | Every transport that came up has since stopped listening, so no new session can come in. The node still sends. A session over a TCP, Tor or Bluetooth connection goes on, and so does one with a UDP peer that the node has a connected socket for, which it opens on Linux and macOS. On any other, over Ethernet or over UDP elsewhere, the node hears nothing more, and it drops the peer after `node.link_dead_timeout_secs`. It does everything it did as `running`; only what it reports changes. It lasts until the daemon restarts. |
 | `draining` | A graceful stop has sent Disconnect to every peer and is waiting, at most `node.drain_timeout_secs`, for the links to clear. |
 
 A start in which no transport comes up never reaches the socket. The node
@@ -211,7 +212,10 @@ and exits with status 1.
 `degraded` is a level, not a latch: health is worked out again at every
 change, so a missing interface that comes back returns the node to
 `running`. Anything that failed or ended, rather than went missing, keeps
-the node `degraded` until it restarts. A node that comes up degraded logs
+the node `degraded` until it restarts, and so does a transport that stopped
+listening; when no other transport is left, the state is `faulted` instead. A
+transport whose interface is missing has not stopped listening, so a node
+whose only transport waits for its interface is `degraded`. A node that comes up degraded logs
 this line at warn, with `degraded_children` and `absent_interfaces` naming
 what is missing (one line in the log, wrapped here):
 
@@ -226,6 +230,7 @@ cause is what names it. The causes:
 | Cause | Lasts | Log lines that name it |
 | ----- | ----- | ---------------------- |
 | A configured transport failed to start while another came up. | until restart | warn `Transport failed to start`, with `transport_type`, the instance `name` and `error` |
+| A transport's listening task ended while the node ran. This is a fault in the daemon. A transport that only dials (Nym, TCP with no `bind_addr`, Tor outside `directory` mode, Bluetooth with `accept_connections: false`) has no such task. | until restart | warn `Transport stopped listening: its task ended`, once for each transport, with `transport_id`, `transport_type` and the instance `name`. `show_transports` goes on showing it `up`, since it still sends; which of its sessions go on is as for `faulted` above. The state is `faulted` when it was the only transport up, or the last, and `degraded` otherwise. |
 | A crypto worker pool (Unix) started with fewer workers than configured, or lost a worker while running. | until restart | warn `Crypto worker pool started with fewer workers than configured`, or warn `Crypto worker thread exited`, with `pool` (`encrypt` or `decrypt`), `live` and `configured` |
 | Nostr rendezvous (`node.rendezvous.nostr.enabled`) failed to start, or ended while running. | until restart | warn `Failed to start Nostr overlay discovery`. An end while running is found by a check every 2 seconds, and the node logs no line of its own for it. |
 | LAN rendezvous (`node.rendezvous.lan.enabled`) failed to start, as it does when no UDP transport is up, or ended while running. | until restart | debug `LAN mDNS discovery not started`, so at the default log level only the start-up summary above names it. An end while running is logged as for Nostr. |

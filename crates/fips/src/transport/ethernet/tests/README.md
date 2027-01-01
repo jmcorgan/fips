@@ -64,6 +64,15 @@ source file's private items.
   259 is the least accepted, and the refusal of a smaller one names the
   interface, its MTU and 259; a transport that has never bound reports 1497.
   It needs no socket.
+- `exit.rs` tests `../mod.rs` as module `exit_tests`: `recv_task_finished`
+  reports a transport only when its binder has ended and no receive loop
+  runs, or its device is gone or replaced. The first case is asked through
+  `TransportHandle`, as the node asks. One that waits for its interface, one whose binder will replace an
+  ended receive loop, and one that still receives, whether or not its beacon
+  does, are not reported. It needs no root: the transport starts on an
+  interface no host has, and the test puts its own tasks where a binding's
+  would be, on the loopback interface where the device must be there. A real binding
+  is not covered here.
 - `io_macos.rs` tests `../io_macos.rs` as module `ioctl_tests`: each BPF
   ioctl request number it checks equals the `<sys/ioccom.h>` encoding of its
   `<net/bpf.h>` definition. The checks are `const` assertions, evaluated when

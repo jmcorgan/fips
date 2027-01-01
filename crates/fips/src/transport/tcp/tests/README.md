@@ -29,6 +29,10 @@ can reach its private items.
   a second rather than spinning on the connections waiting, and accepts once
   a descriptor is free. The test re-runs itself in a child process, through
   `crate::testutil::shortage`, so the lowered limit reaches no other test.
+- `exit.rs`, declared from `mod.rs` as `mod exit_tests`: an accept loop that
+  ended by itself is reported by `recv_task_finished`, and the transport
+  still stops, after which there is nothing to report; and a connection taken
+  before that end still delivers its frames.
 - `again.rs`, declared from `mod.rs` as `mod again_tests`, Linux only: a
   client that resets its connection and connects again from the same address
   and port while the first one's receive loop is still running. The new
