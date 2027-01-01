@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use core::net::{IpAddr, SocketAddr};
 
 use fips_core::utils::onlink::OnLinkPrefixes;
+use fips_core::utils::routable::{is_never_punchable_ip, is_private_ip};
 
 use super::super::error::Error;
 use super::super::types::TraversalAddress;
@@ -101,54 +102,6 @@ fn own_ip(address: &TraversalAddress) -> Option<IpAddr> {
         .parse::<IpAddr>()
         .ok()
         .map(|ip| ip.to_canonical())
-}
-
-/// Addresses that are never a plausible destination for a punch packet, for
-/// an advert endpoint or for anything else we would send to directly.
-///
-/// Private and unique-local ranges are deliberately absent: they are usable
-/// on a shared LAN, and `is_private_ip` covers them separately so each caller
-/// can decide whether a private destination makes sense for it. The
-/// documentation ranges are absent for the same reason, in `is_doc_ip`.
-pub fn is_never_punchable_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
-        }
-        IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-        }
-    }
-}
-
-/// Addresses that only reach a host sharing our local network.
-pub fn is_private_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_private(),
-        IpAddr::V6(v6) => v6.is_unique_local(),
-    }
-}
-
-/// The IPv4 documentation ranges: 192.0.2.0/24, 198.51.100.0/24 and
-/// 203.0.113.0/24.
-///
-/// Held apart from `is_never_punchable_ip` because these ranges stand in for
-/// public addresses throughout this crate's traversal tests and in lab
-/// topologies that route them internally. An advert must still not name one,
-/// so the advert filter keeps this term.
-pub fn is_doc_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_documentation(),
-        IpAddr::V6(_) => false,
-    }
 }
 
 /// Why one peer-supplied candidate was refused as a punch destination.

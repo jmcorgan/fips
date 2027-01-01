@@ -27,3 +27,11 @@ Unit tests for the files one level up.
   `#[cfg(test)] #[path = "tests/punch.rs"] mod tests;` (names
   `utils::punch::tests::...`). It checks the punch-packet test against the
   two prefixes' bytes, another packet, and data too short to hold one.
+- `routable.rs`: tests for `routable.rs`, attached from there with
+  `#[cfg(test)] #[path = "tests/routable.rs"] mod tests;` (names
+  `utils::routable::tests::...`). A table of addresses checks that the
+  advert predicate is the three punch predicates plus the reserved term,
+  and a documentation address is checked to be punchable but not
+  advertisable. The IPv6 forms that carry an IPv4 address are checked in
+  fips-mesh, in `crates/fips/src/nostr/machine/adverts/tests/ingest.rs`,
+  beside the endpoint rule that uses the verdict.

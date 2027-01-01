@@ -2,11 +2,12 @@ use std::cell::Cell;
 
 use nostr::event::Tag;
 
+use fips_core::utils::routable::is_unroutable_direct_advert_ip;
 use nostr::key::SecretKey;
 
 use super::super::super::event::{NodeSigner, SignedKind};
 use super::super::super::types::{OverlayEndpointAdvert, OverlayTransportKind};
-use super::super::{endpoint_advert_is_publicly_usable, is_unroutable_direct_advert_ip};
+use super::super::endpoint_advert_is_publicly_usable;
 use super::*;
 
 const APP: &str = "fips-overlay-v1";
