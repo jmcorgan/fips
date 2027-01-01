@@ -144,10 +144,10 @@ async fn the_writer_sends_a_waiting_path_message_before_the_data_queued_ahead_of
     }
     let after = after.expect("the path message came out");
     assert!(
-        after + 1 >= pool::SEND_QUEUE_DEPTH,
+        after + 1 >= SEND_QUEUE_DEPTH,
         "defect: only {after} data frames came out after the path message, \
          though the data queue held {} when it was sent",
-        pool::SEND_QUEUE_DEPTH
+        SEND_QUEUE_DEPTH
     );
     handle.stop().await.unwrap();
 }
@@ -175,8 +175,7 @@ async fn a_connection_that_stops_draining_refuses_path_messages_once_their_queue
         accepted += 1;
     }
     assert_eq!(
-        accepted,
-        pool::PATH_QUEUE_DEPTH,
+        accepted, PATH_QUEUE_DEPTH,
         "a stalled connection took {accepted} path messages, not its queue's depth"
     );
     assert_eq!(

@@ -25,11 +25,13 @@ a user of the `fips` library names as `fips_core::...` or
   supplies the time, with `Duration` from `core::time` and two helpers
   over them, `time::deadline` and `time::backoff`;
 - the transport value types: `TransportId`, `LinkId`, `LinkDirection`,
-  `TransportAddr` and `LinkStats`. The transports themselves stay in
-  fips-mesh;
-- `transport::framing`, what the stream transports share that needs no
-  socket: where a frame ends, and which bytes start none. It is hidden from
-  the docs, and only the transports use it, never the protocol;
+  `TransportAddr`, `LinkStats` and `Lane`. The transports themselves stay
+  in fips-mesh;
+- `transport::framing` and `transport::stream`, what the stream transports
+  share that needs no socket: where a frame ends and which bytes start none;
+  what names a connection, how many frames may wait on one, and the caps and
+  deadlines of an accepted one. Both are hidden from the docs, and only the
+  transports use them, never the protocol;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an
   alias over `OsEntropy`;
@@ -410,7 +412,7 @@ in any release:
   the spanning tree's state and `proto::bloom::BloomState`), the
   node's identity cache, path MTUs, rate limiters and statistics history
   (`node`), the per-address limiter (`proto::rate_limit`),
-  `transport::framing`, `utils::bound_log`,
+  `transport::framing`, `transport::stream`, `utils::bound_log`,
   `utils::counts`, `utils::hash`, `utils::onlink`, `utils::punch` and
   `utils::routable`, and single items elsewhere, such as the Noise
   session's worker hand-outs. `#[doc(hidden)]` is a convention: the

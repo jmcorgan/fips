@@ -1,6 +1,6 @@
 # crates/fips-core/src/transport/tests
 
-Unit tests for the files one level up.
+Unit tests for the files one level up. `stream/` has its own.
 
 - `framing.rs`: tests for `framing.rs` (`transport::framing::tests::...`):
   where a frame of each kind ends, read from prefixes written by hand; the

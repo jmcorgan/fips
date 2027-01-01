@@ -10,7 +10,7 @@ can reach its private items.
   gives about itself.
 - `inbound.rs`, declared as `mod inbound_tests`: what bounds an accepted
   connection. The inbound cap and where it comes from; the bound for each
-  source, and what counts as one source; the first-frame deadline and the
+  source (what counts as one source is tested in `fips-core`); the first-frame deadline and the
   idle deadline, for a silent peer, one that drips bytes and one that keeps
   to the deadline; and the counts in the accept line.
 - `connect.rs`, declared as `mod connect_tests`: dialling. The addresses tried

@@ -11,6 +11,8 @@
 
 #[doc(hidden)]
 pub mod framing;
+#[doc(hidden)]
+pub mod stream;
 mod types;
 
-pub use types::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
+pub use types::{Lane, LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};

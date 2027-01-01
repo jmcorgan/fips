@@ -51,9 +51,10 @@ second channel.
   give for a send with no connection to the address, is not unreachable:
   the path machine takes it as a connection gone, and may ask for
   another.
-- `Lane`: which of a connection's send queues a frame joins. The node
-  marks path messages (probes, acks, closes) `Path`; a queuing transport
-  sends them before data. Transports that send at once ignore it.
+- `Lane`, re-exported from `fips_core::transport`: which of a connection's
+  send queues a frame joins. The node marks path messages (probes, acks,
+  closes) `Path`; a queuing transport sends them before data. Transports
+  that send at once ignore it.
 - `TransportType`: static facts per kind (name, connection-oriented,
   reliable). `WIFI` and `SERIAL` are defined with no transport behind them.
 - `LiveStats`: a transport's counters, shared by `Arc`, read at request
@@ -85,8 +86,8 @@ second channel.
   writer and receive loops: process-wide connection ids
   (`next_conn_id`), `remove_own` (remove a pool entry only if it is this
   connection's), and `DrainingWriters`, which lets a closed connection's
-  writer finish its queue for up to `WRITER_DRAIN_TIMEOUT` (5 s) and lets
-  stopping the transport abort it.
+  writer finish its queue for up to `WRITER_DRAIN_TIMEOUT` (5 s, from
+  `fips-core`) and lets stopping the transport abort it.
 - `stats_common.rs`: `PoolCounters`, inbound and outbound pool counts
   shared by TCP and Tor.
 - `sockbuf.rs` (Unix): `set_buffer`, socket buffer sizing that tries

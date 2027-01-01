@@ -30,14 +30,17 @@ use super::{
 };
 use crate::config::TorConfig;
 use crate::transport::socks5::{
-    ConnectingEntry, ConnectingPool, DialError, PATH_QUEUE_DEPTH, ProxiedConnection, ProxiedPool,
-    SEND_QUEUE_DEPTH, Socks5Auth, Socks5Dialer, SocksTarget, existing_sender, is_pooled,
-    poll_connecting, proxied_receive_loop, proxied_send_loop,
+    ConnectingEntry, ConnectingPool, DialError, ProxiedConnection, ProxiedPool, Socks5Auth,
+    Socks5Dialer, SocksTarget, existing_sender, is_pooled, poll_connecting, proxied_receive_loop,
+    proxied_send_loop,
 };
 use crate::transport::stream::{ConnId, DrainingWriters, WRITER_DRAIN_TIMEOUT, next_conn_id};
-use crate::transport::tcp::{INBOUND_FIRST_FRAME_TIMEOUT, INBOUND_IDLE_TIMEOUT, InboundDeadline};
 use crate::utils::accept;
 use control::{ControlAuth, TorControlClient, TorMonitoringInfo};
+use fips_core::transport::stream::{
+    INBOUND_FIRST_FRAME_TIMEOUT, INBOUND_IDLE_TIMEOUT, InboundDeadline, PATH_QUEUE_DEPTH,
+    SEND_QUEUE_DEPTH,
+};
 use fips_core::transport::{TransportAddr, TransportId};
 use stats::TorStats;
 

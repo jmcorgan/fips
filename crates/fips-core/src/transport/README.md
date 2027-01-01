@@ -8,12 +8,12 @@ receives; the transports themselves (UDP, TCP, Ethernet, BLE, Tor and
 the rest) own sockets and devices and stay in fips-mesh.
 
 The fips-mesh crate and its library users name these types by their paths
-here, `fips_core::transport::...`; fips-mesh re-exports none of them. The
-protocol cores in `proto/` import them from here too.
+here, `fips_core::transport::...`; fips-mesh re-exports none of them but
+`Lane`. The protocol cores in `proto/` import them from here too.
 
 ## Files
 
-- `mod.rs`: declares the modules and re-exports the five public types of
+- `mod.rs`: declares the modules and re-exports the six public types of
   `types`, and nothing else.
 - `framing.rs`: where a frame on a byte stream ends. `remaining` answers from
   the frame's first four bytes, or refuses them with a `FrameError`;
@@ -22,11 +22,15 @@ protocol cores in `proto/` import them from here too.
   TCP, Tor, Nym and BLE in fips-mesh read by it. Hidden from the docs.
 - `types.rs`: `TransportId` (one transport instance), `LinkId` (one
   link), `LinkDirection` (who opened it), `TransportAddr` (an opaque
-  address in the transport's own form) and `LinkStats` (a link's
-  counters). `TransportAddr::from_socket_addr` is here too.
+  address in the transport's own form), `LinkStats` (a link's
+  counters) and `Lane` (which of a connection's send queues a frame joins).
+  `TransportAddr::from_socket_addr` is here too.
   `LinkStats`'s `update_rtt` and `time_since_recv`, the hooks through
   which a driver maintains a link's statistics, are `pub` and
   `#[doc(hidden)]`, outside the semver promise.
+- `stream/`: the limits and names of a transport that keeps a connection for
+  each peer: connection keys, queue depths, inbound caps and deadlines. Hidden
+  from the docs. Its README describes it.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants

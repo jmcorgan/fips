@@ -61,6 +61,8 @@ use ble::DefaultBleTransport;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use ethernet::EthernetTransport;
 use fips_core::identity::NodeAddr;
+/// Defined in fips-core, for the rules there that sort frames by it.
+pub use fips_core::transport::Lane;
 use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
 #[cfg(test)]
 use loopback::LoopbackTransport;
@@ -885,27 +887,6 @@ pub enum ConnectionState {
     Connected,
     /// Connection attempt failed with the given error message.
     Failed(String),
-}
-
-// ============================================================================
-// Send Lanes
-// ============================================================================
-
-/// Which of a connection's send queues a frame joins.
-///
-/// A transport that queues frames for a writer task keeps path messages
-/// (probes, acks and closes) apart from everything else, so a queue full of
-/// the node's own data cannot refuse them, and its writer sends them first.
-/// The node marks the lane where it knows a frame is a path message; a
-/// transport cannot tell from the ciphertext. Transports that send at once,
-/// with no queue of their own, ignore it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Lane {
-    /// Data and every other link message.
-    #[default]
-    Data,
-    /// Path messages: probes, acks and closes.
-    Path,
 }
 
 // ============================================================================

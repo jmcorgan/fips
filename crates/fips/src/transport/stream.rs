@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+pub(crate) use fips_core::transport::stream::WRITER_DRAIN_TIMEOUT;
 use portable_atomic::{AtomicU64, Ordering};
 use tokio::task::{AbortHandle, JoinHandle};
 
@@ -55,15 +56,6 @@ where
     }
     pool.remove(key)
 }
-
-/// How long a deliberately closed connection's writer may keep writing the
-/// frames already queued before it is stopped.
-///
-/// It bounds only how long the socket and the writer task outlive the close;
-/// no caller waits on it. A peer that is still reading drains a full queue in
-/// far less, and one that has not drained it by then has stopped reading.
-/// Stopping the transport ends the drain early.
-pub(crate) const WRITER_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Let a closed connection's writer finish the frames already queued, and stop
 /// it if it is still running after `bound`.

@@ -78,6 +78,6 @@ dialer types are `pub`, everything else `pub(crate)`.
   large frame.
 - The shared receive loop logs nothing when it stops; each transport's
   wrapper logs the stop line, with whatever fields it carries.
-- The two queue depths are declared as mirrors of the TCP transport's
-  (`../tcp/pool.rs`), whose comments give the reasoning for the values.
+- The two queue depths are those of `fips_core::transport::stream`, which the
+  TCP transport uses as well. Their comments give the reasoning for the values.
 - New unit tests go in `tests/`, not in a source file's inline block.

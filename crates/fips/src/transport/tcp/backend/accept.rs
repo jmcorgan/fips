@@ -1,15 +1,16 @@
 //! The accept loop: takes in the peers that dial this end, if they may join.
 
-use super::super::pool::{
-    ConnectionPool, Direction, PATH_QUEUE_DEPTH, PoolKey, SEND_QUEUE_DEPTH, TcpConnection,
-};
+use super::super::inbound_from_source;
+use super::super::pool::{ConnectionPool, TcpConnection};
 use super::super::stats::TcpStats;
-use super::super::{InboundDeadline, inbound_from_source};
 use super::conn::{tcp_receive_loop, tcp_send_loop};
 use super::socket::{configure_accepted_socket, read_mss_mtu};
 use crate::transport::PacketTx;
 use crate::transport::stream::next_conn_id;
 use crate::utils::accept;
+use fips_core::transport::stream::{
+    Direction, InboundDeadline, PATH_QUEUE_DEPTH, PoolKey, SEND_QUEUE_DEPTH,
+};
 use fips_core::transport::{TransportAddr, TransportId};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;

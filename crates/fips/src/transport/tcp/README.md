@@ -15,8 +15,12 @@ it the node-wide `node.limits.max_connections` and an inbound idle
 deadline derived from its link-liveness timers, and drives it through
 `TransportHandle::Tcp` in `../mod.rs`. `TcpConfig` is in
 `crates/fips/src/config/transport.rs`. The Tor transport (`../tor/`) follows the same
-pool, accept and deadline pattern, and `../socks5/` mirrors the queue
-depths set here.
+pool, accept and deadline pattern.
+
+The limits and names it works by, connection keys, queue depths, the inbound
+caps, the deadlines and what counts as one source, are in
+`fips_core::transport::stream`, which Tor and Nym share in part. The code
+here asks it and acts.
 
 ## Files
 
@@ -44,8 +48,9 @@ depths set here.
 - `pool.rs`: the pool types. `TcpConnection` holds a data queue
   (`SEND_QUEUE_DEPTH`, 64) and a path-message queue (`PATH_QUEUE_DEPTH`,
   8), the two task handles, the logged MTU, when it was established, its
-  `Direction` and its connection id. `PoolKey` is the remote address plus,
-  for an accepted connection, the local address it was accepted on: a
+  `Direction` and its connection id. The pool's key, `PoolKey` in
+  `fips-core`, is the remote address plus, for an accepted connection, the
+  local address it was accepted on: a
   wildcard listener can accept two connections from the same peer
   `ip:port` on two local addresses, and they must not displace each
   other. Outbound keys carry no local address, since the transport keeps

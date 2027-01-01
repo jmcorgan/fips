@@ -1,12 +1,12 @@
 //! The two loops of a connection, its writer and its reader, and the line its
 //! end is logged with.
 
-use super::super::pool::{ConnectionPool, Direction, PoolKey};
+use super::super::pool::ConnectionPool;
 use super::super::stats::TcpStats;
-use super::super::{InboundDeadline, is_msg2};
 use crate::transport::framing::{RECV_CEILING, StreamError, read_fmp_packet};
 use crate::transport::stream::{ConnId, remove_own};
 use crate::transport::{PacketTx, ReceivedPacket};
+use fips_core::transport::stream::{Direction, InboundDeadline, PoolKey, is_msg2};
 use fips_core::transport::{TransportAddr, TransportId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

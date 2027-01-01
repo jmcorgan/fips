@@ -21,10 +21,10 @@ use tokio::io::AsyncWriteExt;
 
 use crate::transport::framing::{RECV_CEILING, read_fmp_packet};
 use crate::transport::stream::{ConnId, PooledConn, remove_own};
-use crate::transport::tcp::InboundDeadline;
 use crate::transport::{
     ConnectionState, Lane, PacketTx, ReceivedPacket, TransportError, take_finished_connect,
 };
+use fips_core::transport::stream::InboundDeadline;
 use fips_core::transport::{TransportAddr, TransportId};
 
 /// State for a single pooled connection to a peer.
@@ -213,15 +213,6 @@ pub(crate) trait ProxiedStats: Send + Sync + 'static {
     /// Record a send error.
     fn record_send_error(&self);
 }
-
-/// How many frames may be queued for one connection before sends to it fail.
-/// See `crate::transport::tcp::pool::SEND_QUEUE_DEPTH`, which this mirrors.
-pub(crate) const SEND_QUEUE_DEPTH: usize = 64;
-
-/// How many path messages may be queued for one connection, apart from its
-/// data, before sends of them fail. See
-/// `crate::transport::tcp::pool::PATH_QUEUE_DEPTH`, which this mirrors.
-pub(crate) const PATH_QUEUE_DEPTH: usize = 8;
 
 /// Per-connection writer task: the only place a write to a proxied stream is
 /// ever awaited.
@@ -470,6 +461,7 @@ mod tests {
     use crate::testutil::wait_until;
     use crate::transport::packet_channel;
     use crate::transport::stream::{next_conn_id, park_writer};
+    use fips_core::transport::stream::{PATH_QUEUE_DEPTH, SEND_QUEUE_DEPTH};
     use portable_atomic::{AtomicU64, Ordering};
     use std::time::Duration;
     use tokio::io::AsyncReadExt;

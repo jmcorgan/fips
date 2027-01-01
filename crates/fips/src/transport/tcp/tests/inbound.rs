@@ -593,24 +593,6 @@ async fn a_source_at_its_per_source_bound_is_admitted_again_after_one_of_its_con
     transport.stop_async().await.unwrap();
 }
 
-#[test]
-fn inbound_sources_are_ipv4_addresses_and_ipv6_slash_64s() {
-    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
-    assert_ne!(source_of(ip("10.0.0.1")), source_of(ip("10.0.0.2")));
-    assert_eq!(source_of(ip("::ffff:10.0.0.1")), ip("10.0.0.1"));
-    assert_eq!(
-        source_of(ip("2001:db8:1:2::1")),
-        source_of(ip("2001:db8:1:2:ffff:ffff:ffff:ffff")),
-        "one /64 is one source"
-    );
-    assert_ne!(
-        source_of(ip("2001:db8:1:2::1")),
-        source_of(ip("2001:db8:1:3::1")),
-        "neighbouring /64s are different sources"
-    );
-    assert_eq!(source_of(ip("2001:db8:1:2::1")), ip("2001:db8:1:2::"));
-}
-
 /// The per-source count reads IPv6 pool keys back and groups them by
 /// /64, counting only inbound entries.
 #[tokio::test]

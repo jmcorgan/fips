@@ -125,3 +125,13 @@ names the fields had and as they were at the node's last tick.
 
 **Recorded in** the CHANGELOG's Unreleased section: the Library surface
 entry on `Node::stats`.
+
+## `Lane` has its own path in `fips_core`
+
+**What changed.** `Lane`, which says whether a frame is a path message or
+anything else, is now defined in the core crate, as
+`fips::fips_core::transport::Lane`, beside `TransportAddr` and the other
+words the transports share. `fips::transport::Lane` still names the same
+type.
+
+**What to do.** Nothing has to change now. New code should use the new path.

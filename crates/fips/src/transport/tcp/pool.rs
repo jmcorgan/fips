@@ -4,7 +4,6 @@
 //! TCP transport.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, mpsc};
@@ -14,33 +13,7 @@ use tokio::time::Instant;
 use crate::transport::stream::{ConnId, PooledConn};
 use crate::transport::{Lane, TransportError};
 use fips_core::transport::TransportAddr;
-
-/// Direction of a pooled connection, used to drive separate
-/// `pool_inbound` / `pool_outbound` accounting for the
-/// `max_inbound_connections` admission cap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Direction {
-    /// Inbound — accepted by the listener.
-    Inbound,
-    /// Outbound — initiated by a background connect.
-    Outbound,
-}
-
-/// How many frames may be queued for one connection before sends to it start
-/// failing.
-///
-/// The queue exists so the caller never awaits the wire; the bound exists so a
-/// peer that has stopped draining cannot turn that into unbounded memory. Deep
-/// enough to absorb a burst — a heartbeat sweep plus the forwarding this node
-/// does for one peer — and shallow enough that a stranded peer is recognised
-/// within a tick or two rather than after megabytes have piled up behind it.
-pub(crate) const SEND_QUEUE_DEPTH: usize = 64;
-
-/// How many path messages may be queued for one connection, apart from its
-/// data, before sends of them fail: the number of probes a path keeps
-/// outstanding. Bounded, so a connection that has stopped draining still
-/// refuses its probes and the path still fails.
-pub(crate) const PATH_QUEUE_DEPTH: usize = 8;
+use fips_core::transport::stream::{Direction, PoolKey};
 
 /// State for a single TCP connection to a peer.
 pub(crate) struct TcpConnection {
@@ -88,44 +61,6 @@ impl TcpConnection {
 impl PooledConn for TcpConnection {
     fn conn_id(&self) -> ConnId {
         self.id
-    }
-}
-
-/// Key identifying one pooled connection.
-///
-/// The kernel names a TCP connection by its four-tuple, so a listener on a
-/// wildcard address can accept two connections whose peer `ip:port` is the
-/// same on two different local addresses. An inbound entry therefore carries
-/// the accepted socket's local address as well, and two such connections get
-/// two entries rather than displacing each other.
-///
-/// Outbound entries carry no local address. Nothing distinguishes two
-/// outbound connections to one peer, since the transport keeps at most one,
-/// and leaving the local address out keeps the lookup for a send a single
-/// hash probe.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PoolKey {
-    /// Remote address, as the peer is named by callers and packets.
-    pub(crate) remote: TransportAddr,
-    /// Local address of an accepted socket; `None` for outbound.
-    pub(crate) local: Option<SocketAddr>,
-}
-
-impl PoolKey {
-    /// Key for a connection this node opened.
-    pub(crate) fn outbound(remote: TransportAddr) -> Self {
-        Self {
-            remote,
-            local: None,
-        }
-    }
-
-    /// Key for a connection the listener accepted on `local`.
-    pub(crate) fn inbound(remote: TransportAddr, local: SocketAddr) -> Self {
-        Self {
-            remote,
-            local: Some(local),
-        }
     }
 }
 

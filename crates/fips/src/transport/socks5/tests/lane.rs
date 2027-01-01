@@ -13,11 +13,11 @@
 use crate::config::{NymConfig, TorConfig};
 use crate::transport::nym::NymTransport;
 use crate::transport::socks5::mock::MockSocks5Server;
-use crate::transport::socks5::{PATH_QUEUE_DEPTH, SEND_QUEUE_DEPTH};
 use crate::transport::stream::{PARK_ROUNDS, PARK_SETTLE};
 use crate::transport::test_dial::connected;
 use crate::transport::tor::TorTransport;
 use crate::transport::{Lane, TransportHandle, packet_channel};
+use fips_core::transport::stream::{PATH_QUEUE_DEPTH, SEND_QUEUE_DEPTH};
 use fips_core::transport::{TransportAddr, TransportId};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;

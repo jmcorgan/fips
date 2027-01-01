@@ -119,8 +119,8 @@ async fn tcp_writer_error_leaves_a_newer_connection_at_the_same_address() {
         },
     );
 
-    let (send_tx, send_rx) = mpsc::channel(pool::SEND_QUEUE_DEPTH);
-    let (_path_tx, path_rx) = mpsc::channel(pool::PATH_QUEUE_DEPTH);
+    let (send_tx, send_rx) = mpsc::channel(SEND_QUEUE_DEPTH);
+    let (_path_tx, path_rx) = mpsc::channel(PATH_QUEUE_DEPTH);
     let writer = tokio::spawn(tcp_send_loop(
         write_half,
         path_rx,
