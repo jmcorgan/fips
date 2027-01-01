@@ -215,6 +215,10 @@ pub(crate) async fn park_writer(
 }
 
 #[cfg(test)]
+#[path = "tests/connect.rs"]
+mod connect_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

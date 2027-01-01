@@ -248,46 +248,27 @@ impl NymTransport {
         Ok(())
     }
 
-    /// Send a packet asynchronously.
+    /// Send a packet asynchronously, over a connection that already exists.
     ///
-    /// If no connection exists, performs connect-on-send through the
-    /// Nym SOCKS5 proxy.
+    /// Never dials: open the connection with
+    /// [`connect_async`](Self::connect_async) and wait until
+    /// [`connection_state_sync`](Self::connection_state_sync) answers
+    /// `Connected`. The same as [`send_existing`](Self::send_existing).
     pub async fn send_async(
         &self,
         addr: &TransportAddr,
         data: &[u8],
     ) -> Result<usize, TransportError> {
-        if !self.state.is_operational() {
-            return Err(TransportError::NotStarted);
-        }
-        self.check_mtu(data)?;
-
-        // Get or create the connection's send queue. Never the write half:
-        // this function must not be able to await the wire (see
-        // `proxied_send_loop`).
-        let send_tx = {
-            let pool = self.pool.lock().await;
-            pool.get(addr).map(|c| c.send_tx.clone())
-        };
-
-        let send_tx = match send_tx {
-            Some(tx) => tx,
-            None => {
-                // Connect-on-send
-                self.connect(addr).await?
-            }
-        };
-
-        self.enqueue(addr, Lane::Data, &send_tx, data)
+        self.send_existing(addr, data).await
     }
 
     /// Send a packet only over a connection that already exists.
     ///
     /// Uses the pooled connection for `addr`, or one a finished background
     /// connect has produced, which it moves into the pool. Never dials: with
-    /// neither, it fails at once with [`TransportError::NotConnected`]. Like
-    /// `send_async`, it only queues the frame for the connection's writer
-    /// task and never awaits the wire.
+    /// neither, it fails at once with [`TransportError::NotConnected`]. It only
+    /// queues the frame for the connection's writer task and never awaits the
+    /// wire.
     pub async fn send_existing(
         &self,
         addr: &TransportAddr,
@@ -383,121 +364,6 @@ impl NymTransport {
         }
     }
 
-    /// Establish a new connection through the Nym SOCKS5 proxy.
-    async fn connect(
-        &self,
-        addr: &TransportAddr,
-    ) -> Result<tokio::sync::mpsc::Sender<Vec<u8>>, TransportError> {
-        let target_addr = parse_target_addr(addr)?;
-        let proxy_addr = self.config.socks5_addr();
-        let timeout_ms = self.config.connect_timeout_ms();
-
-        debug!(
-            transport_id = %self.transport_id,
-            remote_addr = %addr,
-            proxy = %proxy_addr,
-            timeout_secs = timeout_ms / 1000,
-            "Connecting via Nym mixnet SOCKS5 proxy"
-        );
-
-        let dialer = Socks5Dialer {
-            proxy_addr: proxy_addr.to_string(),
-            connect_timeout: Duration::from_millis(timeout_ms),
-            auth: Socks5Auth::None,
-        };
-
-        let connect_start = Instant::now();
-        let stream = match dialer.dial(&target_addr).await {
-            Ok(stream) => stream,
-            Err(DialError::Socks(e)) => {
-                self.stats.record_socks5_error();
-                warn!(
-                    transport_id = %self.transport_id,
-                    remote_addr = %addr,
-                    error = %e,
-                    elapsed_secs = connect_start.elapsed().as_secs(),
-                    "Nym SOCKS5 connection failed"
-                );
-                return Err(TransportError::ConnectionRefused);
-            }
-            Err(DialError::Timeout) => {
-                self.stats.record_connect_timeout();
-                warn!(
-                    transport_id = %self.transport_id,
-                    remote_addr = %addr,
-                    timeout_secs = timeout_ms / 1000,
-                    "Nym SOCKS5 connection timed out"
-                );
-                return Err(TransportError::Timeout);
-            }
-            Err(DialError::Setup(e)) => return Err(e),
-        };
-
-        // Split and spawn receive task
-        let (read_half, write_half) = stream.into_split();
-
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let pool = self.pool.clone();
-        let recv_stats = self.stats.clone();
-        let remote_addr = addr.clone();
-        let mtu = self.config.mtu();
-        let id = next_conn_id();
-
-        let recv_task = tokio::spawn(async move {
-            nym_receive_loop(
-                read_half,
-                transport_id,
-                remote_addr.clone(),
-                id,
-                packet_tx,
-                pool,
-                recv_stats,
-            )
-            .await;
-        });
-
-        let (send_tx, send_rx) = tokio::sync::mpsc::channel(SEND_QUEUE_DEPTH);
-        let (path_tx, path_rx) = tokio::sync::mpsc::channel(PATH_QUEUE_DEPTH);
-        let send_task = tokio::spawn(proxied_send_loop(
-            write_half,
-            path_rx,
-            send_rx,
-            transport_id,
-            addr.clone(),
-            id,
-            self.pool.clone(),
-            self.stats.clone(),
-            "Nym",
-            |_stats: &NymStats, _meta: &()| {},
-        ));
-
-        let conn = ProxiedConnection {
-            send_tx: send_tx.clone(),
-            path_tx,
-            send_task,
-            recv_task,
-            mtu,
-            established_at: Instant::now(),
-            meta: (),
-            id,
-        };
-
-        let mut pool = self.pool.lock().await;
-        pool.insert(addr.clone(), conn);
-
-        self.stats.record_connection_established();
-
-        debug!(
-            transport_id = %self.transport_id,
-            remote_addr = %addr,
-            elapsed_secs = connect_start.elapsed().as_secs(),
-            "Nym mixnet connection established via SOCKS5"
-        );
-
-        Ok(send_tx)
-    }
-
     /// Initiate a non-blocking connection to a remote address.
     pub async fn connect_async(&self, addr: &TransportAddr) -> Result<(), TransportError> {
         if !self.state.is_operational() {
@@ -561,7 +427,8 @@ impl NymTransport {
                     );
                     stream
                 }
-                // Counted as connect() counts them.
+                // Counted here, where they happen; whoever later takes the
+                // result does not count them again.
                 Err(DialError::Socks(e)) => {
                     stats.record_socks5_error();
                     warn!(

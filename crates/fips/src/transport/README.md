@@ -24,7 +24,7 @@ second channel.
 - `TransportHandle`: an enum with one arm per transport (`Udp`, `Tcp`,
   `Tor`, `Nym`, `Ethernet` on Linux and macOS, `Ble` under
   `ble_available`, `Loopback` in tests), and the async methods the node
-  calls: `start`, `stop`, `send`, `send_existing` (never dials),
+  calls: `start`, `stop`, `send`, `send_existing`,
   `send_lane`, `connect` and `connection_state`, `close_connection`,
   `discover`, `mark_verified` and `clear_verified`, `congestion`,
   `transport_stats` and `live_stats`, and accessors for MTU, state,

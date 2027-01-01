@@ -12,6 +12,9 @@ private items.
   The lifecycle rules every connection-oriented transport keeps, written
   once and run against TCP, Tor, Nym and BLE, with a listing that fails the
   build when a transport kind has no entry. Its README states the rules.
+- `connect.rs`: declared from `../stream.rs` as `mod connect_tests`. How a
+  connection is opened, over TCP, Tor and Nym through the handle: no send opens
+  one, or starts a connect.
 - `dial.rs`: declared from `mod.rs` as `pub(crate) mod test_dial`, and holds
   no test. How a test opens a TCP, Tor or Nym connection, here and in those
   transports' own tests: `connected` connects, waits until the connection is

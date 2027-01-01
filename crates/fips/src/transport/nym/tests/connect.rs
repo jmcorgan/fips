@@ -120,7 +120,7 @@ async fn wait_background_finished(t: &NymTransport, target: &TransportAddr) {
 
 /// A background connect through a proxy that accepts the TCP connection
 /// but never answers the SOCKS5 greeting times out, and is counted in
-/// `connect_timeouts` as an inline one is.
+/// `connect_timeouts`.
 #[tokio::test]
 async fn background_connect_timeout_is_counted() {
     // Bound and listening, never accepted: the kernel completes the TCP
@@ -155,7 +155,7 @@ async fn background_connect_timeout_is_counted() {
 }
 
 /// A background connect the proxy answers with a SOCKS5 failure is
-/// counted in `socks5_errors` as an inline one is.
+/// counted in `socks5_errors`.
 #[tokio::test]
 async fn background_connect_socks5_error_is_counted() {
     let dummy_target: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();

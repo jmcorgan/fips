@@ -27,13 +27,14 @@ async fn test_send_async_rejects_oversized_packet() {
     let mtu = transport.mtu() as usize;
     let addr = TransportAddr::from_string("127.0.0.1:2121");
 
-    // One byte over the MTU is rejected for size, before any dial.
+    // One byte over the MTU is rejected for its size, although there is
+    // no connection either.
     let oversized = vec![0u8; mtu + 1];
     let result = transport.send_async(&addr, &oversized).await;
     assert!(matches!(result, Err(TransportError::MtuExceeded { .. })));
 
     // A packet at exactly the MTU is not rejected for size. (It still
-    // fails — no proxy is listening — but not with MtuExceeded.)
+    // fails, for want of a connection, but not with MtuExceeded.)
     let at_mtu = vec![0u8; mtu];
     let result = transport.send_async(&addr, &at_mtu).await;
     assert!(!matches!(result, Err(TransportError::MtuExceeded { .. })));

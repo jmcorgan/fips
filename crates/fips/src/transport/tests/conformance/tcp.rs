@@ -267,17 +267,12 @@ impl Carrying for Link {
 
 /// The receiver dials the sender, which then answers on the connection it
 /// accepted, addressed to the receiver's ephemeral port.
-async fn dialled_by_the_receiver(background: bool) -> Link {
+async fn dialled_by_the_receiver() -> Link {
     let (receiver, rx) = transport(1, SMALL_MTU, false).await;
     let (sender, mut sender_rx) = transport(2, LARGE_MTU, true).await;
     let at = listen_addr(&sender);
-    if background {
-        connected(&receiver, &at).await;
-        receiver.send_existing(&at, &frame(64)).await.unwrap();
-    } else {
-        // No connection exists, so this send dials.
-        receiver.send_async(&at, &frame(64)).await.unwrap();
-    }
+    connected(&receiver, &at).await;
+    receiver.send_existing(&at, &frame(64)).await.unwrap();
     let to = next(&mut sender_rx)
         .await
         .expect("precondition: the sender receives the receiver's first frame")
@@ -318,21 +313,12 @@ pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_hig
     );
 }
 
-/// The 1400-`mtu` end dials the 1500-`mtu` listener by connect-on-send.
-#[tokio::test]
-pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_connect_on_send_connection()
- {
-    let mut link = dialled_by_the_receiver(false).await;
-    super::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered(&mut link)
-        .await;
-}
-
 /// The 1400-`mtu` end dials the 1500-`mtu` listener in the background with
 /// `connect_async`.
 #[tokio::test]
 pub(super) async fn a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_background_connection()
  {
-    let mut link = dialled_by_the_receiver(true).await;
+    let mut link = dialled_by_the_receiver().await;
     super::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered(&mut link)
         .await;
 }

@@ -71,7 +71,6 @@ fn listing(handle: &TransportHandle) -> Kind {
             ]),
             bound: Cover::Instance(&[
                 tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_an_accepted_connection,
-                tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_connect_on_send_connection,
                 tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_background_connection,
                 tcp::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes,
             ]),

@@ -20,12 +20,12 @@ and the base counters. This level holds only what is particular to Nym.
     the proxy's port until it accepts a connection, with a delay doubling
     from 1 s to at most 10 s, for up to the configured startup timeout.
     A proxy that never answers fails the start.
-  - `send_async` connects on send when no connection exists;
-    `send_existing` and `send_lane` send only on a pooled connection or one
-    a finished background connect produced, and fail at once with
-    `NotConnected` otherwise. Every send checks the configured MTU and then
-    only queues the frame for the connection's writer.
-  - `connect_async` starts a background connect and
+  - `send_async`, `send_existing` and `send_lane` send only on a pooled
+    connection or one a finished background connect produced, and fail at
+    once with `NotConnected` otherwise. Every send checks the configured MTU
+    and then only queues the frame for the connection's writer.
+  - `connect_async`, the one way to open a connection, starts a background
+    connect and
     `connection_state_sync` polls it, through `../socks5/`'s
     `poll_connecting`. A timeout and a SOCKS error in a background connect
     are each counted.

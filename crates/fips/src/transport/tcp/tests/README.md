@@ -36,8 +36,8 @@ can reach its private items.
 - `mss.rs`: the receive bound on connections whose kernel `TCP_MAXSEG` is
   below the configured `mtu`. It clamps the MSS on a raw socket on the far
   side and checks that a frame above the clamp but within the configured MTU
-  is delivered without a receive error, for an accepted connection, a
-  connect-on-send connection and a background connection. Declared from
+  is delivered without a receive error, for an accepted connection and for
+  one dialled in the background. Declared from
   `mod.rs` as
   `#[cfg(all(test, target_os = "linux"))] #[path = "tests/mss.rs"] mod mss_tests;`:
   the whole file is Linux only, because the transport reads the MSS only on

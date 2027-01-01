@@ -22,7 +22,7 @@ use fips_core::transport::TransportAddr;
 pub(crate) enum Direction {
     /// Inbound — accepted by the listener.
     Inbound,
-    /// Outbound — initiated by connect-on-send or background connect.
+    /// Outbound — initiated by a background connect.
     Outbound,
 }
 
@@ -101,8 +101,8 @@ impl PooledConn for TcpConnection {
 ///
 /// Outbound entries carry no local address. Nothing distinguishes two
 /// outbound connections to one peer, since the transport keeps at most one,
-/// and leaving the local address out keeps the connect-on-send lookup a
-/// single hash probe.
+/// and leaving the local address out keeps the lookup for a send a single
+/// hash probe.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PoolKey {
     /// Remote address, as the peer is named by callers and packets.

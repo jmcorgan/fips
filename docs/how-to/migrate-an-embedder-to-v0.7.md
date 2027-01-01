@@ -8,6 +8,54 @@ Unreleased section has every change made for it so far, and code moving
 from v0.5 reads
 [migrate-an-embedder-to-v0.6.md](migrate-an-embedder-to-v0.6.md) first.
 
+## Sending no longer opens a TCP, Tor or Nym connection
+
+**What changed.** `TransportHandle::send`, and `send_async` on
+`TcpTransport`, `TorTransport` and `NymTransport`, send only on a
+connection that already exists. With none, they fail at once with
+`TransportError::NotConnected` and open nothing. In v0.6 they dialled the
+address themselves and returned once the dial had ended, which could take
+the whole connect timeout. The signatures are the same, so the code still
+builds.
+
+This touches only code that drives a transport itself. A program that
+runs a `Node` needs no change: the node connects before it sends.
+
+**What to do.** Call `connect`, wait until `connection_state` answers
+`Connected`, and only then send:
+
+```rust
+use fips::fips_core::transport::TransportAddr;
+use fips::transport::ConnectionState;
+use fips::{TransportError, TransportHandle};
+use std::time::Duration;
+
+async fn open(t: &TransportHandle, to: &TransportAddr) -> Result<(), TransportError> {
+    t.connect(to).await?;
+    loop {
+        match t.connection_state(to) {
+            ConnectionState::Connected => return Ok(()),
+            ConnectionState::Connecting => tokio::time::sleep(Duration::from_millis(10)).await,
+            ConnectionState::Failed(reason) => return Err(TransportError::LinkFailed(reason)),
+            ConnectionState::None => return Err(TransportError::NotConnected),
+        }
+    }
+}
+```
+
+`connect` returns at once and dials in the background. It does nothing
+when a connection is already open or being opened, and on UDP and
+Ethernet, which have no connections, `connection_state` answers
+`Connected` straight away, so the same code serves every kind. The dial
+ends by itself at the transport's connect timeout: 5 s by default on TCP,
+120 s on Tor and 300 s on Nym.
+
+A connection can also close later. A send then answers `NotConnected`
+again: connect again before sending more.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Library surface
+entry on sending over TCP, Tor and Nym.
+
 ## `fips::nostr::classify_datagram` is gone
 
 **What changed.** The library no longer exports this function, which told a

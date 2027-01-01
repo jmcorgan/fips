@@ -77,9 +77,9 @@ pub(crate) async fn accept_loop(
         };
 
         // Check inbound connection cap. Counts only inbound (accepted)
-        // connections currently held in the pool; outbound (connect-on-send)
-        // connections live in the same pool but are not subject to the
-        // operator-facing inbound cap.
+        // connections currently held in the pool; outbound connections live
+        // in the same pool but are not subject to the operator-facing
+        // inbound cap.
         if stats.pool_inbound_count() >= max_inbound as u64 {
             stats.record_connection_rejected();
             debug!(

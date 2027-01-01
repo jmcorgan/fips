@@ -382,7 +382,7 @@ optional `TcpListener` for inbound connections.
 | Default MTU | 1400 bytes |
 | Per-link MTU | None: TCP reports the configured `mtu` to FMP and checks sends against it; it receives frames up to 65535 bytes whatever the local value |
 | Framing | FMP header-based (zero overhead) |
-| Connection model | Non-blocking connect, connect-on-send fallback, optional listener |
+| Connection model | Non-blocking connect, optional listener |
 | Platform | Cross-platform (no `#[cfg]` gates) |
 
 ### FMP Header-Based Framing
@@ -417,18 +417,17 @@ read/write halves, per-connection receive task spawned), and the node
 initiates the Noise IK link handshake. If the transport reports `Failed`,
 the node schedules a retry with exponential backoff.
 
-As a fallback, `send(addr, data)` still performs synchronous
-connect-on-send if no connection exists — this handles the case where a
-send arrives before the node-level connect path runs. The non-blocking
-path is the primary mechanism for configured peers.
+Only `connect(addr)` opens a connection. `send(addr, data)` never dials:
+with no connection to the address, it fails at once with `NotConnected`,
+and the caller decides whether to connect.
 
 ### Session Independence
 
 TCP connection loss does **not** tear down the FIPS peer. Noise keys, MMP
 state, and FSP sessions are bound to the peer's npub, not the TCP
-connection. The transport reconnects transparently via the non-blocking
-connect path or connect-on-send fallback. MMP liveness timeout is the sole
-authority for peer death.
+connection. A new connection is opened through the non-blocking connect
+path, and the peer's state carries on over it. MMP liveness timeout is the
+sole authority for peer death.
 
 ### Connection Deduplication
 
@@ -522,8 +521,8 @@ for TCP), making non-blocking connect essential — a blocking connect
 would stall the entire FMP event loop.
 
 The connect timeout defaults to 120 seconds (vs 5 seconds for TCP),
-accounting for Tor circuit setup time. As a fallback, `send(addr, data)`
-performs synchronous connect-on-send if no connection exists.
+accounting for Tor circuit setup time. As on TCP, `send(addr, data)` never
+dials, and fails with `NotConnected` when there is no connection.
 
 ### Inbound via Onion Service (Directory Mode)
 
@@ -720,8 +719,8 @@ direct TCP connection because each connection traverses multiple mix
 nodes with timing obfuscation. Accordingly the connect timeout defaults
 to 300 seconds (`connect_timeout_ms`). Non-blocking connect is essential
 here — a blocking connect would stall the FMP event loop for the
-duration of mixnet setup. As a fallback, `send_async(addr, data)`
-performs a connect-on-send if no connection to the address yet exists.
+duration of mixnet setup. As on TCP, `send(addr, data)` never dials, and
+fails with `NotConnected` when there is no connection.
 
 Each outbound packet is checked against the configured MTU before being
 written; an oversized packet is rejected with an MTU-exceeded error

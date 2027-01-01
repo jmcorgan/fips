@@ -26,11 +26,14 @@ depths set here.
     down every pooled connection and stops writers still draining after a
     close. `recv_task_finished` tells the node when the accept loop has
     ended by itself.
-  - Sending: `send_async` connects on send when no connection exists;
-    `send_existing` and `send_lane` use only a pooled connection or one a
-    finished background connect produced. All of them only queue the frame
-    for the connection's writer. `connect_async` and
-    `connection_state_sync` run and poll a background connect.
+  - Sending: `send_lane` uses a pooled connection or one a finished
+    background connect produced, fails at once with `NotConnected` when
+    there is neither, and only queues the frame for the connection's writer.
+    `send_existing` is the same in the data queue, and `send_async` is
+    another name for it.
+  - Connecting: `connect_async` is the one way this end opens a connection.
+    It dials in the background, and `connection_state_sync` tells how the
+    dial stands.
   - `stuck_writer` (test only) pools a connection whose writer never
     finishes, for the conformance suite's stop rule.
   - It declares every test module in `tests/`. `mss_tests` and `again_tests`

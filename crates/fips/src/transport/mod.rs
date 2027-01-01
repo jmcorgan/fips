@@ -1025,6 +1025,10 @@ impl TransportHandle {
     }
 
     /// Send data to a remote address asynchronously.
+    ///
+    /// The same as [`send_existing`](Self::send_existing) for every kind: on
+    /// one that has connections, call [`connect`](Self::connect) first and wait
+    /// until [`connection_state`](Self::connection_state) answers `Connected`.
     pub async fn send(&self, addr: &TransportAddr, data: &[u8]) -> Result<usize, TransportError> {
         match self {
             TransportHandle::Udp(t) => t.send_async(addr, data).await,
@@ -1040,17 +1044,17 @@ impl TransportHandle {
         }
     }
 
-    /// Send data only over a connection that already exists; never dial.
+    /// Send data only over a connection that already exists.
     ///
     /// On TCP, Tor and Nym, a background connect that has finished is taken
     /// into the pool and used; otherwise the call fails at once with
-    /// [`TransportError::NotConnected`] and opens nothing. Connectionless
-    /// transports have no connection to look up and send as
-    /// [`send`](Self::send) does. BLE's send never waits on a connect and is
-    /// used as is.
+    /// [`TransportError::NotConnected`] and opens nothing. BLE answers the same
+    /// when it holds no connection, but also starts a connect in the
+    /// background, so a later send can find one. Connectionless transports
+    /// have no connection to look up and just send.
     ///
-    /// Use this from anything the rx loop awaits: a dial there holds every
-    /// other frame for up to the transport's connect timeout.
+    /// No kind waits for a connect here, so anything the rx loop awaits can
+    /// call this.
     pub async fn send_existing(
         &self,
         addr: &TransportAddr,

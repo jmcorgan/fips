@@ -259,7 +259,7 @@ async fn wait_background_finished(t: &TorTransport, target: &TransportAddr) {
 
 /// A background connect through a proxy that accepts the TCP connection
 /// but never answers the SOCKS5 greeting times out, and is counted in
-/// `connect_timeouts` as an inline one is.
+/// `connect_timeouts`.
 #[tokio::test]
 async fn background_connect_timeout_is_counted() {
     // Bound and listening, never accepted: the kernel completes the TCP

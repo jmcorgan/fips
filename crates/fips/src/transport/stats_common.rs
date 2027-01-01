@@ -34,7 +34,7 @@ impl PoolCounters {
         self.inbound.fetch_sub(1, Ordering::Relaxed);
     }
 
-    /// Increment the outbound pool count (called on connect-on-send / promote).
+    /// Increment the outbound pool count (called on promote).
     pub fn record_outbound_added(&self) {
         self.outbound.fetch_add(1, Ordering::Relaxed);
     }

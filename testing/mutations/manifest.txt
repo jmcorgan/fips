@@ -261,7 +261,6 @@ FirstFrameDeadlineIgnored	red	fips-mesh	transport::conformance::tor::an_accepted
 FirstFrameAtHalf	red	fips-mesh	transport::conformance::tcp::an_accepted_connection_that_sends_nothing_is_closed_within_the_deadline	defect: an accepted connection was closed before its deadline
 FirstFrameAtHalf	red	fips-mesh	transport::conformance::tor::an_accepted_connection_that_sends_nothing_is_closed_within_the_deadline	defect: an accepted connection was closed before its deadline
 TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_an_accepted_connection	defect: (delivered, receive errors, connection kept)
-TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_connect_on_send_connection	defect: (delivered, receive errors, connection kept)
 TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_a_background_connection	defect: (delivered, receive errors, connection kept)
 TcpRecvBoundedByMtu	red	fips-mesh	transport::conformance::tcp::a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes	defect: a 65535-byte frame must be delivered
 ProxiedRecvBoundedByMtu	red	fips-mesh	transport::conformance::tor::a_frame_above_the_receivers_mtu_from_a_sender_configured_higher_is_delivered_on_the_onion_listener	defect: (delivered, receive errors, connection kept)

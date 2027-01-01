@@ -129,7 +129,7 @@ impl TcpStats {
         self.pool.record_inbound_removed();
     }
 
-    /// Increment the outbound pool count (called on connect-on-send / promote).
+    /// Increment the outbound pool count (called on promote).
     pub fn record_pool_outbound_added(&self) {
         self.pool.record_outbound_added();
     }

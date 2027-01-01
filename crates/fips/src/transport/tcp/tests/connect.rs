@@ -71,7 +71,8 @@ async fn test_connect_failure_logs_os_error_with_peer() {
     );
 }
 
-async fn send_to_hostname(background: bool) {
+#[tokio::test]
+async fn test_connect_async_hostname() {
     // Prefer the last localhost address so dual-stack hosts also
     // exercise fallback through the full transport connection path.
     let mut addresses: Vec<_> = tokio::net::lookup_host("localhost:0")
@@ -93,23 +94,18 @@ async fn send_to_hostname(background: bool) {
         listener.local_addr().unwrap().port()
     ));
 
-    if background {
-        sender.connect_async(&remote).await.unwrap();
-        assert!(
-            wait_until(
-                || sender.connection_state_sync(&remote) == ConnectionState::Connected,
-                connect_deadline,
-            )
-            .await
-        );
-    }
-    timeout(
-        connect_deadline,
-        sender.send_async(&remote, &build_msg1_frame()),
-    )
-    .await
-    .expect("hostname send exceeded connection deadline")
-    .unwrap();
+    sender.connect_async(&remote).await.unwrap();
+    assert!(
+        wait_until(
+            || sender.connection_state_sync(&remote) == ConnectionState::Connected,
+            connect_deadline,
+        )
+        .await
+    );
+    sender
+        .send_async(&remote, &build_msg1_frame())
+        .await
+        .unwrap();
     let (mut stream, _) = timeout(Duration::from_secs(2), listener.accept())
         .await
         .unwrap()
@@ -120,16 +116,6 @@ async fn send_to_hostname(background: bool) {
         .unwrap();
     assert_eq!(packet, build_msg1_frame());
     sender.stop_async().await.unwrap();
-}
-
-#[tokio::test]
-async fn test_connect_on_send_hostname() {
-    send_to_hostname(false).await;
-}
-
-#[tokio::test]
-async fn test_connect_async_hostname() {
-    send_to_hostname(true).await;
 }
 
 #[tokio::test]
@@ -509,8 +495,7 @@ async fn send_existing_after_a_failed_background_connect_drops_it_so_a_new_one_c
     t.stop_async().await.unwrap();
 }
 
-/// A background connect that times out is counted in `connect_timeouts`,
-/// as an inline one is.
+/// A background connect that times out is counted in `connect_timeouts`.
 #[tokio::test]
 async fn background_connect_timeout_is_counted() {
     let bh = Blackhole::silent();

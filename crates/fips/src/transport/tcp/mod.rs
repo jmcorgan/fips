@@ -348,47 +348,27 @@ impl TcpTransport {
         Ok(())
     }
 
-    /// Send a packet asynchronously.
+    /// Send a packet asynchronously, over a connection that already exists.
     ///
-    /// If no connection exists to the given address, performs connect-on-send:
-    /// establishes a new TCP connection, configures socket options, splits the
-    /// stream, spawns a receive task, and stores the connection in the pool.
+    /// Never dials: open the connection with
+    /// [`connect_async`](Self::connect_async) and wait until
+    /// [`connection_state_sync`](Self::connection_state_sync) answers
+    /// `Connected`. The same as [`send_existing`](Self::send_existing).
     pub async fn send_async(
         &self,
         addr: &TransportAddr,
         data: &[u8],
     ) -> Result<usize, TransportError> {
-        if !self.state.is_operational() {
-            return Err(TransportError::NotStarted);
-        }
-        self.check_mtu(data)?;
-
-        // Get or create connection. What comes back is the queue into the
-        // connection's writer task, never the write half itself: this function
-        // must not be able to await the wire (see `tcp_send_loop`).
-        let send_tx = {
-            let pool = self.pool.lock().await;
-            key_for_remote(&pool, addr).and_then(|key| pool.get(&key).map(|c| c.send_tx.clone()))
-        };
-
-        let send_tx = match send_tx {
-            Some(tx) => tx,
-            None => {
-                // Connect-on-send
-                self.connect(addr).await?
-            }
-        };
-
-        self.enqueue(addr, Lane::Data, &send_tx, data)
+        self.send_existing(addr, data).await
     }
 
     /// Send a packet only over a connection that already exists.
     ///
     /// Uses the pooled connection for `addr`, or one a finished background
     /// connect has produced, which it moves into the pool. Never dials: with
-    /// neither, it fails at once with [`TransportError::NotConnected`]. Like
-    /// `send_async`, it only queues the frame for the connection's writer
-    /// task and never awaits the wire.
+    /// neither, it fails at once with [`TransportError::NotConnected`]. It only
+    /// queues the frame for the connection's writer task and never awaits the
+    /// wire.
     pub async fn send_existing(
         &self,
         addr: &TransportAddr,
@@ -541,116 +521,6 @@ impl TcpTransport {
         }
     }
 
-    /// Establish a new TCP connection to the given address.
-    ///
-    /// Configures socket options, reads TCP_MAXSEG for the logs, splits the
-    /// stream, spawns a receive task, and stores in the pool.
-    async fn connect(&self, addr: &TransportAddr) -> Result<mpsc::Sender<Vec<u8>>, TransportError> {
-        let socket_addrs: Vec<_> = resolve_socket_addrs(addr).await?.collect();
-        let timeout_ms = self.config.connect_timeout_ms();
-
-        let connected =
-            connect_to_any_addr(self.transport_id, addr, &socket_addrs, timeout_ms).await;
-        let stream = match connected {
-            Ok(stream) => stream,
-            Err(error @ TransportError::ConnectionRefused) => {
-                self.stats.record_connect_refused();
-                return Err(error);
-            }
-            Err(error @ TransportError::Timeout) => {
-                self.stats.record_connect_timeout();
-                return Err(error);
-            }
-            Err(error) => return Err(error),
-        };
-
-        // Configure socket options via socket2
-        let std_stream = stream
-            .into_std()
-            .map_err(|e| TransportError::StartFailed(format!("into_std: {}", e)))?;
-        configure_socket(&std_stream, &self.config)?;
-
-        // Read TCP_MAXSEG for the logs; it bounds nothing
-        let mss_mtu = read_mss_mtu(&std_stream, self.config.mtu());
-
-        // Convert back to tokio
-        let stream = TcpStream::from_std(std_stream)
-            .map_err(|e| TransportError::StartFailed(format!("from_std: {}", e)))?;
-
-        // Split and spawn receive task
-        let (read_half, write_half) = stream.into_split();
-
-        let transport_id = self.transport_id;
-        let packet_tx = self.packet_tx.clone();
-        let pool = self.pool.clone();
-        let recv_stats = self.stats.clone();
-        let key = PoolKey::outbound(addr.clone());
-        let recv_key = key.clone();
-        let send_key = key.clone();
-        let id = next_conn_id();
-        let msg2_sent = Arc::new(AtomicBool::new(false));
-        let recv_msg2_sent = msg2_sent.clone();
-
-        let recv_task = tokio::spawn(async move {
-            tcp_receive_loop(
-                read_half,
-                transport_id,
-                recv_key,
-                id,
-                packet_tx,
-                pool,
-                recv_stats,
-                Direction::Outbound,
-                // Outbound connections hold no inbound slot and are not
-                // gated on an accept-loop insert.
-                None,
-                None,
-                recv_msg2_sent,
-            )
-            .await;
-        });
-
-        let (send_tx, send_rx) = mpsc::channel(crate::transport::tcp::pool::SEND_QUEUE_DEPTH);
-        let (path_tx, path_rx) = mpsc::channel(crate::transport::tcp::pool::PATH_QUEUE_DEPTH);
-        let send_task = tokio::spawn(tcp_send_loop(
-            write_half,
-            path_rx,
-            send_rx,
-            transport_id,
-            send_key,
-            id,
-            self.pool.clone(),
-            self.stats.clone(),
-            msg2_sent,
-        ));
-
-        let conn = TcpConnection {
-            send_tx: send_tx.clone(),
-            path_tx,
-            send_task,
-            recv_task,
-            mtu: mss_mtu,
-            established_at: Instant::now(),
-            direction: Direction::Outbound,
-            id,
-        };
-
-        let mut pool = self.pool.lock().await;
-        pool.insert(key, conn);
-
-        self.stats.record_connection_established();
-        self.stats.record_pool_outbound_added();
-
-        debug!(
-            transport_id = %self.transport_id,
-            remote_addr = %addr,
-            mss_mtu,
-            "TCP connection established (connect-on-send)"
-        );
-
-        Ok(send_tx)
-    }
-
     /// Close a specific connection asynchronously.
     ///
     /// Removes the connection from the pool and aborts its receive task. The
@@ -740,8 +610,8 @@ impl TcpTransport {
             let socket_addrs: Vec<_> = resolve_socket_addrs(&remote_addr).await?.collect();
 
             // A refusal is logged with its OS error by connect_to_any_addr.
-            // Failures are counted here, where they happen, as connect()
-            // counts them; whoever later takes the result does not.
+            // Failures are counted here, where they happen; whoever later
+            // takes the result does not count them again.
             let connected =
                 connect_to_any_addr(transport_id, &remote_addr, &socket_addrs, timeout_ms).await;
             let stream = match connected {

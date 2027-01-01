@@ -55,6 +55,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [docs/how-to/migrate-an-embedder-to-v0.7.md](docs/how-to/migrate-an-embedder-to-v0.7.md),
   says so too.
 
+- **Changed for consumers of the library crate**: sending on a TCP, Tor or Nym
+  transport no longer opens a connection. `TransportHandle::send`, and
+  `send_async` on `TcpTransport`, `TorTransport` and `NymTransport`, answer
+  `TransportError::NotConnected` at once when there is no connection to the
+  address. Before, they dialled it and held the caller until the dial ended.
+  Call `connect` first and wait until `connection_state` answers `Connected`;
+  the embedder migration guide,
+  [docs/how-to/migrate-an-embedder-to-v0.7.md](docs/how-to/migrate-an-embedder-to-v0.7.md),
+  shows how. The daemon already worked this way, so a node behaves as before.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a
