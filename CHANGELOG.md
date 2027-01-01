@@ -189,6 +189,13 @@ with v0.6.x or earlier peers.
   being torn down answers `NotConnected`. The embedder migration guide has the
   details.
 
+- **Source-breaking for consumers of the library crate**: on the Noise XX line,
+  `has_connection` is no longer public, neither on `TransportHandle` nor on
+  `TcpTransport`, `TorTransport`, `NymTransport` and `BleTransport`. The node on
+  this line does not ask it. Ask `connection_state` in its place, or
+  `connection_state_sync` on one of those four: either answers `Connected` for a
+  connection that is open.
+
 - **Source-breaking for consumers of the library crate**: `TcpStats` and
   `TorStats` no longer have `record_pool_inbound_added`,
   `record_pool_inbound_removed`, `record_pool_outbound_added` and
