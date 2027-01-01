@@ -200,6 +200,47 @@ fn mmp_state_is_per_epoch() {
     );
 }
 
+// The counters of a new epoch start at 0 again. The receiver's highest counter
+// and its reorder count start again with them, at whichever end cuts over:
+// otherwise each frame under the new keys would be reported to the peer as
+// reordered until they pass the old epoch's.
+#[test]
+fn a_cutover_starts_the_receivers_highest_counter_and_reorder_count_again() {
+    // Past the time trigger at any jitter, which starts the own rekey.
+    const T: u64 = 140_000;
+    for initiator in [true, false] {
+        let (mut old_send, old_recv) = xx_pair(1, 2);
+        let mut entry = entry_as(old_recv, initiator);
+        entry.init_mmp(&SessionMmpConfig::default());
+        // Take the sender's next frame at `at`, and give back what a report
+        // made then says of the highest counter and the frames out of order.
+        let take = |entry: &mut SessionEntry, sender: &mut NoiseSession, k, at| {
+            let counter = sender.current_send_counter();
+            let (slot, tag) = open_tagged(entry, sender, k, session_at(at));
+            assert_eq!(slot, Slot::Current, "precondition");
+            let mmp = entry.epoch_mmp(tag).expect("the epoch is measured");
+            mmp.receiver.record_recv(counter, at as u32, 7, false, at);
+            let report = mmp.receiver.build_report(at).expect("a frame came");
+            (report.highest_counter, report.cumulative_reorder_count)
+        };
+        for n in 0..3 {
+            let said = take(&mut entry, &mut old_send, false, T + n);
+            assert_eq!(said, (n, 0), "precondition: the old epoch");
+        }
+
+        let mut new_send = if initiator {
+            // Its peer's first frame under the new keys is the cutover.
+            own_rekey(&mut entry, session_at(T + 10), session_at(T + 20))
+        } else {
+            answer_peer_rekey(&mut entry, session_at(T + 20))
+        };
+        for n in 0..2 {
+            let said = take(&mut entry, &mut new_send, true, T + 30 + n);
+            assert_eq!(said, (n, 0), "defect: initiator {initiator}: frame {n}");
+        }
+    }
+}
+
 // A rekey initiator's inner-header timestamps under the new keys count from
 // its completion and keep counting through its cutover, so they never step
 // back at the peer; a responder's count from its cutover. The rekey age
