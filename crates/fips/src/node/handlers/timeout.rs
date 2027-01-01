@@ -9,7 +9,7 @@ use crate::proto::fmp::{ConnAction, ConnSnapshot, LifecycleView};
 use crate::proto::settle::input::Input as Settle;
 use crate::proto::settle::links::LinkNo;
 use crate::proto::settle::output::Output;
-use fips_core::identity::NodeAddr;
+use fips_core::identity::{Ipv6Address, NodeAddr};
 use fips_core::proto::path::{Input, Source};
 use fips_core::time::Instant;
 use fips_core::transport::{LinkId, TransportAddr, TransportId};
@@ -706,7 +706,7 @@ impl Node {
         }
     }
 
-    /// Expire `path_mtu_lookup` entries that nothing else will ever release.
+    /// Expire path MTU entries that nothing else will ever release.
     ///
     /// The callers of `path_mtu_lookup_release` all fire on session or peer
     /// state, so an entry written by the discovery `LookupResponse` carrier
@@ -722,60 +722,29 @@ impl Node {
     /// lifetime (`CacheConfig::coord_ttl`) shortens this with it. A TTL of
     /// zero disables the pass, matching `purge_idle_sessions`.
     pub(in crate::node) fn purge_expired_path_mtu(&mut self, now: crate::time::HostInstant) {
-        use crate::node::path_mtu::PathMtuEntry;
-
         let ttl_ms = self.config().node.cache.coord_ttl() * 1000;
         if ttl_ms == 0 {
             return; // disabled
         }
-        let ttl = std::time::Duration::from_millis(ttl_ms);
-        let stale = |e: &PathMtuEntry| {
-            e.learned
-                .is_some_and(|at| now.saturating_duration_since(at) >= ttl)
-        };
-
-        let expired: Vec<fips_core::identity::Ipv6Address> = self
-            .path_mtu_lookup
-            .iter()
-            .filter(|(_, e)| stale(e))
-            .map(|(a, _)| *a)
-            .collect();
+        let expired = self.path_mtus.expire(Duration::from_millis(ttl_ms), now);
         if expired.is_empty() {
             return;
         }
-        for addr in &expired {
-            self.path_mtu_lookup.remove(addr);
+        let mut gone = HashSet::new();
+        for (addr, news) in expired {
+            self.runtime.adapter.tell(news);
+            gone.insert(addr);
         }
 
-        // Restore what local configuration knows, the same way
-        // `path_mtu_lookup_release` does. A tighter remote claim overwrites a
-        // direct peer's link MTU under keep-tighter, so an expired entry may
-        // be sitting on top of a seed, and a bare removal would drop that peer
-        // to the conservative ceiling until its link re-handshakes.
-        let gone: std::collections::HashSet<fips_core::identity::Ipv6Address> =
-            expired.iter().copied().collect();
-        let seeds: Vec<(
-            fips_core::identity::NodeAddr,
-            crate::ipv6tun::link::PeerKey,
-            fips_core::transport::TransportId,
-            fips_core::transport::TransportAddr,
-        )> = self
-            .peers
-            .iter()
-            .filter(|(addr, _)| {
-                gone.contains(&fips_core::identity::Ipv6Address::from_node_addr(addr))
-            })
-            .filter_map(|(addr, p)| {
-                let key = crate::ipv6tun::link::PeerKey::from_xonly(&p.pubkey());
-                Some((*addr, key, p.transport_id()?, p.current_addr()?.clone()))
-            })
-            .collect();
-        for (addr, key, tid, taddr) in seeds {
-            self.seed_path_mtu_for_link_peer(&addr, key, tid, &taddr);
+        // Restore what local configuration knows, as a release does.
+        let gone_addr = |addr: &&NodeAddr| gone.contains(&Ipv6Address::from_node_addr(addr));
+        let peers: Vec<NodeAddr> = self.peers.keys().filter(gone_addr).copied().collect();
+        for addr in &peers {
+            self.reseed_path_mtu(addr);
         }
 
         debug!(
-            expired = expired.len(),
+            expired = gone.len(),
             "Expired remote-learned path_mtu_lookup entries"
         );
     }

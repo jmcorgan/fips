@@ -97,7 +97,7 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   tree place, what is concluded about the tree children's filters and the
   identity), hand it the event and the node's counters, and run what it asks for
   through the work queue. `carry_lookup` carries each
-  effect out, the writes of an answer to the coordinate cache, the path MTU map
+  effect out, the writes of an answer to the coordinate cache, the path MTUs
   and the session among them, and `log_lookup` has the text of nearly every
   line. A lookup that is refused asks for nothing: its line is logged and the
   queue is not run.

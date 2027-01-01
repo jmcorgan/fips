@@ -224,8 +224,8 @@ consumers:
   at once to the new outbound value if that is smaller; a session's
   value rises only on its destination's notifications.
 
-- **TCP-clamp mirror** (`path_mtu_lookup`, a `PathMtuMap` on the
-  Node). The node publishes each change to the IPv6 adapter's copy,
+- **TCP-clamp mirror** (`path_mtu_lookup` in the logs, `path_mtus` on
+  the Node). The node publishes each change to the IPv6 adapter's copy,
   which the TUN-side TCP MSS clamp (`per_flow_max_mss` in
   `crates/fips/src/ipv6tun/mss.rs`) reads at first-SYN time so outbound TCP flows
   are clamped to the per-destination MTU rather than a generic
@@ -390,7 +390,7 @@ Diagnosing MTU-related symptoms (handshakes succeed but bulk
 transfers stall, ssh hangs after `Welcome` banner, sporadic
 `MtuExceeded` spikes during topology changes) requires inspecting
 per-link MTU, per-session MTU, and the per-destination
-`path_mtu_lookup` table. See
+path MTU (`path_mtu_lookup` in the logs). See
 [../how-to/diagnose-mtu-issues.md](../how-to/diagnose-mtu-issues.md)
 for the operator recipes. The relevant control-socket queries are
 `fipsctl show sessions` (per-session MTU), `fipsctl show transports`

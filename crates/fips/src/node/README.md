@@ -126,15 +126,17 @@ here bind to the host clock.
   proven, and tells the IPv6 adapter of the keys the cache says the node can or
   can no longer route to. This goes past the work queue, because telling the
   adapter is not waited for and has no answer.
-- `path_mtu.rs`: per-destination path MTU state, each change pushed to the
-  adapter while one is attached. An entry a lookup response supplied
-  carries the route-clock instant it was learned at, and expires a cache
-  TTL later. Also the size a direct link carries (`effective_mtu`,
-  `next_mtu`, the latter also as a function of the peers and transports alone,
-  for the lookups' view), the seeding of a direct peer's entry from it
-  (`seed_path_mtu_for_link_peer`, `seed_mtu`), and the lowering of the
+- `path_mtu.rs`: the node's side of the path MTU of each destination, whose
+  owner is the core's `PathMtus` (`fips_core::node::path_mtus`): the seeding of a
+  direct peer's entry from its link (`seed_path_mtu_for_link_peer`, `seed_mtu`),
+  and its release when a path or a session is gone (`path_mtu_lookup_release`),
+  after which a peer whose link is up is seeded again. As with the keys, what
+  changes is told to the IPv6 adapter at once. Also the size a direct link
+  carries (`effective_mtu`, `next_mtu`, the latter also as a function of the
+  peers and transports alone, for the lookups' view), and the lowering of the
   sessions routed over a link (`tighten_via`). The seed's log lines name
-  `fips::node::handlers::lookup` as their module.
+  `fips::node::handlers::lookup` as their module, and a release's names
+  `fips::node`.
 - `tree.rs` and `bloom.rs`: sending and receiving TreeAnnounce and
   FilterAnnounce, with root refresh, rate-limited propagation and debounced
   filter announces.

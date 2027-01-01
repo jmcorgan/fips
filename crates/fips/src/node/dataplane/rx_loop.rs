@@ -663,10 +663,10 @@ impl Node {
                 // The host map hot-reloads on the same tick as the ACL. It
                 // is polled separately from `reload_peer_acl` because the
                 // ACL's embedded alias reloader and this snapshot are
-                // distinct resources; the `path_mtu_lookup` cache and the
+                // distinct resources; the `path_mtus` cache and the
                 // Nostr rendezvous subsystem are deliberately excluded
                 // from `Reloadable` since neither reloads from a backing
-                // file (see `node::reloadable`). The `path_mtu_lookup`
+                // file (see `node::reloadable`). The `path_mtus`
                 // cache is nevertheless swept on this tick, by
                 // `purge_expired_path_mtu` below: that is expiry, not
                 // reload.

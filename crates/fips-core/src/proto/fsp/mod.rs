@@ -14,10 +14,9 @@
 //! from `crate::proto::stp`.
 //!
 //! - `core.rs` — the stateless [`Fsp`] anchor + [`FspAction`]: the
-//!   coordinate and path-MTU reactions and the pure MTU-clamp /
-//!   bounded-queue / ECN transforms. No clock/crypto/I/O/tracing. The first
-//!   handshake and every rekey, cutover and drain belong to the session
-//!   rekey machine.
+//!   coordinate reactions and the pure bounded-queue transform. No
+//!   clock/crypto/I/O/tracing. The first handshake and every rekey, cutover
+//!   and drain belong to the session rekey machine.
 //! - `rekey/` — the session profile of the shared rekey machine (Noise XK),
 //!   the one part of this module that holds keys; hidden. The fips-mesh crate's
 //!   session table holds one machine per session, from its first handshake.
@@ -37,7 +36,7 @@ pub mod wire;
 mod tests;
 
 #[doc(hidden)]
-pub use core::{Fsp, FspAction, push_bounded_pending, should_apply_path_mtu};
+pub use core::{Fsp, FspAction, push_bounded_pending};
 pub use wire::{
     FspInnerFlags, SessionAck, SessionFlags, SessionMessageType, SessionMsg3, SessionSetup,
 };

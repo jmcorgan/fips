@@ -2759,7 +2759,7 @@ async fn test_seed_path_mtu_inserts_when_empty() {
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
 
-    let stored = node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu);
+    let stored = node.path_mtu_lookup_get(&fips_addr);
     assert_eq!(
         stored,
         Some(1452),
@@ -2794,7 +2794,7 @@ async fn test_seeded_narrow_link_mtu_reaches_the_clamp_as_a_tight_ceiling() {
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
 
     assert_eq!(
-        node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu),
+        node.path_mtu_lookup_get(&fips_addr),
         Some(240),
         "the seed stores a narrow link MTU unchanged"
     );
@@ -2828,12 +2828,11 @@ async fn test_seed_path_mtu_keeps_tighter_existing_value() {
 
     // Pre-populate with a tighter value, e.g. learned from discovery's
     // reverse-path bottleneck.
-    node.path_mtu_lookup
-        .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(1280));
+    node.path_mtu_lookup_insert(fips_addr, 1280);
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
 
-    let stored = node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu);
+    let stored = node.path_mtu_lookup_get(&fips_addr);
     assert_eq!(
         stored,
         Some(1280),
@@ -2859,12 +2858,11 @@ async fn test_seed_path_mtu_tightens_looser_existing_value() {
     let transport_addr = TransportAddr::from_string("10.0.0.4:2121");
 
     // Pre-populate with a looser stale value.
-    node.path_mtu_lookup
-        .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(1452));
+    node.path_mtu_lookup_insert(fips_addr, 1452);
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
 
-    let stored = node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu);
+    let stored = node.path_mtu_lookup_get(&fips_addr);
     assert_eq!(
         stored,
         Some(1280),
@@ -2886,9 +2884,8 @@ async fn test_seed_path_mtu_noop_for_unknown_transport() {
     // No transport registered — call must be a no-op, not panic.
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(99), &transport_addr);
 
-    let map = &node.path_mtu_lookup;
     assert!(
-        map.get(&fips_addr).is_none(),
+        node.path_mtu_lookup_get(&fips_addr).is_none(),
         "Seed must be a no-op when transport_id is not registered"
     );
 }
@@ -2938,7 +2935,7 @@ async fn every_line_of_a_path_mtu_seed_is_logged_under_the_lookup_handlers_modul
 ///
 /// A peer first reachable only over a narrow link, then moving to a wider
 /// one, must not stay clamped to the narrow link's MTU. Every writer of
-/// `path_mtu_lookup` keeps the tighter value, so without recording which link
+/// The tighter value is kept, so without recording which link
 /// a value described, the low MTU outlives the link it came from and pins the
 /// peer for the process lifetime.
 #[tokio::test]
@@ -2959,7 +2956,7 @@ async fn test_seed_path_mtu_reseeds_when_peer_moves_to_wider_transport() {
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &narrow_addr);
     assert_eq!(
-        node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu),
+        node.path_mtu_lookup_get(&fips_addr),
         Some(1280),
         "first seed takes the narrow link's MTU"
     );
@@ -2967,7 +2964,7 @@ async fn test_seed_path_mtu_reseeds_when_peer_moves_to_wider_transport() {
     // The peer moves to the wider transport.
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(2), &wide_addr);
     assert_eq!(
-        node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu),
+        node.path_mtu_lookup_get(&fips_addr),
         Some(1452),
         "a seed from a different transport must replace a value describing \
          the link the peer has left"
@@ -2998,12 +2995,11 @@ async fn test_seed_path_mtu_discards_learned_value_from_abandoned_link() {
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &narrow_addr);
     // Reactive MtuExceeded tightens further, still on the narrow link.
-    node.path_mtu_lookup
-        .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(900));
+    node.path_mtu_lookup_insert(fips_addr, 900);
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(2), &wide_addr);
     assert_eq!(
-        node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu),
+        node.path_mtu_lookup_get(&fips_addr),
         Some(1452),
         "a tighter value measured on the abandoned link must not clamp the new one"
     );
@@ -3031,13 +3027,12 @@ async fn test_seed_path_mtu_keeps_tighter_value_when_reseeding_same_transport() 
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
     // Reactive learning tightens the same link.
-    node.path_mtu_lookup
-        .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(1200));
+    node.path_mtu_lookup_insert(fips_addr, 1200);
 
     // Re-promotion on the same transport.
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
     assert_eq!(
-        node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu),
+        node.path_mtu_lookup_get(&fips_addr),
         Some(1200),
         "re-seeding the same link must not undo reactive learning"
     );
@@ -3051,8 +3046,8 @@ async fn test_seed_path_mtu_keeps_tighter_value_when_reseeding_same_transport() 
 ///
 /// Promotion seeds; release drops. Without the release the map keeps a row
 /// per peer this node has ever linked with, for the life of the process, and
-/// the two stores drift apart: `path_mtu_lookup` forgets the value while the
-/// record still names the transport that supplied it.
+/// the two stores drift apart: the value is gone while the record still
+/// names the transport that supplied it.
 #[tokio::test]
 async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value() {
     let mut node = make_node();
@@ -3068,7 +3063,7 @@ async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value
 
     node.seed_path_mtu_for_link_peer(&peer_addr, peer_key, TransportId::new(1), &transport_addr);
     assert_eq!(
-        node.path_mtu_seeded_by.get(&fips_addr).copied(),
+        node.path_mtus.seeded_by(&fips_addr),
         Some(TransportId::new(1)),
         "the seed records the transport it came from"
     );
@@ -3078,11 +3073,11 @@ async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value
     node.path_mtu_lookup_release(&peer_addr);
 
     assert!(
-        node.path_mtu_lookup.get(&fips_addr).is_none(),
+        node.path_mtu_lookup_get(&fips_addr).is_none(),
         "release drops the stored value"
     );
     assert!(
-        !node.path_mtu_seeded_by.contains_key(&fips_addr),
+        node.path_mtus.seeded_by(&fips_addr).is_none(),
         "release must drop the seeding record with it, or the map grows for \
          the life of the process"
     );
@@ -3117,12 +3112,12 @@ async fn test_releasing_a_path_for_a_still_linked_peer_reseeds_both_stores() {
     node.path_mtu_lookup_release(&peer_addr);
 
     assert_eq!(
-        node.path_mtu_lookup.get(&fips_addr).map(|e| e.mtu),
+        node.path_mtu_lookup_get(&fips_addr),
         Some(1452),
         "a peer whose link is still up is reseeded from that link"
     );
     assert_eq!(
-        node.path_mtu_seeded_by.get(&fips_addr).copied(),
+        node.path_mtus.seeded_by(&fips_addr),
         Some(TransportId::new(1)),
         "and the seeding record comes back with it, so a later move is still \
          detectable"

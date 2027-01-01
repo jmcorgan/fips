@@ -1,11 +1,11 @@
 //! Sans-IO FSP session decision core.
 //!
 //! Pure, runtime-agnostic decisions for the FSP end-to-end session lifecycle:
-//! the coordinate and path-MTU reactions, and the transforms applied to
-//! session data. The async session handlers in `node::handlers::session`
-//! pass in the facts these decisions read, call them, and drive the returned
-//! effects: the cache writes, lookups, metrics and logging. No I/O, no
-//! clock, no crypto, no metrics, no logging here.
+//! the coordinate reactions, and the transforms applied to session data. The
+//! async session handlers in `node::handlers::session` pass in the facts these
+//! decisions read, call them, and drive the returned effects: the cache
+//! writes, lookups, metrics and logging. No I/O, no clock, no crypto, no
+//! metrics, no logging here.
 //!
 //! A session's handshakes, keys and epochs are held by its rekey machine
 //! (`proto::rekey` on the profile in `fsp::rekey`), which `SessionEntry` owns
@@ -14,14 +14,14 @@
 //! `proto -> node` dependency.
 
 use super::quorum::QuorumVerdict;
-use crate::identity::{Ipv6Address, NodeAddr};
+use crate::identity::NodeAddr;
 use alloc::vec;
 use alloc::vec::Vec;
 
 /// FSP session-lifecycle subsystem anchor owned by `Node`.
 ///
 /// Like [`Fmp`](crate::proto::fmp::Fmp), the FSP core owns **no** mutable state:
-/// every `SessionEntry`/coord-cache/path-MTU mutation stays shell-side, driven
+/// every `SessionEntry` and coord-cache mutation stays shell-side, driven
 /// by the [`FspAction`]s (and outcome enums) the pure decisions emit. `Fsp` is a
 /// stateless namespace anchor so the decisions can hang off a `Node` field
 /// (`self.fsp`) in the same shape the other migrated subsystems use.
@@ -41,8 +41,8 @@ impl Fsp {
     }
 }
 
-/// A coordinate-cache, path-MTU or discovery effect the async shell performs
-/// on the core's behalf.
+/// A coordinate-cache or discovery effect the async shell performs on the
+/// core's behalf.
 ///
 /// A variant exists only while a decision here emits it, since an
 /// unconstructed variant would trip `clippy::dead_code`. Rekey, cutover and
@@ -56,10 +56,6 @@ pub enum FspAction {
     /// keeping the value (`coord_cache.demote`). The entry goes on routing,
     /// but no longer refuses a hint that replaces it.
     DemoteCoords { addr: NodeAddr },
-    /// Write `mtu` into the shared `Ipv6Address`-keyed path-MTU lookup, keeping
-    /// the tighter of existing-or-new (the shell reads and writes in one step
-    /// on the node's receive loop).
-    TightenPathMtuLookup { fips_addr: Ipv6Address, mtu: u16 },
     /// Trigger discovery toward `dest` (`maybe_initiate_lookup`). The
     /// `CoordsRequired` decision emits it only when the target's identity is
     /// cached; the `PathBroken` decision emits it always.
@@ -113,36 +109,6 @@ impl Fsp {
             (true, QuorumVerdict::Below { .. }) => vec![lookup],
         }
     }
-
-    /// Decide whether a path-MTU update should tighten the shared lookup: emit
-    /// `TightenPathMtuLookup` only when there is no `existing` value or
-    /// `candidate` is strictly tighter than it (keep-tighter, never loosen).
-    /// The `existing` read and the applied write are performed shell-side in
-    /// one step on the node's receive loop, so the decision stays atomic.
-    pub fn plan_path_mtu_tighten(
-        &self,
-        fips_addr: Ipv6Address,
-        existing: Option<u16>,
-        candidate: u16,
-    ) -> Vec<FspAction> {
-        if should_apply_path_mtu(existing, candidate) {
-            vec![FspAction::TightenPathMtuLookup {
-                fips_addr,
-                mtu: candidate,
-            }]
-        } else {
-            Vec::new()
-        }
-    }
-}
-
-/// Decide whether a path-MTU update should be applied to the shared
-/// `Ipv6Address`-keyed lookup: keep the tighter of existing-or-candidate, never
-/// loosen. Returns `true` when `candidate` should be written (there is no
-/// existing value, or the candidate is strictly tighter). An equal candidate is
-/// not written, so the stored entry, and any learn time it carries, is kept.
-pub fn should_apply_path_mtu(existing: Option<u16>, candidate: u16) -> bool {
-    !matches!(existing, Some(existing) if existing <= candidate)
 }
 
 /// Push `packet` onto a bounded per-destination pending queue, dropping the

@@ -11518,8 +11518,8 @@ async fn a_forward_wall_clock_step_does_not_trigger_the_time_based_rekey() {
 
 #[tokio::test]
 async fn a_path_mtu_release_is_admitted_after_a_backward_wall_clock_step() {
-    use crate::node::handlers::session::PATH_MTU_RELEASE_MIN_INTERVAL;
     use crate::proto::routing::PathBroken;
+    use fips_core::node::path_mtus::PATH_MTU_RELEASE_MIN_INTERVAL;
 
     let mut node = make_node();
     let remote = Identity::generate();

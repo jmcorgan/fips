@@ -16,7 +16,6 @@ use crate::node::settle::PeerMap;
 use crate::node::work::run;
 use crate::node::{Node, NodeError, diag, identities, path_mtu};
 use crate::proto::bloom::{BloomState, Standing};
-use crate::proto::fsp::should_apply_path_mtu;
 use crate::proto::lookup::{
     LookupNote, LookupParams, LookupSend, LookupView, Lookups, MAX_BACKOFF_ENTRIES,
     MAX_FORWARD_ENTRIES,
@@ -26,6 +25,7 @@ use crate::proto::probe::LookupOutcomeKind;
 use crate::proto::stp::{TreeCoordinate, TreeState};
 use crate::time::HostInstant;
 use fips_core::identity::{NodeAddr, NodePrefix};
+use fips_core::node::path_mtus::Write;
 use secp256k1::PublicKey;
 use secp256k1::schnorr::Signature;
 use tracing::{debug, info, trace, warn};
@@ -210,9 +210,8 @@ impl Node {
         effects.into_iter().map(NodeEffect::Lookup).collect()
     }
 
-    /// Mirror the path MTU an answered lookup gave into the
-    /// Ipv6Address-keyed map, which publishes it to the IPv6 adapter's TCP MSS
-    /// clamp. A tighter value already there stays.
+    /// Take the path MTU an answered lookup gave for `target`, by which the
+    /// IPv6 adapter clamps TCP to it.
     fn write_answered_mtu(
         &mut self,
         target: &NodeAddr,
@@ -221,47 +220,24 @@ impl Node {
         now: HostInstant,
     ) {
         let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(target);
-        match self.path_mtu_lookup.get(&fips_addr).copied() {
-            Some(existing) if !should_apply_path_mtu(Some(existing.mtu), path_mtu) => {
-                // Keep the tighter learned value; never loosen the clamp. A
-                // reactive MtuExceeded or PathMtuNotification tighten takes
-                // precedence over a looser discovery estimate (cross-carrier
-                // keep-tighter).
-                //
-                // This arm deliberately leaves `learned` alone. A later
-                // answered lookup that reports the value already stored takes
-                // this arm, so the entry still expires at first-write plus the
-                // TTL rather than being pushed out again by every answer of the
-                // same value. (A replayed response never gets here: the pending
-                // lookup is gone once the first answer is accepted, so the copy
-                // is dropped as unsolicited.) Refreshing the stamp here would
-                // read as a tidy-up and would silently restore indefinite
-                // pinning.
-                debug!(
-                    target = %self.peer_display_name(target),
-                    fips_addr = %fips_addr,
-                    path_mtu = path_mtu,
-                    existing = existing.mtu,
-                    "LookupResponse: keeping tighter existing path_mtu_lookup value"
-                );
-            }
-            other => {
-                // The one carrier with no release path, so this is the one
-                // write that carries a deadline.
-                self.path_mtu_lookup.insert(
-                    fips_addr,
-                    key,
-                    path_mtu::PathMtuEntry::learned(path_mtu, now),
-                );
-                debug!(
-                    target = %self.peer_display_name(target),
-                    fips_addr = %fips_addr,
-                    path_mtu = path_mtu,
-                    prior = ?other,
-                    map_len = self.path_mtu_lookup.len(),
-                    "Wrote path_mtu_lookup from discovery LookupResponse"
-                );
-            }
+        let (write, news) = self.path_mtus.learned(fips_addr, key, path_mtu, now);
+        self.runtime.adapter.tell(news);
+        match write {
+            Write::Kept { existing } => debug!(
+                target = %self.peer_display_name(target),
+                fips_addr = %fips_addr,
+                path_mtu = path_mtu,
+                existing = existing,
+                "LookupResponse: keeping tighter existing path_mtu_lookup value"
+            ),
+            Write::Wrote { prior, len } => debug!(
+                target = %self.peer_display_name(target),
+                fips_addr = %fips_addr,
+                path_mtu = path_mtu,
+                prior = ?prior,
+                map_len = len,
+                "Wrote path_mtu_lookup from discovery LookupResponse"
+            ),
         }
     }
 

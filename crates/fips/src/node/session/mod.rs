@@ -661,6 +661,17 @@ impl SessionEntry {
         self.max_sent_wire_len = 0;
     }
 
+    /// The path to the remote is gone. What was sent on it, the evidence that
+    /// corroborates a reactive `MtuExceeded`, does not vouch for whatever
+    /// replaces it, and the source-side estimate of its MTU starts over, since
+    /// the increase ladder is all that would ever raise it again.
+    pub(crate) fn path_gone(&mut self) {
+        self.clear_sent_wire_len();
+        if let Some(mmp) = self.mmp_mut() {
+            mmp.path_mtu.reset_source_mtu();
+        }
+    }
+
     /// Compute a session-relative timestamp for the FSP inner header.
     ///
     /// Returns the milliseconds from the current epoch's timestamp base to

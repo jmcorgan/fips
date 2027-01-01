@@ -68,8 +68,7 @@ const NODE: &[(&str, Held)] = &[
     ("tree_state", Facets(&[Facet::Tree])),
     ("bloom_state", Facets(&[Facet::Bloom])),
     ("coord_cache", Exempt(BY_DEST)),
-    ("path_mtu_lookup", Facets(&[Facet::PathMtu])),
-    ("path_mtu_seeded_by", Facets(&[Facet::PathMtu])),
+    ("path_mtus", Facets(&[Facet::PathMtu])),
     ("links", Table),
     (
         "runtime",
@@ -131,7 +130,6 @@ const NODE: &[(&str, Held)] = &[
     ("fsp", Exempt(ANCHOR)),
     ("mmp", Exempt(ANCHOR)),
     ("coords_response_rate_limiter", Exempt(BY_DEST)),
-    ("path_mtu_release_limiter", Exempt(BY_DEST)),
     ("broken_quorum", Exempt(BY_DEST)),
     ("peering", Facets(&[Facet::Reconnect])),
     ("last_parent_reeval", Exempt(PACING)),
@@ -525,6 +523,7 @@ fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_plante
 const CORE_OWNERS: &[(&str, &str)] = &[
     ("lookups", "Lookups<I>"),
     ("identity_cache", "IdentityCache"),
+    ("path_mtus", "PathMtus<I>"),
 ];
 
 /// What holds each field of a `fips-core` owner, in this module's words.

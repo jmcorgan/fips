@@ -47,6 +47,8 @@ pub enum Held {
 const BUDGET: Held =
     Held::Exempt("a rate budget that refills on its own clock; no change to a peer clears it");
 const LATCH: Held = Held::Exempt("a node-wide log latch");
+const BY_DEST: Held =
+    Held::Exempt("keyed by a destination, a link peer or not; no change to a held peer writes it");
 
 /// The owners of this crate. Its tests hold each to the rules of an owner and
 /// its fields to this list; fips-mesh's hold every effect its queue carries to
@@ -64,12 +66,7 @@ pub const OWNERS: &[Owner] = &[
                     "the requests of others, which age out; a removed peer's stay until they do",
                 ),
             ),
-            (
-                "pending",
-                Held::Exempt(
-                    "keyed by a destination, a link peer or not; no change to a held peer writes it",
-                ),
-            ),
+            ("pending", BY_DEST),
             ("backoff", Held::Facet("LookupBackoff")),
             ("forward_limiter", BUDGET),
             ("sign_limiter", BUDGET),
@@ -91,6 +88,22 @@ pub const OWNERS: &[Owner] = &[
             (
                 "learned",
                 Held::Exempt("a node-wide count of the adapter's reports"),
+            ),
+        ],
+    },
+    Owner {
+        dir: "node/path_mtus",
+        file: "mod.rs",
+        name: "PathMtus<I>",
+        effects: None,
+        fields: &[
+            ("entries", Held::Facet("PathMtu")),
+            ("keys", Held::Facet("PathMtu")),
+            ("seeded_by", Held::Facet("PathMtu")),
+            ("release_limiter", BY_DEST),
+            (
+                "attached",
+                Held::Exempt("whether there is an adapter to tell, which no peer changes"),
             ),
         ],
     },

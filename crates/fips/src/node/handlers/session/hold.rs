@@ -646,7 +646,7 @@ impl Node {
     /// destination is before discovery has returned the path MTU, so the SYN
     /// carries the IPv6-minimum ceiling even when the path is narrower. The
     /// SYN is then held until discovery and the session handshake finish, by
-    /// which time discovery's value is in `path_mtu_lookup`, which this reads
+    /// which time discovery's value is in `path_mtus`, which this reads
     /// rather than the adapter's copy. The clamp only lowers, so applying it
     /// again cannot loosen it. Returns the MSS written, or `None` when the
     /// payload is not a SYN or already fits.
@@ -657,7 +657,7 @@ impl Node {
     ) -> Option<u16> {
         let ceiling = mss_ceiling(self.transport_mtu());
         let path_limit = self
-            .path_mtu_lookup
+            .path_mtus
             .get(&peer.address())
             .map(|entry| payload_limit(entry.mtu));
         outbound::reclamp(payload, peer, self.mesh_addr(), ceiling, path_limit)

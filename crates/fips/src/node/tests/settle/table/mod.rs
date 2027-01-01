@@ -551,8 +551,10 @@ fn read(
             let addr = fips_core::identity::Ipv6Address::from_node_addr(peer);
             format!(
                 "{:?}; seeded by {:?}",
-                node.path_mtu_lookup.get(&addr),
-                node.path_mtu_seeded_by.get(&addr).map(TransportId::as_u32)
+                node.path_mtu_lookup_entry(&addr),
+                node.path_mtus
+                    .seeded_by(&addr)
+                    .map(|transport| transport.as_u32())
             )
         }
         Row::FilterSend => {
@@ -956,9 +958,8 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         }
         Row::PathMtu => {
             let addr = fips_core::identity::Ipv6Address::from_node_addr(peer);
-            node.path_mtu_lookup
-                .insert_unkeyed(addr, crate::node::path_mtu::PathMtuEntry::held(1111));
-            node.path_mtu_seeded_by.insert(addr, spare.transport);
+            node.path_mtu_lookup_insert(addr, 1111);
+            node.path_mtus.plant_seed(addr, spare.transport);
         }
         Row::FilterSend => {
             node.bloom_state.record_update_sent(*peer, 4242);

@@ -1,13 +1,12 @@
 //! Tests for the pure FSP session decision core.
 
-use crate::identity::Ipv6Address;
-use crate::proto::fsp::core::{Fsp, FspAction, push_bounded_pending, should_apply_path_mtu};
+use crate::proto::fsp::core::{Fsp, FspAction, push_bounded_pending};
 use crate::testutil::make_node_addr;
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 
-// ===== coords / MTU emit-policy =====
+// ===== coords emit-policy =====
 
 #[test]
 fn plan_coords_required_lookup_gated_on_identity() {
@@ -58,38 +57,6 @@ fn plan_path_broken_demotes_a_verified_entry_at_quorum_then_looks_it_up() {
             FspAction::InitiateLookup { dest },
         ]
     );
-}
-
-#[test]
-fn plan_path_mtu_tighten_emits_only_when_tighter() {
-    let fsp = Fsp::new();
-    let fa = Ipv6Address::from_node_addr(&make_node_addr(7));
-    // No existing, or candidate tighter → emit.
-    assert_eq!(
-        fsp.plan_path_mtu_tighten(fa, None, 1400),
-        vec![FspAction::TightenPathMtuLookup {
-            fips_addr: fa,
-            mtu: 1400
-        }]
-    );
-    assert_eq!(
-        fsp.plan_path_mtu_tighten(fa, Some(1500), 1400),
-        vec![FspAction::TightenPathMtuLookup {
-            fips_addr: fa,
-            mtu: 1400
-        }]
-    );
-    // Existing already tighter or equal → keep, emit nothing.
-    assert!(fsp.plan_path_mtu_tighten(fa, Some(1300), 1400).is_empty());
-    assert!(fsp.plan_path_mtu_tighten(fa, Some(1400), 1400).is_empty());
-}
-
-#[test]
-fn should_apply_path_mtu_keeps_tighter() {
-    assert!(should_apply_path_mtu(None, 1400)); // no existing → apply
-    assert!(should_apply_path_mtu(Some(1500), 1400)); // candidate tighter → apply
-    assert!(!should_apply_path_mtu(Some(1300), 1400)); // existing tighter → keep
-    assert!(!should_apply_path_mtu(Some(1400), 1400)); // equal → keep
 }
 
 #[test]

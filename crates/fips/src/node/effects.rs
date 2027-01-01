@@ -11,6 +11,7 @@ use super::work::{Effect, Plain, Shell, Work};
 use crate::proto::lookup;
 use crate::time::HostInstant;
 use fips_core::node::identities::KeyNews;
+use fips_core::node::path_mtus::Publish;
 
 /// What the lookups ask the node to do, on the host's clock.
 pub(in crate::node) type LookupEffect = lookup::LookupEffect<HostInstant>;
@@ -49,6 +50,7 @@ pub(in crate::node) enum Answer {
 const _: () = {
     const fn plain<T: Plain>() {}
     plain::<KeyNews>();
+    plain::<Publish>();
 };
 
 impl Effect for NodeEffect {

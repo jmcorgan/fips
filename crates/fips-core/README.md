@@ -44,6 +44,8 @@ a user of the `fips` library names as `fips_core::...` or
   counters the host keeps, which fips-mesh implements on its registry;
 - the identity cache (`node::identities`), the keys the node can name its
   destinations by and what the IPv6 adapter is told of them;
+- the path MTU of each destination (`node::path_mtus`), generic over the
+  instant type: which of the values the node learns stays, and when it goes;
 - the rate limiters (`node::rate_limit`) and the stats history
   (`node::stats_history`), generic over `time::Clock`, with crate-private
   aliases over fips-mesh's `HostClock` in its `node::rate_limit` and
@@ -399,8 +401,8 @@ in any release:
   parts of `proto::lookup`, `proto::mmp` and `proto::path` other than
   the `PATH_` constants the docs show, the FMP and FSP lifecycle cores,
   the spanning tree's state and `proto::bloom::BloomState`), the
-  node's identity cache, rate limiters and statistics history (`node`), the
-  per-address limiter (`proto::rate_limit`), `utils::bound_log`,
+  node's identity cache, path MTUs, rate limiters and statistics history
+  (`node`), the per-address limiter (`proto::rate_limit`), `utils::bound_log`,
   `utils::counts`, `utils::hash`, `utils::onlink`, `utils::punch` and
   `utils::routable`, and single items elsewhere, such as the Noise
   session's worker hand-outs. `#[doc(hidden)]` is a convention: the

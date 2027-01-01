@@ -5,13 +5,14 @@ use crate::node::Node;
 use crate::node::handlers::mmp::format_throughput;
 use crate::node::reject::{RejectReason, SessionReject};
 use crate::node::session::SessionEntry;
-use crate::proto::fsp::{FspAction, SessionMessageType};
+use crate::proto::fsp::SessionMessageType;
 use crate::proto::mmp::{
     BackoffUpdate, MAX_SESSION_REPORT_INTERVAL_MS, MIN_SESSION_REPORT_INTERVAL_MS, MmpAction,
     MmpSessionState, PathMtuNotification, ReceiverReport, SendResult, SessionReceiverReport,
     SessionReportKind, SessionReportSnapshot, SessionSenderReport,
 };
 use fips_core::identity::NodeAddr;
+use fips_core::node::path_mtus::Write;
 use fips_core::proto::rekey::EpochTag;
 
 impl Node {
@@ -417,46 +418,24 @@ impl Node {
         // time value until a reactive MtuExceeded happens to fire. Keep the
         // tighter of existing-or-new — never loosen the clamp.
         let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(src_addr);
-        // Read existing, decide, and apply the write in one step on the
-        // receive loop, so the keep-tighter update stays atomic.
-        let prior = self.path_mtu_lookup.get(&fips_addr).copied();
-        let actions = self
-            .fsp
-            .plan_path_mtu_tighten(fips_addr, prior.map(|e| e.mtu), new_mtu);
-        if actions.is_empty() {
-            debug!(
+        let (write, news) = self.path_mtus.tighten(fips_addr, peer_key, new_mtu);
+        self.runtime.adapter.tell(news);
+        match write {
+            Write::Kept { existing } => debug!(
                 dest = %peer_name,
                 fips_addr = %fips_addr,
                 new_mtu,
-                existing = prior.map(|e| e.mtu).unwrap_or(new_mtu),
+                existing,
                 "PathMtuNotification: keeping tighter existing path_mtu_lookup value"
-            );
-        }
-        for action in actions {
-            if let FspAction::TightenPathMtuLookup { fips_addr, mtu } = action {
-                // Held, not expiring. This value arrives inside a
-                // session, and a session's teardown or a PathBroken
-                // naming it already releases the entry. A deadline here
-                // would instead recreate the gap this mirror exists to
-                // close: a peer repeating an identical value on a stable
-                // path takes the unchanged early-return above and never
-                // rewrites the entry, so an expiring one would vanish
-                // and stay gone.
-                let held = crate::node::path_mtu::PathMtuEntry::held(mtu);
-                debug_assert!(peer_key.is_some(), "a session path MTU with no peer key");
-                match peer_key {
-                    Some(key) => self.path_mtu_lookup.insert(fips_addr, key, held),
-                    None => self.path_mtu_lookup.insert_unkeyed(fips_addr, held),
-                };
-                debug!(
-                    dest = %peer_name,
-                    fips_addr = %fips_addr,
-                    new_mtu,
-                    prior = ?prior,
-                    map_len = self.path_mtu_lookup.len(),
-                    "PathMtuNotification: tightened path_mtu_lookup"
-                );
-            }
+            ),
+            Write::Wrote { prior, len } => debug!(
+                dest = %peer_name,
+                fips_addr = %fips_addr,
+                new_mtu,
+                prior = ?prior,
+                map_len = len,
+                "PathMtuNotification: tightened path_mtu_lookup"
+            ),
         }
     }
 }

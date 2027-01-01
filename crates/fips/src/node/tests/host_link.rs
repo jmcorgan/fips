@@ -49,7 +49,7 @@ fn replica(node: &mut Node) -> HashMap<fips_core::identity::Ipv6Address, u16> {
 
 /// The node's own map in the terms the adapter holds it.
 fn published(node: &Node) -> HashMap<fips_core::identity::Ipv6Address, u16> {
-    node.path_mtu_lookup
+    node.path_mtus
         .iter()
         .map(|(addr, e)| (*addr, payload_limit(e.mtu)))
         .collect()
@@ -131,8 +131,11 @@ async fn the_attach_replays_every_entry_before_the_adapter_reads_any() {
     let mut node = tun_node();
     let keys: Vec<PeerKey> = (0..3).map(|_| any_key()).collect();
     for (i, key) in keys.iter().enumerate() {
-        node.path_mtu_lookup
-            .insert(key.address(), *key, PathMtuEntry::held(1200 + i as u16));
+        node.plant_path_mtu(
+            key.address(),
+            Some(*key),
+            PathMtuEntry::held(1200 + i as u16),
+        );
     }
     node.attach_host();
     // Nothing applied after the attach returned: the replay is in place
@@ -157,12 +160,11 @@ async fn a_second_attach_drops_what_changed_while_detached() {
     let mut node = tun_node();
     let (kept, gone) = (any_key(), any_key());
     for key in [kept, gone] {
-        node.path_mtu_lookup
-            .insert(key.address(), key, PathMtuEntry::held(1300));
+        node.plant_path_mtu(key.address(), Some(key), PathMtuEntry::held(1300));
     }
     node.attach_host();
     node.detach_host().await;
-    node.path_mtu_lookup.remove(&gone.address());
+    let _ = node.path_mtus.release(&gone.address());
     node.attach_host();
     assert_replica(&mut node, &gone.address(), false, "a second attach");
     assert!(replica(&mut node).contains_key(&kept.address()));
@@ -174,8 +176,7 @@ async fn an_adapter_without_the_tun_asks_for_no_path_feed() {
     config.tun.enabled = false;
     let mut node = make_node_with(config);
     let key = any_key();
-    node.path_mtu_lookup
-        .insert(key.address(), key, PathMtuEntry::held(1300));
+    node.plant_path_mtu(key.address(), Some(key), PathMtuEntry::held(1300));
     node.attach_host();
     assert!(replica(&mut node).is_empty());
 }
@@ -224,8 +225,7 @@ async fn the_adapter_copy_follows_the_expiry_pass_and_its_re_seed() {
 
     // A remote-learned entry for a destination with no link: expires.
     let far = any_key();
-    node.path_mtu_lookup
-        .insert(far.address(), far, PathMtuEntry::learned(1300, now));
+    node.plant_path_mtu(far.address(), Some(far), PathMtuEntry::learned(1300, now));
     // A remote-learned entry on top of a linked peer's seed: expires, and
     // the seed comes back.
     let identity = make_peer_identity();
@@ -236,8 +236,7 @@ async fn the_adapter_copy_follows_the_expiry_pass_and_its_re_seed() {
     let mut peer = crate::peer::ActivePeer::new(identity, LinkId::new(1), 0);
     peer.set_current_addr(tid, transport_addr);
     node.peers.raw().insert(peer_addr, peer);
-    node.path_mtu_lookup
-        .insert(near.address(), near, PathMtuEntry::learned(1280, now));
+    node.plant_path_mtu(near.address(), Some(near), PathMtuEntry::learned(1280, now));
     assert_replica(
         &mut node,
         &far.address(),
@@ -387,10 +386,9 @@ async fn a_restart_applies_nothing_the_previous_start_left_queued_on_its_link() 
     let gone = any_key();
     node.attach_host();
     node.runtime.adapter.ipv6tun_mut().run_link();
-    node.path_mtu_lookup
-        .insert(gone.address(), gone, PathMtuEntry::held(1300));
+    node.plant_path_mtu(gone.address(), Some(gone), PathMtuEntry::held(1300));
     node.detach_host().await;
-    node.path_mtu_lookup.remove(&gone.address());
+    let _ = node.path_mtus.release(&gone.address());
     node.attach_host();
     // Give a task left over from the first start every chance to run.
     for _ in 0..4 {
@@ -403,8 +401,7 @@ async fn a_restart_applies_nothing_the_previous_start_left_queued_on_its_link() 
 async fn an_unkeyed_entry_over_a_keyed_one_releases_it_in_the_adapter_copy() {
     let mut node = attached_node();
     let key = any_key();
-    node.path_mtu_lookup
-        .insert(key.address(), key, PathMtuEntry::held(1300));
+    node.plant_path_mtu(key.address(), Some(key), PathMtuEntry::held(1300));
     node.path_mtu_lookup_insert(key.address(), 1200);
     assert!(!replica(&mut node).contains_key(&key.address()));
 }
@@ -415,8 +412,7 @@ async fn an_unkeyed_entry_over_a_keyed_one_releases_it_in_the_adapter_copy() {
 fn a_path_mtu_entry_under_another_peers_key_is_refused() {
     let mut node = tun_node();
     let (addr, other) = (any_key().address(), any_key());
-    node.path_mtu_lookup
-        .insert(addr, other, PathMtuEntry::held(1300));
+    node.plant_path_mtu(addr, Some(other), PathMtuEntry::held(1300));
 }
 
 #[cfg(target_os = "linux")]
@@ -608,15 +604,13 @@ async fn the_adapter_hears_the_replay_and_then_each_change_in_the_order_it_happe
     let [first, second] = [0; 2].map(|_| Identity::generate());
     let [one, two] = [&first, &second].map(|id| PeerKey::from_xonly(&id.pubkey()));
     node.register_identity(*first.node_addr(), first.pubkey_full());
-    node.path_mtu_lookup
-        .insert(one.address(), one, PathMtuEntry::held(1200));
+    node.plant_path_mtu(one.address(), Some(one), PathMtuEntry::held(1200));
 
     node.attach_host();
     // The cache holds one key: a later one takes its place.
     crate::time::step_wall(5);
     node.register_identity(*second.node_addr(), second.pubkey_full());
-    node.path_mtu_lookup
-        .insert(two.address(), two, PathMtuEntry::held(1100));
+    node.plant_path_mtu(two.address(), Some(two), PathMtuEntry::held(1100));
     node.path_mtu_lookup_release(first.node_addr());
     node.sweep_identities();
     node.runtime.adapter.ipv6tun_mut().settle();

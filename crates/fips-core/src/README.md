@@ -28,8 +28,9 @@ changing anything here.
 - `identity/`: node and peer identity types and their encodings. Its own
   README describes it.
 - `node/`: node-level bookkeeping that is not a protocol layer: the
-  identity cache, the handshake and session-setup rate limiters, and the
-  stats history. Its own README describes it.
+  identity cache, the path MTU of each destination, the handshake and
+  session-setup rate limiters, and the stats history. Its own README
+  describes it.
 - `noise/`: the Noise handshakes, the transport sessions, the replay
   window, the cipher state and the AEAD under it, and the fixed sizes of
   the handshake messages. Its own README describes it.

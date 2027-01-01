@@ -8,18 +8,7 @@ use crate::proto::fsp::quorum::QuorumVerdict;
 use crate::proto::probe::LookupOutcomeKind;
 use crate::proto::routing::{CoordsRequired, MtuExceeded, PathBroken};
 use fips_core::identity::NodeAddr;
-
-/// Minimum interval between path-MTU releases driven by `PathBroken` for one
-/// destination.
-///
-/// `PathBroken` is unauthenticated, so a release is a remote party's claim
-/// that the path a tightened MTU described is gone. Without an interval the
-/// claim can be repeated at line rate, discarding a genuinely learned
-/// bottleneck as fast as it is relearned. Raising it defers a legitimate
-/// release after a second real break, which costs throughput on the new path
-/// but never a blackhole, since the deferred value is the tighter one.
-pub(in crate::node) const PATH_MTU_RELEASE_MIN_INTERVAL: std::time::Duration =
-    std::time::Duration::from_millis(1000);
+use fips_core::node::path_mtus::Write;
 
 /// Outcome of the routing-signal admission test.
 ///
@@ -293,7 +282,6 @@ impl Node {
                     self.cache_session_identity(&dest);
                     self.maybe_initiate_lookup(&dest).await;
                 }
-                _ => {}
             }
         }
         if let QuorumVerdict::Below { distinct } = quorum
@@ -315,8 +303,8 @@ impl Node {
         // with it, which describes the same path; clear it with the map so
         // the two do not disagree.
         if self
-            .path_mtu_release_limiter
-            .should_send(&msg.dest_addr, Self::route_now())
+            .path_mtus
+            .admits_release(&msg.dest_addr, Self::route_now())
         {
             self.path_mtu_lookup_release(&msg.dest_addr);
             self.coord_cache.clear_path_mtu(&msg.dest_addr);
@@ -439,7 +427,7 @@ impl Node {
         };
 
         // The premise: this signal carries no end-to-end authentication, so
-        // the body's `dest_addr` is attacker-chosen, and the `path_mtu_lookup`
+        // the body's `dest_addr` is attacker-chosen, and the path MTU
         // write further down needs no session, no peer relationship and no
         // prior state to reach. This gate is about WHICH address may be
         // written; the floor guard below is about WHAT value may be written.
@@ -573,44 +561,24 @@ impl Node {
             .get(&msg.dest_addr)
             .and_then(|e| e.key())
             .map(|k| crate::ipv6tun::link::PeerKey::from_xonly(&k));
-        // Read existing, decide, and apply the write in one step on the
-        // receive loop, so the keep-tighter update stays atomic.
-        let prior = self.path_mtu_lookup.get(&fips_addr).copied();
-        let actions = self
-            .fsp
-            .plan_path_mtu_tighten(fips_addr, prior.map(|e| e.mtu), msg.mtu);
-        if actions.is_empty() {
-            debug!(
+        let (write, news) = self.path_mtus.tighten(fips_addr, peer_key, msg.mtu);
+        self.runtime.adapter.tell(news);
+        match write {
+            Write::Kept { existing } => debug!(
                 dest = %peer_name,
                 fips_addr = %fips_addr,
                 bottleneck_mtu = msg.mtu,
-                existing = prior.map(|e| e.mtu).unwrap_or(msg.mtu),
+                existing,
                 "Reactive MtuExceeded: keeping tighter existing path_mtu_lookup value"
-            );
-        }
-        for action in actions {
-            if let FspAction::TightenPathMtuLookup { fips_addr, mtu } = action {
-                // Held, not expiring. The admission gate above requires
-                // a session for the named destination, and that
-                // session's teardown releases this entry. Nothing
-                // re-sends the signal once traffic is sized to fit, so a
-                // deadline would drop a genuine persistent bottleneck
-                // and start the next flow at the conservative ceiling.
-                let held = crate::node::path_mtu::PathMtuEntry::held(mtu);
-                debug_assert!(peer_key.is_some(), "a session path MTU with no peer key");
-                match peer_key {
-                    Some(key) => self.path_mtu_lookup.insert(fips_addr, key, held),
-                    None => self.path_mtu_lookup.insert_unkeyed(fips_addr, held),
-                };
-                debug!(
-                    dest = %peer_name,
-                    fips_addr = %fips_addr,
-                    bottleneck_mtu = msg.mtu,
-                    prior = ?prior,
-                    map_len = self.path_mtu_lookup.len(),
-                    "Reactive MtuExceeded: tightened path_mtu_lookup"
-                );
-            }
+            ),
+            Write::Wrote { prior, len } => debug!(
+                dest = %peer_name,
+                fips_addr = %fips_addr,
+                bottleneck_mtu = msg.mtu,
+                prior = ?prior,
+                map_len = len,
+                "Reactive MtuExceeded: tightened path_mtu_lookup"
+            ),
         }
     }
 }

@@ -4,8 +4,8 @@
 //! node answers in line: who it is, the payload limit it last published, the
 //! replay of every per-peer limit and every routable key the adapter asked
 //! for, and the end of the replay. From then on the node pushes the
-//! node-wide limit whenever it moves, each per-peer change as the path MTU
-//! map makes it, and each key as the identity cache learns or forgets it.
+//! node-wide limit whenever it moves, and what the path MTUs and the identity
+//! cache say of each change to them, as it is made.
 //! The link ends at the teardown step that drops the packet channels.
 //!
 //! Up the link come the adapter's datagrams, each the host's packet with its
@@ -201,7 +201,9 @@ impl Node {
         if feeds.path_mtu {
             ordered!(
                 Mark::Part("path MTU feed"),
-                self.path_mtu_lookup.attach(host_link.clone())
+                for news in self.path_mtus.attach() {
+                    host_link.send(news.into());
+                }
             );
         }
         if feeds.identity {
@@ -237,7 +239,7 @@ impl Node {
     }
 
     /// End the link and wait for the adapter to apply what was still queued
-    /// on it: its receiver closes once both senders go.
+    /// on it: its receiver closes once the sender goes.
     pub(in crate::node) async fn detach_host(&mut self) {
         mark!(Mark::Detach {
             packets_gone: self.runtime.inlets.packets_gone(),
@@ -250,10 +252,7 @@ impl Node {
             Mark::Part("identity feed ended"),
             self.identity_cache.detach()
         );
-        ordered!(
-            Mark::Part("path MTU feed ended"),
-            self.path_mtu_lookup.detach()
-        );
+        ordered!(Mark::Part("path MTU feed ended"), self.path_mtus.detach());
         ordered!(
             Mark::Part("adapter detached"),
             self.runtime.adapter.ipv6tun_mut().detached().await

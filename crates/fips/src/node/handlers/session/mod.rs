@@ -44,7 +44,6 @@ mod signals;
 mod tests;
 
 pub(in crate::node) use hold::{HeldStamp, HeldTun, RoutingHold};
-pub(in crate::node) use signals::PATH_MTU_RELEASE_MIN_INTERVAL;
 
 use crate::node::Node;
 use crate::node::session::{SessionClock, SessionInstant, session_params};

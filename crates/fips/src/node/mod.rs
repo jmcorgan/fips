@@ -106,6 +106,7 @@ use crate::{Config, ConfigError, Identity};
 use fips_core::cache::{Funding, Placed};
 use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
 use fips_core::node::identities::IdentityCache;
+use fips_core::node::path_mtus::PathMtus;
 use fips_core::proto::stp::TreeCoordinate;
 use fips_core::time::Clock as _;
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
@@ -484,28 +485,11 @@ pub struct Node {
     // === Routing ===
     /// Address -> coordinates cache (from session setup and discovery).
     coord_cache: CoordCache,
-    /// Per-destination path MTU lookup, keyed by Ipv6Address (mirrors
-    /// `coord_cache.entries[*].path_mtu`). Every change is published to the
-    /// IPv6 adapter, whose SYN/SYN-ACK clamp uses the smaller of the
-    /// local-egress floor and the learned per-destination path MTU.
-    path_mtu_lookup: crate::node::path_mtu::PathMtuMap,
-    /// Which transport last supplied a *link seed* into `path_mtu_lookup`,
-    /// per destination.
-    ///
-    /// A `PathMtuEntry` is released when the link that seeded it goes away,
-    /// but two links to one peer can be up at the same time — a phone on both
-    /// BLE and Wi-Fi Aware, say. Then nothing releases the first entry and a
-    /// wider seed from the second transport is refused by the never-loosen
-    /// rule forever. Recording the seeding transport is what distinguishes a
-    /// value that still describes the current path from one that describes a
-    /// path the peer has left. Absent for destinations reached over multiple
-    /// hops: those are never link-seeded, so never-loosen applies unchanged.
-    ///
-    /// An entry lives exactly as long as the `path_mtu_lookup` entry it
-    /// describes: `path_mtu_lookup_release` drops both together, and peer
-    /// removal is one of its callers, so a peer that never comes back leaves
-    /// nothing behind.
-    path_mtu_seeded_by: HashMap<fips_core::identity::Ipv6Address, TransportId>,
+    /// The path MTU of each destination, which link seeded it, and the pace
+    /// of its releases. Every change is told to the IPv6 adapter, whose
+    /// SYN/SYN-ACK clamp uses the smaller of the local-egress floor and the
+    /// path MTU of the destination.
+    path_mtus: PathMtus<crate::time::HostInstant>,
 
     // === Links ===
     /// Active links, with the reverse lookup from (transport_id, remote_addr)
@@ -691,12 +675,6 @@ pub struct Node {
     mmp: Mmp,
     /// Rate limiter for source-side CoordsRequired/PathBroken responses.
     coords_response_rate_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
-    /// Rate limiter for PathBroken-driven path-MTU releases, per destination.
-    /// Deliberately its own instance rather than a share of
-    /// `coords_response_rate_limiter`: a budget another signal can spend is
-    /// not a bound on this one, and one PathBroken drives both responses, so
-    /// a shared limiter would let the coord-warmup arm pay for the release.
-    path_mtu_release_limiter: RoutingErrorRateLimiter<crate::time::HostInstant>,
     /// Distinct links that recently delivered a PathBroken naming a
     /// destination whose coordinates a lookup verified. A verified entry is
     /// demoted only when this reaches its quorum; any number of reports over
@@ -984,9 +962,6 @@ impl Node {
             coords_response_rate_limiter: RoutingErrorRateLimiter::with_interval_ms(
                 coords_response_interval_ms,
             ),
-            path_mtu_release_limiter: RoutingErrorRateLimiter::with_interval_ms(
-                handlers::session::PATH_MTU_RELEASE_MIN_INTERVAL.as_millis() as u64,
-            ),
             broken_quorum: LinkQuorum::new(),
             probes: probes::Probes::new(),
             lookups,
@@ -997,8 +972,7 @@ impl Node {
             last_mesh_size_log: None,
             seq_origin: bloom::new_seq_origin(),
             names,
-            path_mtu_lookup: Default::default(),
-            path_mtu_seeded_by: HashMap::new(),
+            path_mtus: PathMtus::new(),
             #[cfg(unix)]
             decrypt_registered_sessions: std::collections::HashSet::new(),
             open_buf: Vec::new(),
@@ -3595,16 +3569,16 @@ impl Node {
         &self,
         fips_addr: &fips_core::identity::Ipv6Address,
     ) -> Option<u16> {
-        self.path_mtu_lookup.get(fips_addr).map(|e| e.mtu)
+        self.path_mtus.get(fips_addr).map(|e| e.mtu)
     }
 
-    /// Read the whole path_mtu_lookup entry, including how it is released.
+    /// Read the whole path MTU entry, including how it is released.
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_entry(
         &self,
         fips_addr: &fips_core::identity::Ipv6Address,
     ) -> Option<crate::node::path_mtu::PathMtuEntry> {
-        self.path_mtu_lookup.get(fips_addr).copied()
+        self.path_mtus.get(fips_addr).copied()
     }
 
     /// The per-peer limits the IPv6 adapter would hold for this node's map,
@@ -3613,14 +3587,27 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn test_replica(&self) -> crate::ipv6tun::core::PathMtuReplica {
         let limits = self
-            .path_mtu_lookup
+            .path_mtus
             .iter()
             .map(|(addr, e)| (*addr, crate::node::path_mtu::payload_limit(e.mtu)))
             .collect();
         std::sync::Arc::new(std::sync::RwLock::new(limits))
     }
 
-    /// Write a path_mtu_lookup entry directly (for tests that pre-seed the map).
+    /// Store a path MTU `entry` whatever is there, under the key `key` of the
+    /// destination's peer if a test has one, and tell the adapter of it.
+    #[cfg(test)]
+    pub(crate) fn plant_path_mtu(
+        &mut self,
+        addr: fips_core::identity::Ipv6Address,
+        key: Option<crate::ipv6tun::link::PeerKey>,
+        entry: crate::node::path_mtu::PathMtuEntry,
+    ) {
+        let news = self.path_mtus.insert(addr, key, entry);
+        self.runtime.adapter.tell(news);
+    }
+
+    /// Write a path MTU entry directly (for tests that pre-seed the map).
     ///
     /// Writes a held entry, which is what a locally derived seed or a
     /// session-carried value stores, so pre-seeding does not put a test at
@@ -3632,11 +3619,11 @@ impl Node {
         fips_addr: fips_core::identity::Ipv6Address,
         mtu: u16,
     ) {
-        self.path_mtu_lookup
-            .insert_unkeyed(fips_addr, crate::node::path_mtu::PathMtuEntry::held(mtu));
+        let entry = crate::node::path_mtu::PathMtuEntry::held(mtu);
+        self.plant_path_mtu(fips_addr, None, entry);
     }
 
-    /// Write an expiring path_mtu_lookup entry directly, as the discovery
+    /// Write an expiring path MTU entry directly, as the discovery
     /// `LookupResponse` carrier does (for tests that drive the expiry pass).
     #[cfg(test)]
     pub(crate) fn path_mtu_lookup_learn(
@@ -3645,72 +3632,8 @@ impl Node {
         mtu: u16,
         at: crate::time::HostInstant,
     ) {
-        self.path_mtu_lookup.insert_unkeyed(
-            fips_addr,
-            crate::node::path_mtu::PathMtuEntry::learned(mtu, at),
-        );
-    }
-
-    /// Drop the remote-learned path MTU for a destination whose path is no
-    /// longer valid, then restore what is known locally.
-    ///
-    /// Entries in `path_mtu_lookup` come from two sources: values a remote
-    /// party supplied (discovery responses, `MtuExceeded`, path MTU
-    /// notifications) and the link MTU this node reads from its own transport
-    /// configuration for a directly connected peer. When the path is declared
-    /// broken or the session goes away, the remote-supplied value describes a
-    /// path that no longer exists and must not outlive it, but the locally
-    /// derived one is still true. Removing the entry and then re-running the
-    /// link-peer seed keeps the second while discarding the first; a plain
-    /// removal would silently drop a direct peer back to the conservative
-    /// ceiling until its link re-handshakes.
-    ///
-    /// Three stores describe the same dead path, so this releases all of
-    /// them: the `Ipv6Address`-keyed map the TCP MSS clamp reads, the record
-    /// of which transport last link-seeded that map, and the session's own
-    /// source-side path MTU estimate.
-    fn path_mtu_lookup_release(&mut self, addr: &NodeAddr) {
-        // The evidence that corroborates a reactive MtuExceeded described the
-        // path being released, so it does not vouch for whatever replaces it.
-        if let Some(entry) = self.sessions.get_mut(addr) {
-            entry.clear_sent_wire_len();
-        }
-
-        // The session's own source-side estimate described the same dead path,
-        // and the increase ladder is the only thing that would ever raise it
-        // again. Reset it here so the two halves of "this path is gone" stay
-        // together. Every caller but the PathBroken route removes the session
-        // before calling this, so this arm is reached only from that route,
-        // where the session survives the event.
-        //
-        // It runs first so the `&mut self.sessions` borrow ends before the
-        // shared `self.peers` borrow the reseed below takes.
-        if let Some(entry) = self.sessions.get_mut(addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            mmp.path_mtu.reset_source_mtu();
-        }
-
-        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(addr);
-        if self.path_mtu_lookup.remove(&fips_addr).is_some() {
-            tracing::debug!(
-                dest = %self.peer_display_name(addr),
-                fips_addr = %fips_addr,
-                "Released path_mtu_lookup entry for an invalidated path"
-            );
-        }
-        // The seeding record describes the path just released, so it goes with
-        // it, before the reseed below, so a peer whose link is still up writes
-        // its transport straight back in.
-        self.path_mtu_seeded_by.remove(&fips_addr);
-
-        if let Some(peer) = self.peers.get(addr)
-            && let Some(transport_id) = peer.transport_id()
-            && let Some(transport_addr) = peer.current_addr().cloned()
-        {
-            let key = crate::ipv6tun::link::PeerKey::from_xonly(&peer.pubkey());
-            self.seed_path_mtu_for_link_peer(addr, key, transport_id, &transport_addr);
-        }
+        let entry = crate::node::path_mtu::PathMtuEntry::learned(mtu, at);
+        self.plant_path_mtu(fips_addr, None, entry);
     }
 
     /// Number of end-to-end sessions.

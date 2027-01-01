@@ -2,10 +2,10 @@
 
 The FIPS Session Protocol: end-to-end sessions between two nodes over
 any number of hops. This module holds the session wire codec, the
-stateless coordinate and path-MTU decisions and the transforms applied to
-session data, and in `rekey/` the session's profile of the shared rekey
-machine. The fips-mesh crate's `node::session` keeps the session table, and
-each session's first handshake and keys live in a rekey machine on that
+stateless coordinate decisions and the transforms applied to session
+data, and in `rekey/` the session's profile of the shared rekey machine.
+The fips-mesh crate's `node::session` keeps the session table, and each
+session's first handshake and keys live in a rekey machine on that
 profile; outside `rekey/` this module has no cryptography.
 
 ## Files
@@ -17,12 +17,12 @@ profile; outside `rekey/` this module has no cryptography.
   crate's semver promise. `wire` and its re-exports, `SessionFlags`
   among them, are documented.
 - `core.rs`: `Fsp`, the stateless anchor, and `FspAction`: the
-  coordinate and path-MTU reactions, and the MTU clamp and bounded queue
-  transforms. Marking a delivered IPv6 packet Congestion Experienced is the
-  IPv6 adapter's, in fips-mesh's `ipv6tun::inbound`. The first
-  handshake, with its resends and the decision between crossing
-  handshakes, and every rekey, with its handshake messages, cutovers and
-  drains, are the rekey machine's.
+  coordinate reactions and the bounded queue transform. The path MTU of a
+  destination is `node::path_mtus`'s. Marking a delivered IPv6 packet
+  Congestion Experienced is the IPv6 adapter's, in fips-mesh's
+  `ipv6tun::inbound`. The first handshake, with its resends and the
+  decision between crossing handshakes, and every rekey, with its handshake
+  messages, cutovers and drains, are the rekey machine's.
 - `quorum.rs`: `LinkQuorum<I>`, the distinct-link count that must report
   a broken path before verified coordinates are demoted, inside a window
   measured on instants of the caller's monotonic clock (the same instant

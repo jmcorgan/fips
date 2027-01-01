@@ -6,6 +6,7 @@
 //! DNS responder are called from `../lifecycle/mod.rs`.
 
 use fips_core::node::identities::KeyNews;
+use fips_core::node::path_mtus::Publish;
 use tokio::sync::mpsc;
 
 use super::{Kept, or_idle};
@@ -37,8 +38,8 @@ pub(in crate::node) struct Adapter {
     /// payload limit, and the TCP MSS ceiling it last logged.
     ///
     /// It answers half of a question whose other half is the node's
-    /// `path_mtu_lookup`: that map supplies the per-destination limit, this
-    /// the local-egress one, and the adapter's clamp takes the smaller.
+    /// `path_mtus`: those supply the per-destination limit, this the
+    /// local-egress one, and the adapter's clamp takes the smaller.
     mtu: NodeMtuFeed,
 }
 
@@ -59,6 +60,19 @@ impl From<KeyNews> for FromMesh {
         match news {
             KeyNews::Known(peer) => Self::KnownKey { peer },
             KeyNews::Forgotten { key: peer, learned } => Self::ForgotKey { peer, learned },
+        }
+    }
+}
+
+impl From<Publish> for FromMesh {
+    fn from(news: Publish) -> Self {
+        let Publish {
+            peer,
+            payload_limit,
+        } = news;
+        Self::PathMtu {
+            peer,
+            payload_limit,
         }
     }
 }
@@ -100,9 +114,8 @@ impl Adapter {
         self.learned_rx = Some(learned);
     }
 
-    /// Drop the node's ends of the link held here, the sender first. The
-    /// path MTU map holds a clone of the sender, and the adapter sees the link
-    /// end when that has gone too.
+    /// Drop the node's ends of the link, the sender first. It is the only one,
+    /// so the adapter then sees the link end.
     pub(in crate::node) fn unlink(&mut self) {
         self.host_link = None;
         self.datagram_rx = None;

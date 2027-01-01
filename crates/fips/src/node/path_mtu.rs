@@ -1,169 +1,30 @@
-//! Per-destination path MTU state, published to the IPv6 adapter.
+//! The node's side of its per-destination path MTUs, and the size a direct link
+//! carries.
 //!
-//! Every writer, the release paths and the expiry pass live in the node.
-//! The map records, beside each entry, the key of the peer it describes, and
-//! every change to it is pushed to the adapter while one is attached, so the
-//! adapter's copy follows the map without reading it.
+//! `PathMtus` in the core (`fips_core::node::path_mtus`) holds the path MTU of
+//! each destination, and decides which value stays and what the IPv6 adapter is
+//! to be told. The methods here give it the seed of a direct link and the
+//! releases, tell the adapter what it returns at once, and log what became of
+//! each. An answered lookup and a session's own signals reach it from their
+//! handlers, and the expiry from the tick.
 //!
-//! The size a direct link carries is worked out here too: what one of its
-//! paths takes, the value a direct peer's entry is seeded with, and the
-//! lowering of the sessions routed over the link when its path narrows.
+//! The size a direct link carries is worked out here: what one of its paths
+//! takes, the value a direct peer's entry is seeded with, and the lowering of
+//! the sessions routed over the link when its path narrows.
 
-use crate::ipv6tun::link::{FromMesh, HostLink, PeerKey};
+use crate::ipv6tun::link::PeerKey;
 use crate::node::Node;
 use crate::node::runtime::Transports;
 use crate::node::settle::PeerMap;
 pub(crate) use crate::proto::framing::payload_limit;
 use fips_core::identity::{Ipv6Address, NodeAddr};
+use fips_core::node::path_mtus::Write;
 use fips_core::transport::{TransportAddr, TransportId};
-use std::collections::HashMap;
-use std::collections::hash_map::Iter;
 use tracing::{debug, warn};
 
-/// One `path_mtu_lookup` entry: the MTU the TCP MSS clamp reads, plus how
-/// the entry is released.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PathMtuEntry {
-    /// Path MTU in bytes.
-    pub mtu: u16,
-    /// The instant, on the route clock (`Node::route_now`), at which a
-    /// discovery `LookupResponse` supplied this value, or `None` for an
-    /// entry that some event releases instead of a timer.
-    ///
-    /// The discovery carrier is the one with no release path: it writes an
-    /// entry for a destination this node may never open a session with, and
-    /// every caller of `path_mtu_lookup_release` fires on session or peer
-    /// state.
-    /// A link MTU this node derived from its own transport, and a value
-    /// learned inside a session, are both released by an event that says the
-    /// thing they describe is gone, so they carry no deadline.
-    pub learned: Option<crate::time::HostInstant>,
-}
-
-impl PathMtuEntry {
-    /// An entry released by an event rather than a timer: a locally derived
-    /// link MTU, or a value learned inside a session.
-    pub fn held(mtu: u16) -> Self {
-        Self { mtu, learned: None }
-    }
-
-    /// A remote party's claim stored at `at` for a destination with no
-    /// other release path. Expires.
-    pub fn learned(mtu: u16, at: crate::time::HostInstant) -> Self {
-        Self {
-            mtu,
-            learned: Some(at),
-        }
-    }
-}
-
-/// The per-destination path MTU map, keyed by [`Ipv6Address`] (the IPv6
-/// form of a peer's node address).
-///
-/// Every insert and every removal goes through here. An insert normally
-/// names the peer's key, and while an adapter is attached each change to a
-/// keyed entry reaches it as a [`FromMesh::PathMtu`] in the order the map
-/// saw it. An entry stored without a key (`insert_unkeyed`) is never
-/// published.
-#[derive(Default)]
-pub(crate) struct PathMtuMap {
-    /// The entries themselves.
-    entries: HashMap<Ipv6Address, PathMtuEntry>,
-    /// The key of the peer each entry describes.
-    keys: HashMap<Ipv6Address, PeerKey>,
-    /// Where changes go while the adapter wants the path MTU feed.
-    feed: Option<HostLink>,
-}
-
-impl PathMtuMap {
-    /// The entry for `addr`.
-    pub(crate) fn get(&self, addr: &Ipv6Address) -> Option<&PathMtuEntry> {
-        self.entries.get(addr)
-    }
-
-    /// How many entries the map holds.
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Every entry.
-    pub(crate) fn iter(&self) -> Iter<'_, Ipv6Address, PathMtuEntry> {
-        self.entries.iter()
-    }
-
-    /// Store `entry` for `addr`, the address of the peer whose key is `key`,
-    /// and publish it. Returns the entry it replaced.
-    pub(crate) fn insert(
-        &mut self,
-        addr: Ipv6Address,
-        key: PeerKey,
-        entry: PathMtuEntry,
-    ) -> Option<PathMtuEntry> {
-        debug_assert_eq!(
-            key.address(),
-            addr,
-            "a path MTU entry under another peer's key"
-        );
-        self.keys.insert(addr, key);
-        self.publish(key, Some(entry));
-        self.entries.insert(addr, entry)
-    }
-
-    /// Store `entry` for `addr` with no key and without publishing it.
-    ///
-    /// Only for an entry whose peer key is unknown, which no production
-    /// writer reaches: the session writers fall back to it only if their
-    /// session has no key, and their admission rules exclude that. Tests
-    /// that seed the map by address use it. A key-less entry never reaches
-    /// the adapter, so one that replaces a keyed entry releases it there.
-    pub(crate) fn insert_unkeyed(
-        &mut self,
-        addr: Ipv6Address,
-        entry: PathMtuEntry,
-    ) -> Option<PathMtuEntry> {
-        if let Some(key) = self.keys.remove(&addr) {
-            self.publish(key, None);
-        }
-        self.entries.insert(addr, entry)
-    }
-
-    /// Drop the entry for `addr` and publish the release. Returns it.
-    pub(crate) fn remove(&mut self, addr: &Ipv6Address) -> Option<PathMtuEntry> {
-        let removed = self.entries.remove(addr);
-        if let Some(key) = self.keys.remove(addr) {
-            self.publish(key, None);
-        }
-        removed
-    }
-
-    /// Start publishing to `feed`, first replaying every entry.
-    pub(crate) fn attach(&mut self, feed: HostLink) {
-        for (addr, entry) in &self.entries {
-            if let Some(key) = self.keys.get(addr) {
-                feed.send(FromMesh::PathMtu {
-                    peer: *key,
-                    payload_limit: Some(payload_limit(entry.mtu)),
-                });
-            }
-        }
-        self.feed = Some(feed);
-    }
-
-    /// Stop publishing.
-    pub(crate) fn detach(&mut self) {
-        self.feed = None;
-    }
-
-    /// Send one change to the adapter, if one is attached.
-    fn publish(&self, key: PeerKey, entry: Option<PathMtuEntry>) {
-        if let Some(feed) = &self.feed {
-            feed.send(FromMesh::PathMtu {
-                peer: key,
-                payload_limit: entry.map(|e| payload_limit(e.mtu)),
-            });
-        }
-    }
-}
+/// One path MTU entry, on the host's clock.
+#[cfg(test)]
+pub(crate) type PathMtuEntry = fips_core::node::path_mtus::PathMtuEntry<crate::time::HostInstant>;
 
 /// [`Node::effective_mtu`] of the node with these `peers` and `transports`,
 /// for a caller that has another part of the node to change.
@@ -199,8 +60,9 @@ pub(in crate::node) fn next_mtu(
     }
 }
 
-// The log lines below name the lookup handler's module as their target, so a
-// log filter or a script that names that module goes on matching them.
+// The log lines below name the module they were first in as their target, a
+// seed's the lookup handler's and a release's the node's own, so a log filter or
+// a script that names one goes on matching them.
 impl Node {
     /// The largest frame `peer`'s path at (`transport_id`, `addr`) carries:
     /// the link MTU this node applies to it, or the smaller size the link's
@@ -247,33 +109,19 @@ impl Node {
         }
     }
 
-    /// Seed `path_mtu_lookup` for a directly-connected peer.
+    /// Seed the path MTU of a directly-connected peer.
     ///
     /// Called when an FMP link-layer peer is promoted to active. The seed
     /// value is the local outgoing-link MTU on the peer's transport, or the
     /// smaller size its path is proven to carry ([`Self::effective_mtu`]),
-    /// which is the actual link constraint for direct-link traffic. Stored only
-    /// when no tighter value exists: discovery's reverse-path bottleneck
-    /// or MMP `MtuExceeded` reactive learning take precedence when smaller.
+    /// which is the actual link constraint for direct-link traffic. Whether it
+    /// replaces what is stored is `PathMtus::seed`'s rule.
     ///
     /// Without this seed, configured/auto-connect peers (which establish
-    /// sessions without going through the discovery Lookup flow) leave
-    /// `path_mtu_lookup` empty for their Ipv6Address, causing
-    /// `per_flow_max_mss` to fall back to the global ceiling and the
-    /// SYN-time TCP MSS clamp to over-estimate the effective path.
-    ///
-    /// The never-loosen rule is scoped to a single link. A tighter value is
-    /// evidence about the path it was measured on, so re-seeding from a
-    /// *different* transport than the one that last seeded this destination
-    /// replaces it outright: the peer has moved, and the old measurement
-    /// describes a path it no longer uses. Without that, a peer once
-    /// reachable only over a low-MTU link stays clamped to it for the process
-    /// lifetime even after moving to a wider one.
-    ///
-    /// A destination with no prior seed keeps the never-loosen rule unchanged
-    /// — nothing yet says which link its value describes, so a value learned
-    /// from discovery or from reactive `MtuExceeded` is assumed to be about
-    /// the link now being seeded and is not discarded.
+    /// sessions without going through the discovery Lookup flow) have no
+    /// entry for their Ipv6Address, causing `per_flow_max_mss` to fall back to
+    /// the global ceiling and the SYN-time TCP MSS clamp to over-estimate the
+    /// effective path.
     pub(in crate::node) fn seed_path_mtu_for_link_peer(
         &mut self,
         peer_addr: &NodeAddr,
@@ -324,55 +172,81 @@ impl Node {
                  will not work until the link or the transport's mtu setting changes"
             );
         }
-        let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(peer_addr);
-        // Only a *prior seed from another transport* proves the peer has
-        // moved. With no prior seed the existing value came from discovery or
-        // reactive learning about the path we are seeding now, so the
-        // never-loosen rule still applies to it.
-        let prior_seed = self.path_mtu_seeded_by.get(&fips_addr).copied();
-        let relinked = relink || prior_seed.is_some_and(|prior| prior != transport_id);
-        // Recorded whether or not the value changes: the next seed needs to
-        // know which link this one described, otherwise a peer whose first
-        // seed was declined never registers a link at all and a later move
-        // cannot be detected.
-        self.path_mtu_seeded_by.insert(fips_addr, transport_id);
-        match self.path_mtu_lookup.get(&fips_addr).copied() {
-            Some(existing) if !relinked && existing.mtu <= link_mtu => {
-                // Keep the tighter learned value; never loosen within a link.
-                // `relinked` is the case upstream's held/release lifecycle does
-                // not reach: two links to one peer can be up at once, so the
-                // old entry is never released and a wider seed from the new
-                // transport would otherwise be refused forever.
-                debug!(
-                    target: "fips::node::handlers::lookup",
-                    peer = %self.peer_display_name(peer_addr),
-                    fips_addr = %fips_addr,
-                    link_mtu = link_mtu,
-                    existing = existing.mtu,
-                    "seed_path_mtu_for_link_peer: keeping tighter existing value"
-                );
-            }
-            other => {
-                // Held, not expiring: this describes a link this node can see
-                // for itself, and it is released when the link goes.
-                self.path_mtu_lookup.insert(
-                    fips_addr,
-                    peer_key,
-                    crate::node::path_mtu::PathMtuEntry::held(link_mtu),
-                );
-                debug!(
-                    target: "fips::node::handlers::lookup",
-                    peer = %self.peer_display_name(peer_addr),
-                    fips_addr = %fips_addr,
-                    link_mtu = link_mtu,
-                    prior = ?other,
-                    prior_transport = ?prior_seed,
-                    transport_id = %transport_id,
-                    relinked = relinked,
-                    map_len = self.path_mtu_lookup.len(),
-                    "seed_path_mtu_for_link_peer: wrote link MTU"
-                );
-            }
+        let fips_addr = Ipv6Address::from_node_addr(peer_addr);
+        let (seeded, news) =
+            self.path_mtus
+                .seed(fips_addr, peer_key, transport_id, link_mtu, relink);
+        self.runtime.adapter.tell(news);
+        match seeded.write {
+            Write::Kept { existing } => debug!(
+                target: "fips::node::handlers::lookup",
+                peer = %self.peer_display_name(peer_addr),
+                fips_addr = %fips_addr,
+                link_mtu = link_mtu,
+                existing = existing,
+                "seed_path_mtu_for_link_peer: keeping tighter existing value"
+            ),
+            Write::Wrote { prior, len } => debug!(
+                target: "fips::node::handlers::lookup",
+                peer = %self.peer_display_name(peer_addr),
+                fips_addr = %fips_addr,
+                link_mtu = link_mtu,
+                prior = ?prior,
+                prior_transport = ?seeded.prior_transport,
+                transport_id = %transport_id,
+                relinked = seeded.relinked,
+                map_len = len,
+                "seed_path_mtu_for_link_peer: wrote link MTU"
+            ),
+        }
+    }
+
+    /// Drop the path MTU learned for a destination whose path is no longer
+    /// valid, then restore what is known locally.
+    ///
+    /// A path MTU comes from two sources: values a remote party supplied
+    /// (discovery responses, `MtuExceeded`, path MTU notifications) and the
+    /// link MTU this node reads from its own transport configuration for a
+    /// directly connected peer. When the path is declared broken or the session
+    /// goes away, the remote-supplied value describes a path that no longer
+    /// exists and must not outlive it, but the locally derived one is still
+    /// true. Removing the entry and then re-running the link-peer seed keeps
+    /// the second while discarding the first; a plain removal would silently
+    /// drop a direct peer back to the conservative ceiling until its link
+    /// re-handshakes.
+    ///
+    /// The session's own estimate described the same dead path, so it goes
+    /// too. Every caller but the PathBroken route removes the session before
+    /// calling this, so there is one to change only on that route, where the
+    /// session survives the event.
+    pub(in crate::node) fn path_mtu_lookup_release(&mut self, addr: &NodeAddr) {
+        if let Some(entry) = self.sessions.get_mut(addr) {
+            entry.path_gone();
+        }
+        let fips_addr = Ipv6Address::from_node_addr(addr);
+        let (released, news) = self.path_mtus.release(&fips_addr);
+        self.runtime.adapter.tell(news);
+        if released {
+            debug!(
+                target: "fips::node",
+                dest = %self.peer_display_name(addr),
+                fips_addr = %fips_addr,
+                "Released path_mtu_lookup entry for an invalidated path"
+            );
+        }
+        self.reseed_path_mtu(addr);
+    }
+
+    /// Seed the path MTU of `addr` again from its link, if it is a peer whose
+    /// link is up: an entry that is dropped may have been sitting on top of a
+    /// seed, since a tighter remote claim overwrites a direct peer's link MTU.
+    pub(in crate::node) fn reseed_path_mtu(&mut self, addr: &NodeAddr) {
+        if let Some(peer) = self.peers.get(addr)
+            && let Some(transport_id) = peer.transport_id()
+            && let Some(transport_addr) = peer.current_addr().cloned()
+        {
+            let key = PeerKey::from_xonly(&peer.pubkey());
+            self.seed_path_mtu_for_link_peer(addr, key, transport_id, &transport_addr);
         }
     }
 }

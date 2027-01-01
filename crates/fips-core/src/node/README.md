@@ -1,8 +1,8 @@
 # crates/fips-core/src/node
 
 Node-level bookkeeping that is not a protocol layer: the keys the node
-knows, the rate limiters it applies before expensive work, and the
-time-series history of its statistics. The name mirrors fips-mesh's `crates/fips/src/node/`, where
+knows, the path MTU of each destination, the rate limiters it applies
+before expensive work, and the time-series history of its statistics. The name mirrors fips-mesh's `crates/fips/src/node/`, where
 these files came from and where the node state machine still lives; it
 is the home that state machine moves into later.
 
@@ -14,6 +14,8 @@ is the home that state machine moves into later.
 - `identities/`: `IdentityCache`, the owner of the keys the node can name
   its destinations by, and of what the IPv6 adapter is told of them. Its
   own README describes it.
+- `path_mtus/`: `PathMtus`, the owner of the path MTU of each destination,
+  and of what the IPv6 adapter is told of it. Its own README describes it.
 - `rate_limit.rs`: `TokenBucket`; `HandshakeRateLimiter`, the msg1
   limiter with a stranger bucket, an established-link bucket and a shared
   pending-handshake count (`PendingHandshake` releases a slot on drop);
@@ -33,13 +35,14 @@ fips-mesh binds the clock-generic types to its `HostClock` with
 crate-private type aliases in `crates/fips/src/node/rate_limit.rs` and
 `crates/fips/src/node/stats_history.rs`, and names the rest by their `fips_core::node`
 paths. The callers read the host clock and pass the instant in.
-`crates/fips/src/node/identities.rs` calls the identity cache.
+`crates/fips/src/node/identities.rs` calls the identity cache, and
+`crates/fips/src/node/path_mtu.rs` and the handlers the path MTUs.
 
 ## Invariants
 
 - **Time is an argument.** The limiters and the history are generic over
-  `C: time::Clock` and take `now: C::Instant`; the identity cache takes
-  milliseconds. Nothing here reads a clock, and every instant one value is
+  `C: time::Clock` and take `now: C::Instant`; the path MTUs over
+  its instants, and the identity cache takes milliseconds. Nothing here reads a clock, and every instant one value is
   given must come from the same clock.
 - **Elapsed times saturate.** An instant earlier than the stored one
   counts as no time passed, as `saturating_duration_since` gives.
