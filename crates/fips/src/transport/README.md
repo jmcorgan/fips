@@ -112,7 +112,9 @@ second channel.
   between nodes in one process through a shared registry and unbounded
   channels, so multi-node tests do not lose handshake packets to kernel
   UDP buffers under load. Unbounded on purpose: the test harness drains
-  only after firing a whole handshake burst.
+  only after firing a whole handshake burst. A test can have its sends fail,
+  all of them as over a link that is down, or all but one in a few as into a
+  send queue that is full.
 - `udp/`, `tcp/`, `ethernet/`, `ble/`, `tor/`, `nym/`: one directory per
   transport, each with a README.
 - `socks5/`: the dialer, pool and loops Tor and Nym share. Not a transport

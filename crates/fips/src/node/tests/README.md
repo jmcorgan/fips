@@ -241,8 +241,9 @@ it holds the node to. In outline:
   hops away that only a lookup finds).
 - **Measurements:** `link_bench.rs` (the instructions and time one frame
   costs the node's loop to send, receive and forward, inline and with crypto
-  workers, session data by each door it comes in by among them; an ignored
-  test run by hand in a release build, whose module doc
+  workers, session data by each door it comes in by among them, and the host's
+  over a transport that refuses most sends, so that they are held and sent from
+  the hold; an ignored test run by hand in a release build, whose module doc
   gives the command and the environment variables). The node calls its
   `added_clones` in `send_frame`, `process_packet` and
   `try_send_session_data_pipelined`, in test builds only, so a run can add

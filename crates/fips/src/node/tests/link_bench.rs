@@ -21,7 +21,8 @@
 //! - `FIPS_LINKBENCH_CLONES`: clones of a shared handle added to each frame
 //!   ([`added_clones`]), to see what the bench can notice.
 
-use super::session::{establish_pair_session, make_test_node_udp};
+use super::paths::loopback as loopback_of;
+use super::session::{build_ipv6_packet, establish_pair_session, make_test_node_udp};
 use super::spanning_tree::*;
 use super::*;
 use crate::proto::link::LinkMessageType;
@@ -39,7 +40,7 @@ const BATCH: usize = 256;
 const UDP_PART: usize = 128;
 
 /// The cases, in the order they run.
-const CASES: [&str; 11] = [
+const CASES: [&str; 12] = [
     "send/inline",
     "send/worker",
     "originate/inline",
@@ -47,6 +48,7 @@ const CASES: [&str; 11] = [
     "native/worker",
     "host/inline",
     "host/worker",
+    "host/refused",
     "deliver/inline",
     "recv/inline",
     "recv/worker",
@@ -579,6 +581,58 @@ async fn originate(
     costs
 }
 
+/// Send the IPv6 adapter's datagrams while the transport refuses two sends of
+/// every three, as a stream transport does whose send queue is full. From the
+/// first refusal on there is always one held, so each datagram goes behind
+/// those held, and what is held is sent until a send is refused: a frame here
+/// is one datagram from the host, held, one refused send and half an accepted
+/// one. The host sends two for each that is taken, so the hold is full and
+/// drops its oldest for every second one, as it does for a host that does not
+/// slow down.
+///
+/// The datagram is an IPv6 packet, unlike in the other cases, because a packet
+/// that is sent from the hold is read again.
+async fn host_refused(meter: &Meter, size: usize, batches: usize) -> Vec<Cost> {
+    let mut nodes = session_pair().await;
+    let ends = [0, 1].map(|n: usize| {
+        let addr = nodes[n].node.node_addr();
+        fips_core::identity::Ipv6Address::from_node_addr(addr)
+    });
+    let of = |body: &[u8]| {
+        let packet = build_ipv6_packet(&ends[0], &ends[1], body);
+        crate::ipv6tun::ipv6_shim::compress_ipv6(&packet).expect("an IPv6 packet")
+    };
+    let payload = of(&vec![0xa5; size - of(&[]).len()]);
+    assert_eq!(payload.len(), size, "the datagram's size");
+    let peer = crate::ipv6tun::link::PeerKey::from_xonly(&nodes[1].node.identity().pubkey());
+    loopback_of(&nodes[0], nodes[0].transport_id).set_taking(3);
+    // The first is not sent from the hold, and with the second refused each
+    // batch begins at the same place.
+    for _ in 0..2 {
+        let payload = payload.clone();
+        let datagram = crate::ipv6tun::link::Datagram { peer, payload };
+        nodes[0].node.handle_datagram(datagram).await;
+    }
+    assert_eq!(take_queued(&mut nodes[1]), 0, "setup: both are held");
+    let mut costs = Vec::with_capacity(batches);
+    for _ in 0..batches {
+        let mut cost = Cost::default();
+        let datagrams = vec![payload.clone(); BATCH];
+        let mark = meter.begin();
+        for payload in datagrams {
+            let datagram = crate::ipv6tun::link::Datagram { peer, payload };
+            nodes[0].node.handle_datagram(datagram).await;
+        }
+        meter.end(mark, &mut cost);
+        assert_eq!(take_queued(&mut nodes[1]), BATCH / 2, "frames taken");
+        costs.push(cost);
+    }
+    let held = nodes[0].node.pending_tun_total_packets();
+    let most = nodes[0].node.config().node.session.pending_packets_per_dest;
+    assert_eq!(held, most, "the hold is full");
+    costs
+}
+
 /// Receive session data addressed to this node: the receive of
 /// `recv/inline`, then the session's open, its accounting and its delivery
 /// to the IPv6 adapter's port.
@@ -639,6 +693,7 @@ async fn measure(case: &str) {
             "native/worker" => originate(&meter, size, run, Door::Native, true).await,
             "host/inline" => originate(&meter, size, run, Door::Host, false).await,
             "host/worker" => originate(&meter, size, run, Door::Host, true).await,
+            "host/refused" => host_refused(&meter, size, run).await,
             "deliver/inline" => deliver_inline(&meter, size, run).await,
             "recv/inline" => recv_inline(&meter, size, run).await,
             "recv/worker" => recv_worker(&meter, size, run).await,
