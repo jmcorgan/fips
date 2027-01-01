@@ -43,7 +43,8 @@ The generator does not use a YAML parser. It reads these files with `grep`,
   the address. A node without `docker_ip` is external: it gets no config,
   and its peers dial its `external_ip` as given.
 - An optional top-level `default_transport: tcp` switches the peer
-  addresses to TCP port 443; the default is UDP port 2121.
+  addresses to TCP port 443; the default is UDP port 2121. The generator's
+  `DEFAULT_TRANSPORT` overrides it for one run.
 - With a mesh name, every internal node's keys are derived from the mesh
   name and node id by `testing/lib/derive_keys.py`, and the file's `nsec`
   and `npub` are ignored. Without one, the file's keys are used, so a

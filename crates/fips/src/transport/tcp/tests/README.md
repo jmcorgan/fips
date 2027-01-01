@@ -43,6 +43,12 @@ can reach its private items.
   peers. The old loop is held by a full packet channel, so nothing depends on
   timing. Linux only because the client keeps its port with a second socket
   bound to it, which other systems do not allow in the same way.
+- `bench.rs`, declared from `mod.rs` as `mod bench_tests`: a measurement run by
+  hand, in a release build, of what one frame costs to send and to receive.
+  Its header gives the command, the cases and the variables. It uses only what
+  a caller of the transport uses, so the same file measures two builds whose
+  insides differ; keep it so, and compare only builds with this file the same
+  in each.
 
 The rules every connection-oriented transport keeps, among them the receive
 bound when the two ends are configured with different `mtu` values, are

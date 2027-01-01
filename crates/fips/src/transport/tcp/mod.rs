@@ -1866,6 +1866,10 @@ mod again_tests;
 mod exit_tests;
 
 #[cfg(test)]
+#[path = "tests/bench.rs"]
+mod bench_tests;
+
+#[cfg(test)]
 mod tests {
     use super::pool::PoolMap;
     use super::*;

@@ -316,6 +316,14 @@ or `RUNS` in the environment when needed. `RUNS` is the total number of
 measurements per ref; for example, `RUNS=3` runs each ref three times and
 prints both per-run and aggregate tables.
 
+Set `TRANSPORT=tcp` to run the links between the nodes over FIPS's TCP
+transport instead of UDP. After the traffic, each run asks every node what its
+links run over, and fails if one runs over anything else:
+
+```bash
+TRANSPORT=tcp ./testing/static/scripts/iperf-compare-refs.sh origin/master HEAD mesh
+```
+
 Set `FIXED_IMAGE` to an image built earlier to measure it beside the two refs,
 so that a change can be compared with a fixed point as well as with its base:
 

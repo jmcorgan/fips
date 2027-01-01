@@ -17,7 +17,8 @@ Config generation:
   and writes one config per Docker node, `npubs.env`, and for the gateway
   topology the LAN client's `resolv.conf`. With a mesh name, Docker nodes'
   keys are derived from it by `testing/lib/derive_keys.py`; without one the
-  topology's keys are used. Every run of every static suite starts here.
+  topology's keys are used. `DEFAULT_TRANSPORT`, `udp` or `tcp`, overrides the
+  topology's `default_transport`. Every run of every static suite starts here.
 
 Assertions run by CI:
 
@@ -72,10 +73,12 @@ Measurements, which judge no figure:
   that moves on by one with each run. `FIXED_IMAGE` adds an image built
   earlier, measured twice in every run so that its two arms show the
   session's noise. It prints each path's median with its difference from the
-  base ref and from the fixed image, and exits 1 when a run has no bandwidth,
-  or a bandwidth of zero, for one of the paths it lists in `PATHS`, which are
-  those `iperf-test.sh` measures: change the two together. `RUNS`,
-  `DURATION`, `PARALLEL`, `SETTLE_SECONDS` and `IPERF_TIMEOUT` tune it.
+  base ref and from the fixed image. `TRANSPORT=tcp` runs the links between the
+  nodes over TCP instead of UDP. It exits 1 when a run has no bandwidth, or a
+  bandwidth of zero, for one of the paths it lists in `PATHS`, which are those
+  `iperf-test.sh` measures: change the two together. So it does when a node,
+  asked at the end of a run, has a link over another transport or none at all.
+  `RUNS`, `DURATION`, `PARALLEL`, `SETTLE_SECONDS` and `IPERF_TIMEOUT` tune it.
 - `bench-multirun.sh <topology>`: repeats iperf3 and ping per path, reporting
   median, minimum and maximum, flagging outliers, and counting TCP
   retransmits. `FIPS_BENCH_*` variables tune it; `FIPS_BENCH_OUTPUT=json`

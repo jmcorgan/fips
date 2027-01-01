@@ -5,6 +5,9 @@
 #   topology:  mesh, chain, etc.
 #   mesh-name: optional; when given, docker node identities are derived
 #              deterministically via sha256(mesh-name|node-id)
+#
+# Environment:
+#   DEFAULT_TRANSPORT  udp or tcp, in place of what the topology file says
 
 set -e
 
@@ -114,11 +117,12 @@ resolve_keys() {
     fi
 }
 
-# Get the default transport from topology file (defaults to "udp")
+# Get the default transport: DEFAULT_TRANSPORT if it is set, else what the
+# topology file says, else "udp"
 get_default_transport() {
     local topology_file="$1"
     local transport=$(grep "^default_transport:" "$topology_file" | head -1 | sed 's/.*: *\([a-z]*\).*/\1/')
-    echo "${transport:-udp}"
+    echo "${DEFAULT_TRANSPORT:-${transport:-udp}}"
     return 0
 }
 
@@ -291,6 +295,15 @@ generate_topology() {
 
 main() {
     local requested="${1:-mesh}"
+
+    # A name nobody knows would give peers a UDP port under that name.
+    case "${DEFAULT_TRANSPORT:-udp}" in
+        udp | tcp) ;;
+        *)
+            echo "Error: DEFAULT_TRANSPORT must be udp or tcp, not '$DEFAULT_TRANSPORT'" >&2
+            exit 1
+            ;;
+    esac
 
     # Support any topology file in the topologies directory
     if [ -f "$CONFIG_DIR/topologies/$requested.yaml" ]; then

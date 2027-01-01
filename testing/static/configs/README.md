@@ -20,7 +20,8 @@ topology file format and how identities are derived.
   with a 1472-byte MTU, which the 1500-byte Docker bridge carries; the
   daemon's own default is 1357. A topology whose `default_transport` is `tcp`
   has the UDP transport replaced with TCP on `0.0.0.0:443` after the
-  template is filled.
+  template is filled, and so has any topology generated with
+  `DEFAULT_TRANSPORT=tcp`.
 - `gateway-node-resolv.conf`: the gateway topology's gateway node's
   `/etc/resolv.conf`, pointing at Docker's embedded resolver (`127.0.0.11`).
   The other static nodes mount `testing/docker/resolv.conf`, which points at
