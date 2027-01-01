@@ -37,7 +37,14 @@ fn attached_node() -> Node {
 
 /// The adapter's per-peer limits once it has applied everything queued.
 fn replica(node: &mut Node) -> HashMap<fips_core::identity::Ipv6Address, u16> {
-    node.supervisor.ipv6tun.applied().2.read().unwrap().clone()
+    node.runtime
+        .adapter
+        .ipv6tun_mut()
+        .applied()
+        .2
+        .read()
+        .unwrap()
+        .clone()
 }
 
 /// The node's own map in the terms the adapter holds it.
@@ -64,8 +71,7 @@ fn assert_replica(
 /// A node with one UDP transport of `mtu` bytes registered as transport 1.
 async fn with_udp(node: &mut Node, mtu: u16) {
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     let (tx, _rx) = packet_channel(64);
     let mut udp = crate::transport::udp::UdpTransport::new(
         fips_core::transport::TransportId::new(1),
@@ -132,8 +138,9 @@ async fn the_attach_replays_every_entry_before_the_adapter_reads_any() {
     // Nothing applied after the attach returned: the replay is in place
     // because the attach itself applied it, up to the end marker.
     let replay = node
-        .supervisor
-        .ipv6tun
+        .runtime
+        .adapter
+        .ipv6tun()
         .mesh()
         .paths()
         .read()
@@ -323,7 +330,7 @@ async fn the_tun_threads_start_with_the_limit_published_just_before_them() {
     // The Tun child publishes the live limit just before it spawns the
     // threads; the threads' inputs must already carry it.
     node.refresh_tun_mss_ceiling();
-    let (ceiling, ipv6_mtu, _) = node.supervisor.ipv6tun.applied();
+    let (ceiling, ipv6_mtu, _) = node.runtime.adapter.ipv6tun_mut().applied();
     assert_eq!(ceiling.load(Ordering::Relaxed), mss_ceiling(1452));
     assert_eq!(ipv6_mtu, effective_ipv6_mtu(1452));
     stop_transports(&mut node).await;
@@ -346,7 +353,7 @@ async fn a_transport_change_no_site_publishes_reaches_the_adapter_within_one_tic
     let mut node = make_node_with(config);
     let (_outbound, _inbound) = node.enable_app_owned_tun();
     node.start().await.unwrap();
-    let state = node.supervisor.ipv6tun.mesh().clone();
+    let state = node.runtime.adapter.ipv6tun().mesh().clone();
     assert_eq!(
         state.ipv6_mtu(),
         effective_ipv6_mtu(crate::ipv6tun::tun::IPV6_MIN_MTU)
@@ -379,7 +386,7 @@ async fn a_restart_applies_nothing_the_previous_start_left_queued_on_its_link() 
     let mut node = tun_node();
     let gone = any_key();
     node.attach_host();
-    node.supervisor.ipv6tun.run_link();
+    node.runtime.adapter.ipv6tun_mut().run_link();
     node.path_mtu_lookup
         .insert(gone.address(), gone, PathMtuEntry::held(1300));
     node.detach_host().await;
@@ -442,7 +449,7 @@ async fn a_restart_applies_no_node_limit_the_previous_start_left_queued_on_its_l
     let mut node = tun_node();
     with_udp(&mut node, 1452).await;
     node.attach_host();
-    node.supervisor.ipv6tun.run_link();
+    node.runtime.adapter.ipv6tun_mut().run_link();
     node.publish_mtu();
     node.detach_host().await;
     let udp = node
@@ -458,7 +465,7 @@ async fn a_restart_applies_no_node_limit_the_previous_start_left_queued_on_its_l
         tokio::task::yield_now().await;
     }
     assert_eq!(
-        node.supervisor.ipv6tun.mesh().ipv6_mtu(),
+        node.runtime.adapter.ipv6tun().mesh().ipv6_mtu(),
         expected,
         "the adapter holds the limit the second attach carried"
     );
@@ -501,9 +508,10 @@ fn unsplittable(mut packet: Vec<u8>) -> Vec<u8> {
 
 /// The keys the adapter holds once it has applied everything queued.
 fn adapter_keys(node: &mut Node) -> std::collections::BTreeSet<[u8; 32]> {
-    node.supervisor.ipv6tun.settle();
-    node.supervisor
-        .ipv6tun
+    node.runtime.adapter.ipv6tun_mut().settle();
+    node.runtime
+        .adapter
+        .ipv6tun()
         .mesh()
         .keys()
         .iter()
@@ -607,7 +615,7 @@ async fn a_key_the_dns_responder_handed_out_survives_a_forget_decided_before_its
     node.register_identity(*other.node_addr(), other.pubkey_full());
     assert!(!node.has_cached_identity(peer.node_addr()));
 
-    let learner = node.supervisor.ipv6tun.learner().expect("attached");
+    let learner = node.runtime.adapter.ipv6tun().learner().expect("attached");
     learner.learn(PeerKey::from_xonly(&peer.pubkey())).await;
     node.sweep_identities();
     assert!(
@@ -616,7 +624,7 @@ async fn a_key_the_dns_responder_handed_out_survives_a_forget_decided_before_its
     );
 
     // Once the node handles the report it registers the key again.
-    let learned = node.supervisor.learned_rx.as_mut().unwrap();
+    let learned = node.runtime.adapter.learned_mut().unwrap();
     let report = learned.try_recv().expect("the report waits on the link");
     node.register_learned(report);
     assert!(node.has_cached_identity(peer.node_addr()));
@@ -639,10 +647,10 @@ async fn a_learned_report_whose_key_does_not_parse_is_counted_handled_and_regist
     node.register_identity(*other.node_addr(), other.pubkey_full());
     assert!(!node.has_cached_identity(peer.node_addr()));
 
-    let learner = node.supervisor.ipv6tun.learner().expect("attached");
+    let learner = node.runtime.adapter.ipv6tun().learner().expect("attached");
     learner.learn(PeerKey::from_xonly(&peer.pubkey())).await;
     learner.learn(PeerKey::new([0xff; 32])).await;
-    let learned = node.supervisor.learned_rx.as_mut().unwrap();
+    let learned = node.runtime.adapter.learned_mut().unwrap();
     let _unhandled = learned
         .try_recv()
         .expect("the first report waits on the link");
@@ -925,7 +933,7 @@ async fn a_packet_to_a_name_the_responder_just_resolved_is_held_even_when_it_ove
     let (app_outbound, app_inbound) = node.enable_app_owned_tun();
     node.start().await.unwrap();
     let peer = Identity::generate();
-    let learner = node.supervisor.ipv6tun.learner().expect("attached");
+    let learner = node.runtime.adapter.ipv6tun().learner().expect("attached");
     learner.learn(PeerKey::from_xonly(&peer.pubkey())).await;
     app_outbound
         .send(host_packet(&node, peer.address(), 80))
@@ -959,14 +967,21 @@ async fn a_datagram_from_the_system_tun_reader_to_a_name_just_resolved_is_held_e
     let (_app_outbound, app_inbound) = node.enable_app_owned_tun();
     node.start().await.unwrap();
     let peer = Identity::generate();
-    let learner = node.supervisor.ipv6tun.learner().expect("attached");
+    let learner = node.runtime.adapter.ipv6tun().learner().expect("attached");
     learner.learn(PeerKey::from_xonly(&peer.pubkey())).await;
+    let packet = host_packet(&node, peer.address(), 80);
     let datagram = node
-        .supervisor
-        .ipv6tun
-        .outbound(&host_packet(&node, peer.address(), 80))
+        .runtime
+        .adapter
+        .ipv6tun_mut()
+        .outbound(&packet)
         .expect("the adapter names the key the responder recorded");
-    let datagrams = node.supervisor.ipv6tun.datagram_sender().expect("attached");
+    let datagrams = node
+        .runtime
+        .adapter
+        .ipv6tun()
+        .datagram_sender()
+        .expect("attached");
     datagrams.send(datagram).await.unwrap();
 
     let _ = tokio::time::timeout(Duration::from_millis(300), node.run_rx_loop()).await;
@@ -1022,7 +1037,11 @@ async fn a_packet_sent_once_the_adapter_has_applied_a_new_key_is_forwarded() {
     let dest = Identity::generate();
     let packet = host_packet(&node, dest.address(), 80);
     assert!(
-        node.supervisor.ipv6tun.outbound(&packet).is_none(),
+        node.runtime
+            .adapter
+            .ipv6tun_mut()
+            .outbound(&packet)
+            .is_none(),
         "unknown to the adapter: answered there"
     );
     assert_eq!(super::discovery::drain_tun(&rx).len(), 1);
@@ -1068,18 +1087,19 @@ async fn a_lower_limit_the_adapter_has_not_applied_is_enforced_by_the_node_at_th
     with_udp(&mut node, 1000).await;
     let dest = Identity::generate();
     node.register_identity(*dest.node_addr(), dest.pubkey_full());
-    node.supervisor.ipv6tun.settle();
+    node.runtime.adapter.ipv6tun_mut().settle();
     let live = node.effective_ipv6_mtu();
     assert_eq!(live, 1000 - 77);
     assert!(
-        node.supervisor.ipv6tun.mesh().ipv6_mtu() > live,
+        node.runtime.adapter.ipv6tun().mesh().ipv6_mtu() > live,
         "precondition: stale"
     );
 
     let packet = unsplittable(host_packet(&node, dest.address(), usize::from(live) + 1));
     let datagram = node
-        .supervisor
-        .ipv6tun
+        .runtime
+        .adapter
+        .ipv6tun_mut()
         .outbound(&packet)
         .expect("the adapter lets it through");
     node.handle_datagram(datagram).await;
@@ -1106,22 +1126,34 @@ async fn a_lower_limit_the_adapter_has_not_applied_answers_an_unknown_destinatio
     // limit.
     let (mut node, rx) = fed_node(identity_config(100));
     with_udp(&mut node, 1000).await;
-    node.supervisor.ipv6tun.settle();
+    node.runtime.adapter.ipv6tun_mut().settle();
     let live = node.effective_ipv6_mtu();
     assert!(
-        node.supervisor.ipv6tun.mesh().ipv6_mtu() > live,
+        node.runtime.adapter.ipv6tun().mesh().ipv6_mtu() > live,
         "precondition: stale"
     );
     let stranger = Identity::generate();
     let packet = host_packet(&node, stranger.address(), usize::from(live) + 1);
 
-    assert!(node.supervisor.ipv6tun.outbound(&packet).is_none());
+    assert!(
+        node.runtime
+            .adapter
+            .ipv6tun_mut()
+            .outbound(&packet)
+            .is_none()
+    );
     let replies = super::discovery::drain_tun(&rx);
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0][40], 1, "Destination Unreachable");
 
     node.publish_mtu();
-    assert!(node.supervisor.ipv6tun.outbound(&packet).is_none());
+    assert!(
+        node.runtime
+            .adapter
+            .ipv6tun_mut()
+            .outbound(&packet)
+            .is_none()
+    );
     let replies = super::discovery::drain_tun(&rx);
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0][40], 2, "Packet Too Big once the adapter has it");
@@ -1141,14 +1173,15 @@ async fn a_higher_limit_the_adapter_has_not_applied_is_used_for_a_destination_it
     with_udp(&mut node, 1500).await;
     let dest = Identity::generate();
     node.register_identity(*dest.node_addr(), dest.pubkey_full());
-    node.supervisor.ipv6tun.settle();
-    let stale = node.supervisor.ipv6tun.mesh().ipv6_mtu();
+    node.runtime.adapter.ipv6tun_mut().settle();
+    let stale = node.runtime.adapter.ipv6tun().mesh().ipv6_mtu();
     assert!(node.effective_ipv6_mtu() > stale, "precondition: stale");
 
     let packet = host_packet(&node, dest.address(), usize::from(stale) + 1);
     let datagram = node
-        .supervisor
-        .ipv6tun
+        .runtime
+        .adapter
+        .ipv6tun_mut()
         .outbound(&packet)
         .expect("sent to the node");
     node.handle_datagram(datagram).await;
@@ -1166,13 +1199,19 @@ async fn a_higher_limit_the_adapter_has_not_applied_answers_an_unknown_destinati
     // until the next tick or datagram publishes the new limit.
     let (mut node, rx) = fed_node(identity_config(100));
     with_udp(&mut node, 1500).await;
-    node.supervisor.ipv6tun.settle();
-    let stale = node.supervisor.ipv6tun.mesh().ipv6_mtu();
+    node.runtime.adapter.ipv6tun_mut().settle();
+    let stale = node.runtime.adapter.ipv6tun().mesh().ipv6_mtu();
     assert!(node.effective_ipv6_mtu() > stale, "precondition: stale");
     let stranger = Identity::generate();
     let packet = host_packet(&node, stranger.address(), usize::from(stale) + 1);
 
-    assert!(node.supervisor.ipv6tun.outbound(&packet).is_none());
+    assert!(
+        node.runtime
+            .adapter
+            .ipv6tun_mut()
+            .outbound(&packet)
+            .is_none()
+    );
     let replies = super::discovery::drain_tun(&rx);
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0][40], 2, "Packet Too Big");
@@ -1182,7 +1221,13 @@ async fn a_higher_limit_the_adapter_has_not_applied_answers_an_unknown_destinati
     );
 
     node.publish_mtu();
-    assert!(node.supervisor.ipv6tun.outbound(&packet).is_none());
+    assert!(
+        node.runtime
+            .adapter
+            .ipv6tun_mut()
+            .outbound(&packet)
+            .is_none()
+    );
     assert_eq!(
         super::discovery::drain_tun(&rx)[0][40],
         1,
@@ -1205,7 +1250,7 @@ async fn the_tick_tells_the_adapter_to_forget_an_evicted_key_no_session_holds() 
     tokio::time::sleep(Duration::from_millis(2)).await;
     let kept = Identity::generate();
     node.register_identity(*kept.node_addr(), kept.pubkey_full());
-    let state = node.supervisor.ipv6tun.mesh().clone();
+    let state = node.runtime.adapter.ipv6tun().mesh().clone();
     let gone_key = PeerKey::from_xonly(&gone.pubkey());
     let kept_key = PeerKey::from_xonly(&kept.pubkey());
 

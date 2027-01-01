@@ -384,7 +384,7 @@ async fn only_a_peer_with_an_ip_endpoint_reaches_the_probe() {
 
         // The snapshot is published from the tick, which is its only writer.
         nodes[0].node.record_stats_history();
-        let snapshot = nodes[0].node.entities_snapshot.load_full();
+        let snapshot = nodes[0].node.runtime.published.entities().load_full();
 
         let got = crate::node::netmon::probe_targets(&snapshot)
             .into_iter()
@@ -426,7 +426,9 @@ async fn a_peers_connected_socket_publishes_the_source_it_was_pinned_to() {
     // than offering the wildcard.
     nodes[0].node.record_stats_history();
     let row = |n: &Node| {
-        n.entities_snapshot
+        n.runtime
+            .published
+            .entities()
             .load_full()
             .peers
             .iter()
@@ -467,7 +469,7 @@ async fn a_peers_connected_socket_publishes_the_source_it_was_pinned_to() {
     // substituting `None` there leaves the whole suite green while silently
     // restoring the bug the first-sight rule exists to fix — the same failure
     // class as reading the wildcard `local_addr()`, one layer further on.
-    let snapshot = nodes[0].node.entities_snapshot.load_full();
+    let snapshot = nodes[0].node.runtime.published.entities().load_full();
     let target = crate::node::netmon::probe_targets(&snapshot)
         .into_iter()
         .find(|t| t.peer == addr_1)
@@ -624,7 +626,7 @@ async fn a_transports_bind_address_reaches_the_probe_target() {
 
     // The snapshot is published from the tick, which is its only writer.
     nodes[0].node.record_stats_history();
-    let snapshot = nodes[0].node.entities_snapshot.load_full();
+    let snapshot = nodes[0].node.runtime.published.entities().load_full();
     let target = crate::node::netmon::probe_targets(&snapshot)
         .into_iter()
         .find(|t| t.peer == addr_1)

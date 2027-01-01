@@ -847,7 +847,7 @@ impl Node {
                         // the dispatch is still owed.
                         if let Some(peer) = identity.and_then(proven_key) {
                             let len = service_payload.len();
-                            let delivery = self.supervisor.ipv6tun.deliver(Deliver {
+                            let delivery = self.runtime.adapter.ipv6tun_mut().deliver(Deliver {
                                 peer,
                                 payload: inbound::with_room(service_payload),
                                 ce: ce_flag,
@@ -1414,7 +1414,7 @@ impl Node {
                 MmpAction::LogSession { dest } => {
                     // Resolve the display name exactly as the pre-refactor loop
                     // did (alias, else short_npub from the session's remote key).
-                    let session_name = self.peer_aliases.get(&dest).cloned().unwrap_or_else(|| {
+                    let session_name = self.names.alias(&dest).cloned().unwrap_or_else(|| {
                         self.sessions
                             .get(&dest)
                             .and_then(SessionEntry::peer_key)
@@ -2721,7 +2721,7 @@ impl Node {
         send: PipelinedSend<'_>,
     ) -> Result<bool, NodeError> {
         let dest_addr = send.dest_addr;
-        let Some(workers) = self.supervisor.encrypt_workers.as_ref().cloned() else {
+        let Some(workers) = self.runtime.pools.encrypt().cloned() else {
             return Ok(false);
         };
 
@@ -2884,13 +2884,13 @@ impl Node {
         // session `their_index`, the K-bit and the timestamp were read from.
         let (fmp_counter, fmp_cipher, fmp_unsent) = {
             let Some(peer) = self.peers.get_mut(&next_hop_addr) else {
-                self.unsent.push(fsp_unsent);
+                self.runtime.unsent.push(fsp_unsent);
                 return Err(NodeError::PeerNotFound(next_hop_addr));
             };
             let sealed = match peer.seal(crate::peer::peer_now()) {
                 Ok(sealed) => sealed,
                 Err(e) => {
-                    self.unsent.push(fsp_unsent);
+                    self.runtime.unsent.push(fsp_unsent);
                     return Err(NodeError::SendFailed {
                         node_addr: next_hop_addr,
                         reason: format!(
@@ -2907,8 +2907,8 @@ impl Node {
             };
             let Some(fmp_cipher) = sealed.key.key().cloned() else {
                 // The fallback reserves counters of its own.
-                self.unsent.push(fsp_unsent);
-                self.unsent.push(fmp_unsent);
+                self.runtime.unsent.push(fsp_unsent);
+                self.runtime.unsent.push(fmp_unsent);
                 return Ok(false);
             };
             (sealed.counter, fmp_cipher, fmp_unsent)
@@ -2988,7 +2988,7 @@ impl Node {
             drop_on_backpressure: true,
             queued_at: None,
             unsent: Some(UnsentNote::new(
-                self.unsent.clone(),
+                self.runtime.unsent.clone(),
                 fmp_unsent,
                 Some(fsp_unsent),
             )),
@@ -3206,7 +3206,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         let sent = self.send_session_datagram(datagram).await;
         if sent.is_err() {
-            self.unsent.push(unsent);
+            self.runtime.unsent.push(unsent);
         }
         sent
     }
@@ -3555,7 +3555,7 @@ impl Node {
     /// Hand the IPv6 adapter a datagram it sent, or datagrams held for one
     /// destination, that the node will not send, for it to answer the host.
     pub(in crate::node) fn refuse(&mut self, refusal: Refusal) {
-        self.supervisor.ipv6tun.answer(refusal);
+        self.runtime.adapter.ipv6tun().answer(refusal);
     }
 
     /// Queue a packet while waiting for session establishment.

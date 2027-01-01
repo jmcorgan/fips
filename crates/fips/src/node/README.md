@@ -37,9 +37,8 @@ here bind to the host clock.
   and reports back on a channel the loop drains: the encrypt and decrypt
   worker pools (Unix), each transport's own tasks, the netmon detector
   (`netmon/`), the control socket's read handle, which renders `show_*`
-  queries from published snapshots (`stats_snapshot`, `routing_snapshot`,
-  `entities_snapshot`, `native_snapshot`) and the lock-free
-  `MetricsRegistry`, and the IPv6 adapter (`crate::ipv6tun`), linked
+  queries from published snapshots (`runtime/published.rs`) and the
+  lock-free `MetricsRegistry`, and the IPv6 adapter (`crate::ipv6tun`), linked
   through `handlers/host_link.rs`.
 - **Inbound path.** Transport packet, phase dispatch, link handshake
   (`handlers/handshake.rs`) or frame decryption (`dataplane/encrypted.rs`
@@ -82,6 +81,11 @@ here bind to the host clock.
   the list, and what a test needs to make every arm of the loop ready)
   exists only in test builds. `mod.rs` declares it first, so the macros
   are in scope in every module here.
+- `names.rs`: `Names`, what the node calls the others: the host map and the
+  display name each peer was given (its alias or short npub). A name shown is
+  the host map's first; the periodic metrics lines and a removed peer's metrics
+  teardown lines take the given name alone. The rules past these two are in
+  `Node::display_name`.
 - `reloadable.rs`: the `Reloadable` trait, an `ArcSwap` snapshot with one
   writer through `&mut Node` and lock-free readers, and the host map
   reloader. Its module doc says which resources are deliberately not
@@ -153,7 +157,13 @@ here bind to the host clock.
 - `peering/`: the sans-IO reconciler that decides which peers to dial, and
   its driver.
 - `runtime/`: the node's plumbing beside its protocol state, in parts with
-  private fields: the transports.
+  private fields: the seams an embedder or a test arms before a start, the
+  Nostr and mDNS rendezvous, the crypto worker pools with the channels their
+  workers answer on, the IPv6 adapter's handles and the node's side of the link
+  to it, the transports, the packet channel and other channels the receive loop
+  reads, the network change detector's task and trigger, and the snapshots the
+  control socket's queries answer from. The peer access list (`acl.rs`) is held
+  there as it is.
 - `settle/`: one owner per per-peer map, the transition table of what each
   change to a held peer does to its state, the executor of the settlement
   core's plans, and the live audit.

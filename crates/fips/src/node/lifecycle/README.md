@@ -79,22 +79,26 @@ and the DNS responder.
   refuses such a peer.
 - `supervisor.rs`: `SupervisorFsm` with its `Child`, `Event`, `Action`,
   `Health`, `FailReason` and `SupState`, and `Supervisor`, the node's
-  `supervisor` field: the published `NodeState`, the runtime handles of
-  every other child (packet channel, IPv6 adapter handles and host link,
-  Nostr and LAN rendezvous, worker pools, netmon receiver and task), and the
-  machine. Its module doc describes the bring-up and teardown order, the
-  bounded drain, the health policy and interface presence. The transports,
-  with the UDP sockets a teardown waits on, are in `../runtime/`. The tests
-  are an inline `mod tests` block driving synthetic event sequences.
+  `supervisor` field: the published `NodeState` and the machine. Its module doc describes the
+  bring-up and teardown order, the bounded drain, the health policy and
+  interface presence. The Nostr and mDNS rendezvous, the transports with the
+  UDP sockets a teardown waits on, the sender an embedder armed for the UDP
+  listen sockets, the worker pools, the IPv6 adapter's handles
+  and link, the packet channel, the channels the children report their exits
+  and presence on, and the netmon receiver and task are in `../runtime/`. A
+  start fills it; a teardown takes the Nostr engine, the mDNS handle, the
+  transports and the watched sockets, drops the packet channel, the adapter's
+  link and the netmon receiver and task, leaves the exit and presence channels
+  for the next start to replace, and leaves the pools running. The tests are an
+  inline `mod tests` block driving synthetic event sequences.
 - `workers.rs`: what a crypto worker pool that started short, or lost
   workers since, means for the node. `pool_start` keeps a pool with any
   live worker and reports its child up only if every worker started;
   `poll_worker_liveness`, run on the tick, reports each further loss as
-  the child exiting. Nothing restarts a worker. `start_decrypt_workers`
-  also makes a new channel for what the workers return when an earlier
-  receive loop took the receiver, so a node stopped and started again hears
-  its workers; a start that runs no decrypt workers drops the pool an
-  earlier one left. Unix only in effect: off Unix the pools are never started.
+  the child exiting. Nothing restarts a worker. The pools are held, and
+  built, in `../runtime/pools.rs`; what this installs and logs is decided
+  here. A start that runs no decrypt workers drops the pool an earlier one
+  left. Unix only in effect: off Unix the pools are never started.
   `frames_to_encrypt`, `wait_for_decrypts` and `next_opened`, in test builds
   only, let a node test count what the encrypt pool took, wait for the
   decrypt pool and take what it opened without naming the fields that hold

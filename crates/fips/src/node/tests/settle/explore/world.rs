@@ -403,19 +403,19 @@ impl World {
         {
             let mut ran = 0;
             for tn in self.nodes.iter_mut() {
-                if let Some(pool) = tn.node.supervisor.decrypt_workers.as_ref()
+                if let Some(pool) = tn.node.runtime.pools.decrypt()
                     && !node_fault!(WorldSkipsWorkerWait)
                 {
                     pool.barrier();
                 }
-                let Some(mut rx) = tn.node.decrypt_fallback_rx.take() else {
+                let Some(mut rx) = tn.node.runtime.pools.take_events() else {
                     continue;
                 };
                 while let Ok(event) = rx.try_recv() {
                     tn.node.process_decrypt_worker_event(event).await;
                     ran += 1;
                 }
-                tn.node.decrypt_fallback_rx = Some(rx);
+                tn.node.runtime.pools.return_events(rx);
             }
             ran
         }

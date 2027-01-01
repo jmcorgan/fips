@@ -272,8 +272,8 @@ async fn test_run_rx_loop_handshake() {
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
     // Store packet_rx on nodes for run_rx_loop
-    node_a.packet_rx = Some(packet_rx_a);
-    node_b.packet_rx = Some(packet_rx_b);
+    node_a.runtime.inlets.stage_packets(None, packet_rx_a);
+    node_b.runtime.inlets.stage_packets(None, packet_rx_b);
 
     // Set node state to Running (transports need to be operational)
     node_a.supervisor.state = NodeState::Running;
@@ -2713,7 +2713,7 @@ mod dead_encrypt_worker {
         {
             pair.node_b.handle_encrypted_frame(packet).await;
         }
-        pair.node_a.supervisor.encrypt_workers = Some(pool.clone());
+        pair.node_a.runtime.pools.set_encrypt(Some(pool.clone()));
         let peer = pair.node_a.get_peer(&pair.peer_b).unwrap();
         let counter_before = peer.noise_session().unwrap().current_send_counter();
         let sent_before = peer.link_stats().packets_sent;

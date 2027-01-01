@@ -20,7 +20,6 @@ use fips_core::proto::path::{
     Role, Why,
 };
 use fips_core::proto::settle::join::Step;
-use tokio::sync::mpsc;
 use tracing::{debug, info, trace, warn};
 
 use crate::config::{NodeConfig, PathKind, TransportRole};
@@ -287,9 +286,6 @@ pub(in crate::node) struct PathDriver {
     /// it has a use for ([`carrier_uses`]), to tell a loss or a return from
     /// no change at that link. It goes with the link or the transport.
     carrier: HashMap<(LinkId, TransportId), Carrier>,
-    /// The encrypt workers' reports of sends to unreachable addresses,
-    /// until the event loop takes the receiver.
-    pub(in crate::node) reports: Option<mpsc::Receiver<SendReport>>,
     /// What the node's sources list for each linked peer, as candidates.
     pub(in crate::node) listings: crate::node::handlers::path_intake::Listings,
 }

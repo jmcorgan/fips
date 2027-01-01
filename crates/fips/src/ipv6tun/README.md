@@ -135,7 +135,7 @@ The node's side of the run-time seam is in `crates/fips/src/node`:
 
 - **The link** (`link.rs`). `handlers/host_link.rs` answers the adapter's
   `Attach`, sends it `FromMesh` messages such as `Attached`, and handles
-  each `Datagram` it sends. `lifecycle/supervisor.rs` holds the node's end
+  each `Datagram` it sends. `runtime/adapter.rs` holds the node's end
   (`HostLink`) and the receivers (`DatagramRx`, `LearnedRx`) until
   `dataplane/rx_loop.rs` takes them to drain the adapter's datagrams and
   learned keys (`Learned`). `handlers/session.rs` hands the adapter refusals
@@ -149,7 +149,7 @@ The node's side of the run-time seam is in `crates/fips/src/node`:
 - **The handles** (`lifecycle.rs`). `Node::new` and `Node::with_identity` in
   `mod.rs` build `Handles` from `adapter_settings`, which turns the node's
   configuration into `config::Settings` and the peer aliases into
-  `config::Alias`; `lifecycle/supervisor.rs` holds them. `lifecycle/` starts
+  `config::Alias`; `runtime/adapter.rs` holds them. `lifecycle/` starts
   and stops the TUN and DNS children through them, the receive loop and the
   handlers drive them for each packet (`outbound`, `answer`, `deliver`),
   `dataplane/rx_loop.rs` and `lifecycle/supervisor.rs` take a child's exit

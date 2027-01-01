@@ -719,7 +719,7 @@ async fn a_linked_peers_advert_of_an_address_no_transport_carries_is_read_every_
         NostrRendezvous::cached_advert_for_test(npub.clone(), endpoint, Node::now_ms() / 1000);
     engine.insert_advert_for_test(npub.clone(), advert).await;
     let node = &mut nodes[0].node;
-    node.supervisor.nostr_rendezvous.set_engine(engine);
+    node.runtime.features.nostr_mut().set_engine(engine);
     let peer = PeerConfig {
         npub,
         via_nostr: true,
@@ -729,8 +729,9 @@ async fn a_linked_peers_advert_of_an_address_no_transport_carries_is_read_every_
         .await
         .expect("precondition: B is configured");
     let listed = node
-        .supervisor
-        .nostr_rendezvous
+        .runtime
+        .features
+        .nostr()
         .cached_addresses(
             &peer,
             &[],

@@ -2,7 +2,7 @@ use super::*;
 use crate::ReceivedPacket;
 use crate::hosts::HostMap;
 use crate::node::acl::PeerAclReloader;
-use crate::node::reloadable::HostMapReloadable;
+use crate::node::names::Names;
 use crate::proto::fmp::wire::{build_msg1, build_msg2};
 use fips_core::utils::index::SessionIndex;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::time::Duration;
 fn make_acl_node() -> (tempfile::TempDir, Node) {
     let dir = tempfile::tempdir().unwrap();
     let mut node = Node::new(Config::new()).unwrap();
-    node.peer_acl = PeerAclReloader::with_paths(
+    node.runtime.acl = PeerAclReloader::with_paths(
         dir.path().join("peers.allow"),
         dir.path().join("peers.deny"),
     );
@@ -92,7 +92,7 @@ async fn outbound_denied_at_msg2(
     let node_b = make_node();
     let dir = tempfile::tempdir().unwrap();
     let mut node_a = Node::new(config_a(&node_b.npub())).unwrap();
-    node_a.peer_acl = PeerAclReloader::with_paths(allow_path(&dir), deny_path(&dir));
+    node_a.runtime.acl = PeerAclReloader::with_paths(allow_path(&dir), deny_path(&dir));
 
     let transport_id = TransportId::new(1);
     let remote_addr = TransportAddr::from_string("127.0.0.1:5001");
@@ -215,7 +215,7 @@ async fn test_host_map_hot_reloads_from_tick() {
     let hosts_path = dir.path().join("hosts");
 
     let mut node = Node::new(Config::new()).unwrap();
-    node.host_map = HostMapReloadable::new(HostMap::new(), hosts_path.clone());
+    node.names = Names::new(HostMap::new(), hosts_path.clone());
 
     let peer = Identity::generate();
     let peer_addr = *PeerIdentity::from_pubkey_full(peer.pubkey_full()).node_addr();

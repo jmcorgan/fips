@@ -374,11 +374,13 @@ impl Pair {
         for at in 0..2 {
             let other = *self.nodes[1 - at].node.node_addr();
             let node = &mut self.nodes[at].node;
-            node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+            node.runtime
+                .pools
+                .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
             if let Some(offer) = node.get_peer(&other).map(|p| p.offer_to_workers()) {
                 node.run_link_outputs(&other, offer);
             }
-            self.events[at] = node.decrypt_fallback_rx.take();
+            self.events[at] = node.runtime.pools.take_events();
         }
     }
 
@@ -391,7 +393,7 @@ impl Pair {
             let Some(mut rx) = self.events[at].take() else {
                 continue;
             };
-            if let Some(pool) = self.nodes[at].node.supervisor.decrypt_workers.as_ref() {
+            if let Some(pool) = self.nodes[at].node.runtime.pools.decrypt() {
                 pool.barrier();
             }
             while let Ok(event) = rx.try_recv() {

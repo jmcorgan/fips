@@ -432,7 +432,7 @@ async fn full_started(tun: &str) -> Node {
         (NodeState::Degraded, [Child::Tun].into()),
         "precondition: every child but the TUN came up"
     );
-    node.supervisor.ipv6tun.name_tun(tun);
+    node.runtime.adapter.ipv6tun_mut().name_tun(tun);
     node
 }
 
@@ -782,9 +782,9 @@ async fn served(node: &mut Node, shutdown: impl Future<Output = ()>) -> Vec<Arm>
 #[cfg(unix)]
 async fn arms(node: &mut Node) -> Vec<Arm> {
     // The first tick is the only one this test wants.
-    node.test_tick = Some(Duration::from_secs(3600));
+    node.runtime.seams.set_tick(Duration::from_secs(3600));
     let (packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     packets
         .try_send(ReceivedPacket::new(
             TransportId::new(99),
@@ -862,11 +862,13 @@ async fn the_receive_loop_polls_its_arms_in_the_written_order() {
         remote_addr: TransportAddr::from_string("nobody"),
         fmp_flags: 0,
     });
-    assert!(node.decrypt_fallback_tx.send(failure).is_ok());
+    assert!(node.runtime.pools.events_tx().send(failure).is_ok());
     let (_children, rx) = primed(Child::Mdns);
-    node.child_exit_rx = Some(rx);
-    node.supervisor.exit_rx = Some(node.supervisor.ipv6tun.exits());
-    let exits = node.supervisor.ipv6tun.exit_sender().unwrap();
+    node.runtime.inlets.stage_exits(rx);
+    node.runtime
+        .inlets
+        .set_adapter_exits(node.runtime.adapter.ipv6tun_mut().exits());
+    let exits = node.runtime.adapter.ipv6tun().exit_sender().unwrap();
     exits.try_send(Exit::Dns).unwrap();
     // A transport no peer uses: an edge that takes the held peer's away
     // could withdraw the peer and end the loop early.
@@ -875,21 +877,21 @@ async fn the_receive_loop_polls_its_arms_in_the_written_order() {
         present: true,
         health_relevant: true,
     });
-    node.transport_presence_rx = Some(rx);
+    node.runtime.inlets.stage_presence(None, rx);
     let (_datagrams, rx) = primed(Datagram {
         peer: PeerKey::from_xonly(&stranger()),
         payload: vec![0; 40],
     });
-    node.supervisor.datagram_rx = Some(rx);
+    node.runtime.adapter.stage_datagrams(rx);
     let (_app, rx) = primed(vec![0; 40]);
-    node.supervisor.ipv6tun.install_outbound(rx);
+    node.runtime.adapter.ipv6tun_mut().install_outbound(rx);
     let (_netmon, rx) = primed(NetChange::for_test(1));
-    node.supervisor.netmon_rx = Some(rx);
+    node.runtime.inlets.set_netmon(rx);
     let (_reports, rx) = primed(SendReport {
         transport: TransportId::new(1),
         dest: "127.0.0.1:9".parse().unwrap(),
     });
-    node.paths.reports = Some(rx);
+    node.runtime.pools.stage_reports(rx);
     crate::node::order::plug();
     let (response, _answer) = tokio::sync::oneshot::channel();
     crate::node::order::on_lend(move |lent: Lent| {
@@ -956,9 +958,9 @@ async fn learned_keys_are_read_before_a_network_change() {
         peer: PeerKey::from_xonly(&stranger()),
         seq: 1,
     });
-    node.supervisor.learned_rx = Some(rx);
+    node.runtime.adapter.stage_learned(rx);
     let (_netmon, rx) = primed(crate::node::netmon::NetChange::for_test(1));
-    node.supervisor.netmon_rx = Some(rx);
+    node.runtime.inlets.set_netmon(rx);
 
     holds(
         "the receive loop with a learned key",
@@ -986,11 +988,11 @@ async fn a_passed_drain_deadline_waits_for_an_arm_that_is_ready() {
 
     let mut nodes = drained_after(0).await;
     let node = &mut nodes[0].node;
-    node.test_tick = Some(Duration::from_secs(3600));
+    node.runtime.seams.set_tick(Duration::from_secs(3600));
     let (_packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     let (presence, rx) = tokio::sync::mpsc::channel(4);
-    node.transport_presence_rx = Some(rx);
+    node.runtime.inlets.stage_presence(None, rx);
 
     let edge = presence.clone();
     let arms = served(node, async move {
@@ -1020,9 +1022,9 @@ async fn a_passed_drain_deadline_waits_for_an_arm_that_is_ready() {
 async fn a_tick_due_at_the_drain_deadline_runs_before_it() {
     let mut nodes = drained_after(1).await;
     let node = &mut nodes[0].node;
-    node.test_tick = Some(Duration::from_secs(1));
+    node.runtime.seams.set_tick(Duration::from_secs(1));
     let (_packets, rx) = packet_channel(8);
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
 
     let mut arms = served(node, std::future::ready(())).await;
     // The loop goes idle here until its timers fall due, and it watches the
@@ -1087,8 +1089,7 @@ async fn an_attach_and_a_detach_keep_their_inner_order() {
 async fn a_failed_adoption_undoes_itself_in_the_written_order() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
     // No session index can be allocated, so the dial that ends the adoption
     // fails.

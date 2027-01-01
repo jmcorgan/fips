@@ -1712,8 +1712,9 @@ async fn carrier_loss_moves_the_link_and_its_mtu_to_the_standby() {
     let limit = crate::node::path_mtu::payload_limit(1200);
     let replica = nodes[0]
         .node
-        .supervisor
-        .ipv6tun
+        .runtime
+        .adapter
+        .ipv6tun_mut()
         .applied()
         .2
         .read()

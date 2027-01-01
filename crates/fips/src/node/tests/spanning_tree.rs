@@ -610,11 +610,10 @@ fn drain_steps(nodes: &[TestNode]) -> bool {
 /// thread of its own, so a step then waits until each node's workers have
 /// handled everything they were sent (bounded at 60 s by the pool's
 /// barrier), as a real sleep would usually have given them time to. That
-/// puts each result in the node's `decrypt_fallback_rx`; the drain does not
-/// read that channel (only the receive loop does), so a frame a worker
-/// opened is handled, not processed. Encrypt workers need no such wait: the
-/// pipelined send that hands them a frame takes only a UDP transport, so a
-/// loopback send never reaches them.
+/// puts each result on the channel the node's receive loop reads; the drain
+/// does not read it, so a frame a worker opened is handled, not processed.
+/// Encrypt workers need no such wait: the pipelined send that hands them a
+/// frame takes only a UDP transport, so a loopback send never reaches them.
 async fn drain_wait(nodes: &[TestNode], d: Duration) {
     if !drain_steps(nodes) {
         tokio::time::sleep(d).await;
@@ -627,7 +626,7 @@ async fn drain_wait(nodes: &[TestNode], d: Duration) {
     tokio::task::yield_now().await;
     #[cfg(unix)]
     for tn in nodes {
-        if let Some(pool) = tn.node.supervisor.decrypt_workers.as_ref()
+        if let Some(pool) = tn.node.runtime.pools.decrypt()
             && !node_fault!(DrainSkipsWorkerWait)
         {
             pool.barrier();
@@ -2086,7 +2085,11 @@ async fn a_stepped_drain_refuses_a_node_whose_loopback_delivery_is_delayed() {
 async fn a_stepped_drain_returns_only_after_the_decrypt_workers_handled_what_they_were_sent() {
     use crate::node::decrypt_worker::DecryptWorkerPool;
     let mut nodes = vec![make_test_node().await, make_test_node().await];
-    nodes[1].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::deferred());
+    nodes[1]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::deferred()));
     initiate_handshake(&mut nodes, 0, 1).await;
     drain_all_packets(&mut nodes, false).await;
     assert!(
@@ -2095,8 +2098,9 @@ async fn a_stepped_drain_returns_only_after_the_decrypt_workers_handled_what_the
     );
     let mut events = nodes[1]
         .node
-        .decrypt_fallback_rx
-        .take()
+        .runtime
+        .pools
+        .take_events()
         .expect("precondition: the worker event receiver");
     let handled = std::iter::from_fn(|| events.try_recv().ok()).count();
     cleanup_nodes(&mut nodes).await;

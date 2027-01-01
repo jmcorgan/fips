@@ -192,7 +192,7 @@ fn full_feed(
     Option<crate::transport::PacketTx>,
 ) {
     let (packet_tx, packet_rx) = packet_channel(1024);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(None, packet_rx);
     match arm {
         Arm::Packet => {
             let packet = || {
@@ -206,7 +206,7 @@ fn full_feed(
         }
         Arm::Datagram => {
             let (tx, rx) = tokio::sync::mpsc::channel(1024);
-            node.supervisor.datagram_rx = Some(rx);
+            node.runtime.adapter.stage_datagrams(rx);
             let peer = crate::ipv6tun::link::any_key();
             let datagram = move || crate::ipv6tun::link::Datagram {
                 peer,
@@ -217,7 +217,7 @@ fn full_feed(
         }
         Arm::AppTun => {
             let (tx, rx) = tokio::sync::mpsc::channel(1024);
-            node.supervisor.ipv6tun.install_outbound(rx);
+            node.runtime.adapter.ipv6tun_mut().install_outbound(rx);
             let feeders = full_feeders(tx, || vec![0u8; 40], stock, pace, tally);
             (feeders, Some(packet_tx))
         }
@@ -383,7 +383,7 @@ fn short_feed(
     Option<crate::transport::PacketTx>,
 ) {
     let (packet_tx, packet_rx) = packet_channel(1024);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(None, packet_rx);
     match arm {
         Arm::Packet => {
             let packet = || {
@@ -400,7 +400,7 @@ fn short_feed(
         }
         Arm::Datagram => {
             let (tx, rx) = tokio::sync::mpsc::channel(1024);
-            node.supervisor.datagram_rx = Some(rx);
+            node.runtime.adapter.stage_datagrams(rx);
             let peer = crate::ipv6tun::link::any_key();
             let datagram = move || crate::ipv6tun::link::Datagram {
                 peer,
@@ -411,7 +411,7 @@ fn short_feed(
         }
         Arm::AppTun => {
             let (tx, rx) = tokio::sync::mpsc::channel(1024);
-            node.supervisor.ipv6tun.install_outbound(rx);
+            node.runtime.adapter.ipv6tun_mut().install_outbound(rx);
             let feeder = short_feeder(tx, || vec![0u8; 40], burst, pause, sent, stop);
             (feeder, Some(packet_tx))
         }
@@ -580,14 +580,16 @@ async fn a_frame_queued_behind_a_full_default_receive_buffer_is_not_refused_when
     let tid = TransportId::new(1);
     let (mut node, peer, index, mut far_side) = promoted_peer_with_the_far_side_session(tid);
     let original = TransportAddr::from_string(PROMOTED_ADDR);
-    node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+    node.runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);
     assert!(
         node.decrypt_registered_sessions.contains(&index.as_u32()),
         "precondition: the session is registered with the worker"
     );
-    let mut events = node.decrypt_fallback_rx.take().unwrap();
+    let mut events = node.runtime.pools.take_events().unwrap();
 
     // Sealed in counter order; the last is the probe, and it is read first.
     let mut frames: Vec<_> = (0..=held)
@@ -596,7 +598,7 @@ async fn a_frame_queued_behind_a_full_default_receive_buffer_is_not_refused_when
     let probe = frames.pop().unwrap();
     for (sent, frame) in std::iter::once(probe).chain(frames).enumerate() {
         if sent > 0 && sent % (DECRYPT_QUEUE / 2) == 0 {
-            node.supervisor.decrypt_workers.as_ref().unwrap().barrier();
+            node.runtime.pools.decrypt().unwrap().barrier();
         }
         node.process_packet(ReceivedPacket::new(tid, original.clone(), frame))
             .await;
@@ -664,14 +666,16 @@ async fn a_replay_the_decrypt_worker_refuses_is_counted_on_the_peer() {
     let tid = TransportId::new(1);
     let (mut node, peer, index, frame) = peer_and_frame(tid);
     let original = TransportAddr::from_string(PROMOTED_ADDR);
-    node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+    node.runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);
     assert!(
         node.decrypt_registered_sessions.contains(&index.as_u32()),
         "precondition: the session is registered with the worker"
     );
-    let mut events = node.decrypt_fallback_rx.take().unwrap();
+    let mut events = node.runtime.pools.take_events().unwrap();
     for _ in 0..2 {
         node.handle_encrypted_frame(ReceivedPacket::new(tid, original.clone(), frame.clone()))
             .await;
@@ -715,8 +719,16 @@ async fn a_promoted_session_reaches_the_decrypt_workers_with_the_peers_total() {
         make_test_node_with_config(rekey_config(60), 1280).await,
         make_test_node_with_config(rekey_config(60), 1280).await,
     ];
-    nodes[0].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
-    nodes[1].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+    nodes[0]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
+    nodes[1]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
     initiate_handshake(&mut nodes, 0, 1).await;
     drain_all_packets(&mut nodes, false).await;
     let addr0 = *nodes[0].node.node_addr();
@@ -738,7 +750,7 @@ async fn a_promoted_session_reaches_the_decrypt_workers_with_the_peers_total() {
         "defect: the responder's promoted session did not reach its worker"
     );
 
-    let mut events = nodes[0].node.decrypt_fallback_rx.take().unwrap();
+    let mut events = nodes[0].node.runtime.pools.take_events().unwrap();
     heartbeat(&mut nodes[1], &addr0).await;
     let TestNode {
         node, packet_rx, ..
@@ -750,7 +762,7 @@ async fn a_promoted_session_reaches_the_decrypt_workers_with_the_peers_total() {
         .get_peer(&addr1)
         .unwrap()
         .replay_suppressed_total();
-    nodes[0].node.decrypt_fallback_rx = Some(events);
+    nodes[0].node.runtime.pools.return_events(events);
     cleanup_nodes(&mut nodes).await;
     assert_eq!(
         total, 1,
@@ -852,10 +864,14 @@ async fn a_worker_refusal_after_a_rekey_cutover_reaches_the_same_total() {
     let mut nodes = linked_pair(rekey_config(60), rekey_config(60)).await;
     let addr0 = *nodes[0].node.node_addr();
     let addr1 = *nodes[1].node.node_addr();
-    nodes[0].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+    nodes[0]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
     let offer = nodes[0].node.get_peer(&addr1).unwrap().offer_to_workers();
     nodes[0].node.run_link_outputs(&addr1, offer);
-    let mut events = nodes[0].node.decrypt_fallback_rx.take().unwrap();
+    let mut events = nodes[0].node.runtime.pools.take_events().unwrap();
     let first = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert!(
         nodes[0]
@@ -901,7 +917,7 @@ async fn a_worker_refusal_after_a_rekey_cutover_reaches_the_same_total() {
 
     let peer = nodes[0].node.get_peer(&addr1).unwrap();
     let total = peer.replay_suppressed_total();
-    nodes[0].node.decrypt_fallback_rx = Some(events);
+    nodes[0].node.runtime.pools.return_events(events);
     cleanup_nodes(&mut nodes).await;
     assert_eq!(total, 2, "the new session's refusal reached the total");
 }
@@ -917,10 +933,14 @@ async fn a_worker_refusal_after_a_move_reaches_the_same_total() {
     let mut nodes = linked_pair(rekey_config(60), rekey_config(60)).await;
     let addr0 = *nodes[0].node.node_addr();
     let addr1 = *nodes[1].node.node_addr();
-    nodes[0].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+    nodes[0]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
     let offer = nodes[0].node.get_peer(&addr1).unwrap().offer_to_workers();
     nodes[0].node.run_link_outputs(&addr1, offer);
-    let mut events = nodes[0].node.decrypt_fallback_rx.take().unwrap();
+    let mut events = nodes[0].node.runtime.pools.take_events().unwrap();
     let first = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert!(
         nodes[0]
@@ -964,7 +984,7 @@ async fn a_worker_refusal_after_a_move_reaches_the_same_total() {
 
     let peer = nodes[0].node.get_peer(&addr1).unwrap();
     let total = peer.replay_suppressed_total();
-    nodes[0].node.decrypt_fallback_rx = Some(events);
+    nodes[0].node.runtime.pools.return_events(events);
     cleanup_nodes(&mut nodes).await;
     assert_eq!(total, 2, "the new session's refusal reached the total");
 }
@@ -984,10 +1004,14 @@ async fn a_refusal_by_the_left_sessions_worker_after_a_move_reaches_the_peers_to
     let addr0 = *nodes[0].node.node_addr();
     let addr1 = *nodes[1].node.node_addr();
     let (start, held) = std::sync::mpsc::channel();
-    nodes[0].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::held(held));
+    nodes[0]
+        .node
+        .runtime
+        .pools
+        .set_decrypt(Some(DecryptWorkerPool::held(held)));
     let offer = nodes[0].node.get_peer(&addr1).unwrap().offer_to_workers();
     nodes[0].node.run_link_outputs(&addr1, offer);
-    let mut events = nodes[0].node.decrypt_fallback_rx.take().unwrap();
+    let mut events = nodes[0].node.runtime.pools.take_events().unwrap();
     let first = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert!(
         nodes[0]
@@ -1054,7 +1078,7 @@ async fn a_refusal_by_the_left_sessions_worker_after_a_move_reaches_the_peers_to
         .get_peer(&addr1)
         .unwrap()
         .replay_suppressed_total();
-    nodes[0].node.decrypt_fallback_rx = Some(events);
+    nodes[0].node.runtime.pools.return_events(events);
     cleanup_nodes(&mut nodes).await;
     assert_eq!(
         total, 1,

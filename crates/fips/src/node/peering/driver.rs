@@ -204,7 +204,7 @@ impl Node {
             // `via_nostr` peer starts this refresh itself, and a new advert is
             // then dialed as soon as it lands.
             if !peer_config.via_nostr
-                && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
+                && let Some(bootstrap) = self.runtime.features.nostr().engine_arc()
             {
                 let npub = peer_config.npub.clone();
                 tokio::spawn(async move {
@@ -298,7 +298,7 @@ impl Node {
     /// they changed since the last push. Called once per tick, so a dropped
     /// link or a configuration reload takes effect on the next tick.
     pub(in crate::node) fn push_advert_protection(&mut self) {
-        let Some(engine) = self.supervisor.nostr_rendezvous.engine_arc() else {
+        let Some(engine) = self.runtime.features.nostr().engine_arc() else {
             return;
         };
         let set = self.advert_protection_set();
@@ -329,7 +329,7 @@ impl Node {
     /// since the last push. Called once per tick, and by `update_peers` at
     /// once, so a peer added at run time is answered before the next tick.
     pub(in crate::node) fn push_offer_peers(&mut self) {
-        let Some(engine) = self.supervisor.nostr_rendezvous.engine_arc() else {
+        let Some(engine) = self.runtime.features.nostr().engine_arc() else {
             return;
         };
         let set = self.offer_peer_set();

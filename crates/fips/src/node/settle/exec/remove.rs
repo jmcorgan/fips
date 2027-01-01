@@ -100,8 +100,8 @@ impl Node {
         let transport_id = peer.transport_id();
         let epoch = peer.remote_epoch();
         let peer_name = self
-            .peer_aliases
-            .get(node_addr)
+            .names
+            .alias(node_addr)
             .cloned()
             .unwrap_or_else(|| peer.identity().short_npub());
         // Close the peer's machines, then end its record. Closing changes

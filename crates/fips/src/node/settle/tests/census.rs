@@ -1,12 +1,12 @@
 //! The census of the node's state, and the scan that keeps a peer's record
 //! closed.
 //!
-//! Every field of `Node`, of the path driver, and of the runtime and its parts
-//! is listed here with what holds it: one of this module's per-peer map
-//! wrappers, the facets of the transition table whose rows it holds, or an
-//! exemption with its reason. The list is read against the struct's source, so
-//! a field added with no line, or a line left for a field that is gone, fails
-//! whatever the field's type. A struct inside
+//! Every field of `Node`, of the names, of the path driver, and of the runtime
+//! and its parts is listed here with what holds it: one of this module's
+//! per-peer map wrappers, the facets of the transition table whose rows it
+//! holds, or an exemption with its reason. The list is read against the
+//! struct's source, so a field added with no line, or a line left for a field
+//! that is gone, fails whatever the field's type. A struct inside
 //! another has a list of its own, and the facets of the two lists are the
 //! same. That catches what a scan for types naming a peer cannot: a per-peer
 //! map inside a new struct, or behind a type alias. What it still cannot catch
@@ -62,19 +62,12 @@ const NODE: &[(&str, Held)] = &[
     ("bloom_state", Facets(&[Facet::Bloom])),
     ("coord_cache", Exempt(BY_DEST)),
     ("path_mtu_lookup", Facets(&[Facet::PathMtu])),
-    ("node_mtu", Exempt(NODE_WIDE)),
     ("path_mtu_seeded_by", Facets(&[Facet::PathMtu])),
-    ("netmon_trigger", Exempt(NODE_WIDE)),
     ("links", Table),
     (
         "runtime",
         Facets(&[Facet::Verified, Facet::Connection, Facet::Bootstrap]),
     ),
-    ("packet_rx", Exempt(CHANNEL)),
-    ("child_exit_tx", Exempt(CHANNEL)),
-    ("child_exit_rx", Exempt(CHANNEL)),
-    ("transport_presence_tx", Exempt(CHANNEL)),
-    ("transport_presence_rx", Exempt(CHANNEL)),
     ("handshakes", Table),
     ("peers", Table),
     ("sessions", Facets(&[Facet::Session])),
@@ -83,9 +76,6 @@ const NODE: &[(&str, Held)] = &[
     ("pending_tun_since", Exempt(HELD)),
     ("routing_hold", Exempt(NODE_WIDE)),
     ("pending_tun_bound_log", Exempt(LATCH)),
-    // Each record names its epoch, and one whose epoch is gone is dropped
-    // when the queue is read.
-    ("unsent", Exempt(CHANNEL)),
     ("native", Exempt(NODE_WIDE)),
     ("pending_native", Exempt(HELD)),
     ("lookup", Facets(&[Facet::LookupBackoff])),
@@ -97,11 +87,6 @@ const NODE: &[(&str, Held)] = &[
     ("stats", Exempt(COUNTS)),
     ("metrics", Exempt(COUNTS)),
     ("stats_history", Exempt(COUNTS)),
-    ("stats_snapshot", Exempt(SNAPSHOT)),
-    ("routing_snapshot", Exempt(SNAPSHOT)),
-    ("entities_snapshot", Exempt(SNAPSHOT)),
-    ("native_snapshot", Exempt(SNAPSHOT)),
-    ("ble_radio", Exempt(NODE_WIDE)),
     (
         "index_allocator",
         Exempt("allocates the indices the rekey machine holds, whose row says when they go"),
@@ -135,7 +120,6 @@ const NODE: &[(&str, Held)] = &[
     ("msg1_rate_limiter", Exempt(BUDGET)),
     ("setup_rate_limiter", Exempt(BUDGET)),
     ("setup_clock", Exempt(TEST)),
-    ("test_tick", Exempt(TEST)),
     ("peer_error_budget", Exempt(BUDGET)),
     ("coord_hint_budget", Exempt(BUDGET)),
     ("routing", Exempt(BY_DEST)),
@@ -151,9 +135,7 @@ const NODE: &[(&str, Held)] = &[
     ("estimated_mesh_size", Exempt(NODE_WIDE)),
     ("last_mesh_size_log", Exempt(PACING)),
     ("seq_origin", Exempt(NODE_WIDE)),
-    ("peer_aliases", Exempt(FROM_FILES)),
-    ("peer_acl", Exempt(FROM_FILES)),
-    ("host_map", Exempt(FROM_FILES)),
+    ("names", Exempt(FROM_FILES)),
     (
         "decrypt_registered_sessions",
         Exempt(
@@ -167,8 +149,12 @@ const NODE: &[(&str, Held)] = &[
             "working memory a rekey machine opens one frame into; it means nothing between calls",
         ),
     ),
-    ("decrypt_fallback_rx", Exempt(CHANNEL)),
-    ("decrypt_fallback_tx", Exempt(CHANNEL)),
+];
+
+/// Every field of the node's names, with what holds it.
+const NAMES: &[(&str, Held)] = &[
+    ("hosts", Exempt(FROM_FILES)),
+    ("aliases", Exempt(FROM_FILES)),
 ];
 
 /// Every field of the path driver, with what holds it.
@@ -181,7 +167,6 @@ const PATH_DRIVER: &[(&str, Held)] = &[
     ),
     ("polls", Exempt(TEST)),
     ("carrier", Facets(&[Facet::PathCarrier])),
-    ("reports", Exempt(CHANNEL)),
     ("listings", Facets(&[Facet::PathListings])),
 ];
 
@@ -204,10 +189,111 @@ const ADOPTED: &[(&str, Held)] = &[
 ];
 
 /// Every field of the runtime, with what holds it.
-const RUNTIME: &[(&str, Held)] = &[(
-    "transports",
-    Facets(&[Facet::Verified, Facet::Connection, Facet::Bootstrap]),
-)];
+const RUNTIME: &[(&str, Held)] = &[
+    ("seams", Exempt(NODE_WIDE)),
+    (
+        "features",
+        Exempt("the handles of the Nostr and mDNS rendezvous"),
+    ),
+    (
+        "pools",
+        Exempt("worker threads and the channels they answer on"),
+    ),
+    (
+        "adapter",
+        Exempt("the IPv6 adapter's handles and the ends of its link"),
+    ),
+    (
+        "transports",
+        Facets(&[Facet::Verified, Facet::Connection, Facet::Bootstrap]),
+    ),
+    ("inlets", Exempt(CHANNEL)),
+    ("watch", Exempt(NODE_WIDE)),
+    // Each record names its epoch, and one whose epoch is gone is dropped
+    // when the queue is read.
+    ("unsent", Exempt(CHANNEL)),
+    ("acl", Exempt(FROM_FILES)),
+    ("published", Exempt(SNAPSHOT)),
+];
+
+/// Every field of the runtime's published snapshots, with what holds it.
+const PUBLISHED: &[(&str, Held)] = &[
+    ("stats", Exempt(SNAPSHOT)),
+    ("routing", Exempt(SNAPSHOT)),
+    ("entities", Exempt(SNAPSHOT)),
+    ("native", Exempt(SNAPSHOT)),
+];
+
+/// Every field of the runtime's seams, with what holds it.
+const SEAMS: &[(&str, Held)] = &[
+    ("udp_fd_tx", Exempt(CHANNEL)),
+    ("ble_radio", Exempt(NODE_WIDE)),
+    ("tick", Exempt(TEST)),
+];
+
+/// Every field of the runtime's features, with what holds it.
+const FEATURES: &[(&str, Held)] = &[
+    (
+        "nostr",
+        Exempt("the engine's handle and what it was last sent, nothing of a peer"),
+    ),
+    (
+        "lan",
+        Exempt("the engine's handle: what it finds is held by the peering state"),
+    ),
+];
+
+/// Every field of the runtime's inlets, with what holds it.
+const INLETS: &[(&str, Held)] = &[
+    ("packet_tx", Exempt(CHANNEL)),
+    ("packet_rx", Exempt(CHANNEL)),
+    ("child_exit_tx", Exempt(CHANNEL)),
+    ("child_exit_rx", Exempt(CHANNEL)),
+    ("presence_tx", Exempt(CHANNEL)),
+    ("presence_rx", Exempt(CHANNEL)),
+    ("exit_rx", Exempt(CHANNEL)),
+    ("netmon_rx", Exempt(CHANNEL)),
+];
+
+/// Every field of the runtime's pools, with what holds it.
+const POOLS: &[(&str, Held)] = &[
+    ("events_rx", Exempt(CHANNEL)),
+    (
+        "encrypt",
+        Exempt("worker threads, each holding a frame only while it seals and sends it"),
+    ),
+    (
+        "decrypt",
+        Exempt(
+            "worker threads, whose sessions follow the rekey machine's indices: \
+             registered at an offer, dropped at the revoke",
+        ),
+    ),
+    ("events_tx", Exempt(CHANNEL)),
+    ("reports", Exempt(CHANNEL)),
+    ("staged", Exempt("the pools a test hands to the next start")),
+];
+
+/// Every field of the runtime's adapter, with what holds it.
+const ADAPTER: &[(&str, Held)] = &[
+    (
+        "ipv6tun",
+        Exempt(
+            "the adapter's handles: what they hold per peer is the adapter's copy, \
+             which it changes on the node's messages",
+        ),
+    ),
+    ("host_link", Exempt(CHANNEL)),
+    ("datagram_rx", Exempt(CHANNEL)),
+    ("learned_rx", Exempt(CHANNEL)),
+    ("mtu", Exempt(NODE_WIDE)),
+];
+
+/// Every field of the runtime's watch, with what holds it.
+const WATCH: &[(&str, Held)] = &[
+    ("task", Exempt("the network detector's task")),
+    ("trigger", Exempt(NODE_WIDE)),
+];
 
 /// The setters `ActivePeer` has, the last three only under `cfg(test)`. A
 /// peer's state changes by the event that changes it, not by a setter, so a
@@ -227,14 +313,29 @@ const SETTERS: &[&str] = &[
 ];
 
 static NODE_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../mod.rs")));
+static NAMES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../names.rs")));
 static PATH_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../handlers/path.rs")));
 static RUNTIME_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../runtime/mod.rs")));
+static PUBLISHED_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/published.rs")));
+static SEAMS_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/seams.rs")));
+static FEATURES_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/features.rs")));
+static INLETS_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/inlets.rs")));
+static POOLS_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/pools.rs")));
+static ADAPTER_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/adapter.rs")));
 static TRANSPORTS_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../runtime/transports.rs")));
 static ADOPTED_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../runtime/adopted.rs")));
+static WATCH_SOURCE: LazyLock<String> =
+    LazyLock::new(|| with_lf(include_str!("../../runtime/watch.rs")));
 static ACTIVE_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../../peer/active.rs")));
 static DATA_SOURCE: LazyLock<String> =
@@ -465,11 +566,20 @@ fn every_path_driver_field_has_an_owner() {
 }
 
 #[test]
-fn every_field_of_the_runtime_and_its_parts_has_an_owner_and_the_scan_finds_a_planted_one() {
-    let parts: [(&str, &str, List); 3] = [
+fn every_field_of_the_names_the_runtime_and_its_parts_has_an_owner_and_the_scan_finds_a_planted_one()
+ {
+    let parts: [(&str, &str, List); 11] = [
+        (&NAMES_SOURCE, "Names", NAMES),
         (&RUNTIME_SOURCE, "Runtime", RUNTIME),
+        (&SEAMS_SOURCE, "Seams", SEAMS),
+        (&FEATURES_SOURCE, "Features", FEATURES),
+        (&INLETS_SOURCE, "Inlets", INLETS),
+        (&POOLS_SOURCE, "Pools", POOLS),
+        (&ADAPTER_SOURCE, "Adapter", ADAPTER),
+        (&WATCH_SOURCE, "Watch", WATCH),
         (&TRANSPORTS_SOURCE, "Transports", TRANSPORTS),
         (&ADOPTED_SOURCE, "Adopted", ADOPTED),
+        (&PUBLISHED_SOURCE, "Published", PUBLISHED),
     ];
     for (source, name, census) in parts {
         assert_eq!(
@@ -495,14 +605,22 @@ fn every_field_of_the_runtime_and_its_parts_has_an_owner_and_the_scan_finds_a_pl
 #[test]
 fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
     for (outer, field, inner) in [
+        (("Node", NODE), "names", ("Names", NAMES)),
         (("Node", NODE), "paths", ("PathDriver", PATH_DRIVER)),
         (("Transports", TRANSPORTS), "adopted", ("Adopted", ADOPTED)),
         (("Node", NODE), "runtime", ("Runtime", RUNTIME)),
+        (("Runtime", RUNTIME), "seams", ("Seams", SEAMS)),
+        (("Runtime", RUNTIME), "features", ("Features", FEATURES)),
         (
             ("Runtime", RUNTIME),
             "transports",
             ("Transports", TRANSPORTS),
         ),
+        (("Runtime", RUNTIME), "inlets", ("Inlets", INLETS)),
+        (("Runtime", RUNTIME), "pools", ("Pools", POOLS)),
+        (("Runtime", RUNTIME), "adapter", ("Adapter", ADAPTER)),
+        (("Runtime", RUNTIME), "watch", ("Watch", WATCH)),
+        (("Runtime", RUNTIME), "published", ("Published", PUBLISHED)),
     ] {
         assert_eq!(
             split(outer, field, inner),
@@ -535,10 +653,18 @@ fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
 fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_table() {
     for (field, held) in NODE
         .iter()
+        .chain(NAMES)
         .chain(PATH_DRIVER)
         .chain(TRANSPORTS)
         .chain(ADOPTED)
         .chain(RUNTIME)
+        .chain(SEAMS)
+        .chain(FEATURES)
+        .chain(INLETS)
+        .chain(POOLS)
+        .chain(ADAPTER)
+        .chain(WATCH)
+        .chain(PUBLISHED)
     {
         if let Exempt(reason) = held {
             assert!(

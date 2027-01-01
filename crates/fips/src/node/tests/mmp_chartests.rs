@@ -592,3 +592,59 @@ async fn first_rtt_self_promotes_when_no_visible_root_is_smaller() {
         "the self-promotion is recorded as one parent switch"
     );
 }
+
+// ===========================================================================
+// The name in the metrics lines
+// ===========================================================================
+
+/// Give `addr` the display name `given`, and call the same node `host` in the
+/// host map: the two names a line can carry.
+fn name_twice(node: &mut Node, addr: NodeAddr, npub: &str) {
+    let mut hosts = crate::hosts::HostMap::new();
+    hosts.insert("host", npub).unwrap();
+    node.names =
+        crate::node::names::Names::new(hosts, std::path::PathBuf::from("/nonexistent/hosts"));
+    node.names.set_alias(addr, "given".to_string());
+    assert_eq!(
+        node.peer_display_name(&addr),
+        "host",
+        "precondition: the host map wins elsewhere"
+    );
+}
+
+/// The one captured line whose message is `message`.
+fn only_line(log: &crate::testutil::LogCapture, message: &str) -> String {
+    let mut lines = log.lines_with(message);
+    assert_eq!(lines.len(), 1, "precondition: one {message:?} line");
+    lines.remove(0)
+}
+
+#[tokio::test]
+async fn a_links_metrics_and_teardown_lines_carry_its_display_name_and_not_its_hostname() {
+    let mut node = make_node();
+    let addr = insert_link_peer(&mut node, MmpMode::Full);
+    let npub = node.get_peer(&addr).unwrap().npub();
+    name_twice(&mut node, addr, &npub);
+
+    let (log, _guard) = crate::testutil::capture_logs_scoped();
+    node.check_mmp_reports().await;
+    let line = only_line(&log, "MMP link metrics");
+    assert!(line.contains(" peer=given "), "defect: {line}");
+
+    node.remove_active_peer(&addr).expect("the peer is held");
+    let line = only_line(&log, "MMP link teardown");
+    assert!(line.contains(" peer=given "), "defect: {line}");
+}
+
+#[tokio::test]
+async fn a_sessions_metrics_line_carries_its_display_name_and_not_its_hostname() {
+    let mut node = make_node();
+    let addr = insert_session(&mut node, MmpMode::Full);
+    let key = node.get_session(&addr).unwrap().peer_key().unwrap();
+    name_twice(&mut node, addr, &PeerIdentity::from_pubkey(key).npub());
+
+    let (log, _guard) = crate::testutil::capture_logs_scoped();
+    node.check_session_mmp_reports().await;
+    let line = only_line(&log, "MMP session metrics");
+    assert!(line.contains(" session=given "), "defect: {line}");
+}

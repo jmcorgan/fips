@@ -92,7 +92,7 @@ fn published(data: &Value) -> Option<u64> {
 /// every 100 ms.
 async fn ticking_node(control: &Path) -> Node {
     let mut node = make_node_with(config_at(control, 1400));
-    node.test_tick = Some(Duration::from_millis(100));
+    node.runtime.seams.set_tick(Duration::from_millis(100));
     node.start().await.unwrap();
     node
 }
@@ -305,7 +305,7 @@ async fn the_composed_mtu_follows_a_transport_no_site_publishes_within_the_first
     let mut config = config_at(&control, 1400);
     config.tun.enabled = true;
     let mut node = make_node_with(config);
-    node.test_tick = Some(Duration::from_secs(3600));
+    node.runtime.seams.set_tick(Duration::from_secs(3600));
     let (_outbound, _inbound) = node.enable_app_owned_tun();
     node.start().await.unwrap();
     assert_eq!(node.ipv6tun_status().effective_ipv6_mtu, 1203);

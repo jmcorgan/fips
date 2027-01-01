@@ -73,29 +73,11 @@ pub(in crate::node) fn lost_workers(reported: usize, live: usize) -> bool {
 #[cfg(unix)]
 impl Node {
     /// Start the encrypt pool and install it, or the main-loop path when no
-    /// worker started. Under test, a pool staged in
-    /// [`StagedPools`](super::supervisor::StagedPools) is installed instead of
-    /// spawning one, so a pool that starts short can be driven through
-    /// start-up.
+    /// worker started. Under test, a pool staged in the node's pools is
+    /// installed instead of a spawned one, so a pool that starts short can be
+    /// driven through start-up.
     pub(in crate::node) fn start_encrypt_workers(&mut self, n: usize) -> PoolStart {
-        #[cfg(test)]
-        if let Some(pool) = self.supervisor.staged_pools.encrypt.take() {
-            return self.install_encrypt_workers(pool);
-        }
-        // The workers report each send they give up on as unreachable; the
-        // event loop takes the receiver and tells the links' path machines.
-        let (report, reports) = tokio::sync::mpsc::channel(64);
-        self.paths.reports = Some(reports);
-        let pool = crate::node::encrypt_worker::EncryptWorkerPool::spawn_reporting(n, report);
-        self.install_encrypt_workers(pool)
-    }
-
-    /// Install a started encrypt pool, or the main-loop path when none of
-    /// its workers started.
-    fn install_encrypt_workers(
-        &mut self,
-        pool: crate::node::encrypt_worker::EncryptWorkerPool,
-    ) -> PoolStart {
+        let pool = self.runtime.pools.build_encrypt(n);
         let start = report_pool_start("encrypt", pool.liveness());
         if start.up {
             info!(
@@ -103,40 +85,16 @@ impl Node {
                 "Spawned FMP-encrypt worker pool"
             );
         }
-        self.supervisor.encrypt_workers = start.keep.then_some(pool);
+        self.runtime.pools.set_encrypt(start.keep.then_some(pool));
         start
     }
 
     /// Start the decrypt pool and install it, or the main-loop path when no
-    /// worker started. Under test, a pool staged in
-    /// [`StagedPools`](super::supervisor::StagedPools) is installed instead of
-    /// spawning one, so a pool that starts short can be driven through
-    /// start-up.
-    ///
-    /// The channel the workers answer on is made with the node, and a receive
-    /// loop takes its receiver for good. A node started again after a loop has
-    /// run gets a new channel here, or its loop would hear nothing from the
-    /// workers. Each job carries its own sender, so a job left over from the
-    /// earlier run answers on the old channel, never into the new loop.
+    /// worker started. Under test, a pool staged in the node's pools is
+    /// installed instead of a spawned one, so a pool that starts short can be
+    /// driven through start-up.
     pub(in crate::node) fn start_decrypt_workers(&mut self, n: usize) -> PoolStart {
-        if self.decrypt_fallback_rx.is_none() {
-            let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
-            self.decrypt_fallback_tx = events_tx;
-            self.decrypt_fallback_rx = Some(events_rx);
-        }
-        #[cfg(test)]
-        if let Some(pool) = self.supervisor.staged_pools.decrypt.take() {
-            return self.install_decrypt_workers(pool);
-        }
-        self.install_decrypt_workers(crate::node::decrypt_worker::DecryptWorkerPool::spawn(n))
-    }
-
-    /// Install a started decrypt pool, or the main-loop path when none of
-    /// its workers started.
-    fn install_decrypt_workers(
-        &mut self,
-        pool: crate::node::decrypt_worker::DecryptWorkerPool,
-    ) -> PoolStart {
+        let pool = self.runtime.pools.build_decrypt(n);
         let start = report_pool_start("decrypt", pool.liveness());
         if start.up {
             info!(
@@ -144,7 +102,7 @@ impl Node {
                 "Spawned FMP-decrypt worker pool"
             );
         }
-        self.supervisor.decrypt_workers = start.keep.then_some(pool);
+        self.runtime.pools.set_decrypt(start.keep.then_some(pool));
         start
     }
 
@@ -152,7 +110,7 @@ impl Node {
     /// without one. A frame it takes is not sealed on the loop.
     #[cfg(test)]
     pub(in crate::node) fn frames_to_encrypt(&self) -> u64 {
-        let pool = self.supervisor.encrypt_workers.as_ref();
+        let pool = self.runtime.pools.encrypt();
         pool.map_or(0, |pool| pool.taken())
     }
 
@@ -160,7 +118,7 @@ impl Node {
     /// it was given.
     #[cfg(test)]
     pub(in crate::node) fn wait_for_decrypts(&self) {
-        if let Some(pool) = &self.supervisor.decrypt_workers {
+        if let Some(pool) = self.runtime.pools.decrypt() {
             pool.barrier();
         }
     }
@@ -170,7 +128,7 @@ impl Node {
     pub(in crate::node) fn next_opened(
         &mut self,
     ) -> Option<crate::node::decrypt_worker::DecryptWorkerEvent> {
-        self.decrypt_fallback_rx.as_mut()?.try_recv().ok()
+        self.runtime.pools.events_mut()?.try_recv().ok()
     }
 
     /// The tick's worker-liveness sweep. For each pool that has lost a worker
@@ -184,12 +142,12 @@ impl Node {
     /// a full channel from here would never complete.
     pub(in crate::node) fn poll_worker_liveness(&mut self) {
         let mut exited = Vec::with_capacity(2);
-        if let Some(pool) = &self.supervisor.encrypt_workers
+        if let Some(pool) = self.runtime.pools.encrypt()
             && report_worker_loss("encrypt", pool.liveness())
         {
             exited.push(Child::EncryptWorkers);
         }
-        if let Some(pool) = &self.supervisor.decrypt_workers
+        if let Some(pool) = self.runtime.pools.decrypt()
             && report_worker_loss("decrypt", pool.liveness())
         {
             exited.push(Child::DecryptWorkers);

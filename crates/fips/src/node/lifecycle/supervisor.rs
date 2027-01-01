@@ -96,10 +96,8 @@
 //! [`Absent`]: crate::transport::ethernet::Presence::Absent
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use crate::node::NodeState;
-use crate::transport::PacketTx;
 use fips_core::transport::TransportId;
 
 /// A supervised substrate child.
@@ -793,142 +791,27 @@ impl SupervisorFsm {
     }
 }
 
-/// Owner of the node's lifecycle-managed substrate handles plus the sans-IO
-/// [`SupervisorFsm`] that authors their spawn/teardown ordering.
+/// The published [`NodeState`] with the sans-IO [`SupervisorFsm`] that authors
+/// the spawn/teardown ordering of the node's children.
 ///
-/// The fields moved here off `Node` are exactly the children the supervisor
-/// governs — the packet-send channel, the TUN reader/writer plumbing, the DNS
-/// responder task, the Nostr/LAN rendezvous drivers, and (on unix) the
-/// encrypt/decrypt worker pools — together with the published `NodeState`.
-/// This is a pure relocation: the driver (`start()`/`stop()`) reaches each
-/// field through `self.supervisor.*`, and the initializers are the same ones
-/// `Node::new` used. The transports, with the UDP sockets a teardown waits on,
-/// are in the node's runtime.
+/// The handles of the children the machine governs, the Nostr and mDNS
+/// rendezvous, the IPv6 adapter's, the encrypt/decrypt worker pools and the
+/// transports, are in the node's runtime. The driver (`start()`/`stop()`)
+/// reaches each field through `self.supervisor.*`.
 pub(crate) struct Supervisor {
     /// Node operational state (the published `NodeState`; the driver keeps its
     /// verbatim writes here at their current positions).
     pub(in crate::node) state: NodeState,
 
-    /// Packet sender for transports.
-    pub(in crate::node) packet_tx: Option<PacketTx>,
-
-    /// TUN and DNS child state and handles: our address, the TUN state and
-    /// the ICMPv6 rate limiter; the TUN device name, channels, reader and
-    /// writer threads and (macOS/FreeBSD) shutdown pipe; and the DNS
-    /// responder task, bound address and peer-alias sender.
-    pub(in crate::node) ipv6tun: crate::ipv6tun::lifecycle::Handles,
-
-    /// The node's end of the link to the IPv6 adapter: `Some` from the
-    /// attach in `start()` until teardown drops the packet channels.
-    pub(in crate::node) host_link: Option<crate::ipv6tun::link::HostLink>,
-
-    /// The node's receiver of the adapter's datagrams: `Some` from the
-    /// attach until the receive loop takes it, or teardown drops it.
-    pub(in crate::node) datagram_rx: Option<crate::ipv6tun::link::DatagramRx>,
-
-    /// The node's receiver of the keys the adapter learned: `Some` from the
-    /// attach until the receive loop takes it, or teardown drops it.
-    pub(in crate::node) learned_rx: Option<crate::ipv6tun::link::LearnedRx>,
-
-    /// The receiver of the adapter's children's exits: `Some` from the start
-    /// that opened it until the receive loop takes it.
-    pub(in crate::node) exit_rx: Option<crate::ipv6tun::lifecycle::ExitRx>,
-
-    /// Sender for each UDP listen socket the transport spawn binds — its raw
-    /// fd and the instance name it was configured under — armed by
-    /// [`Node::enable_app_owned_udp_fd`](crate::Node::enable_app_owned_udp_fd)
-    /// and fired from the transport-spawn arm of `start()` once the socket is
-    /// bound. `None` unless the embedder armed it.
-    #[cfg(unix)]
-    pub(in crate::node) udp_fd_tx: Option<std::sync::mpsc::Sender<crate::node::AppOwnedUdpSocket>>,
-
-    /// Node-side driver state for the Nostr overlay peer-rendezvous
-    /// subsystem: the engine handle, its startup timestamp, the one-shot
-    /// startup-sweep latch, and what was last sent to the engine.
-    pub(in crate::node) nostr_rendezvous: crate::nostr::RendezvousDriver,
-    /// mDNS / DNS-SD responder + browser for local-link peer discovery.
-    /// Identity is unverified at this layer — the Noise IK handshake
-    /// initiated against an mDNS-observed endpoint is what proves the
-    /// peer holds the matching private key.
-    pub(in crate::node) lan_rendezvous: Option<Arc<crate::mdns::LanRendezvous>>,
-
-    /// Off-task FMP-encrypt + UDP-send worker pool. Unix-only —
-    /// the worker issues direct sendmmsg(2) / sendmsg+UDP_GSO calls
-    /// on raw fds via `AsRawFd`. None on Windows or when no worker
-    /// thread could be started.
-    #[cfg(unix)]
-    pub(crate) encrypt_workers: Option<crate::node::encrypt_worker::EncryptWorkerPool>,
-
-    /// Off-task FMP decrypt worker pool — receiver-side mirror of
-    /// `encrypt_workers`. Workers are shards: each owns its session
-    /// state directly in a thread-local `HashMap` (no `RwLock`,
-    /// no `Mutex` per packet). Hash-by-cache-key dispatch.
-    /// None on Windows, with `FIPS_DECRYPT_WORKERS=0`, or when no worker
-    /// thread could be started.
-    #[cfg(unix)]
-    pub(crate) decrypt_workers: Option<crate::node::decrypt_worker::DecryptWorkerPool>,
-
-    /// Pools a test has built for start-up to install in place of spawning
-    /// its own.
-    #[cfg(all(test, unix))]
-    pub(in crate::node) staged_pools: StagedPools,
-
-    /// Transport-medium change detection: the receiver the rx loop drains and
-    /// the detector task behind it.
-    ///
-    /// Deliberately **not** a [`Child`]. The FSM's children are the substrate
-    /// the node's health is defined against — a detector that dies makes
-    /// recovery slower, not the node unhealthy, and giving it a `Child` would
-    /// put it in the start plan, the teardown order and the N-of-M health
-    /// policy for no gain. It is spawned after bring-up and aborted in
-    /// teardown, like the runtime child-liveness monitor.
-    pub(in crate::node) netmon_rx: Option<crate::node::netmon::NetChangeRx>,
-    /// Handle for the detector task, aborted at teardown.
-    pub(in crate::node) netmon_task: Option<tokio::task::JoinHandle<()>>,
-
     /// The sans-IO lifecycle FSM authoring spawn/teardown ordering.
     pub(in crate::node) fsm: SupervisorFsm,
 }
 
-/// Crypto worker pools a test hands to start-up, each taken by the first
-/// start of its pool's child.
-#[cfg(all(test, unix))]
-#[derive(Default)]
-pub(in crate::node) struct StagedPools {
-    pub encrypt: Option<crate::node::encrypt_worker::EncryptWorkerPool>,
-    pub decrypt: Option<crate::node::decrypt_worker::DecryptWorkerPool>,
-    /// Makes the next start run no decrypt workers, as
-    /// `FIPS_DECRYPT_WORKERS=0` does, without a change to the environment
-    /// every test shares.
-    pub no_decrypt: bool,
-}
-
 impl Supervisor {
-    /// A fresh supervisor with all handles empty and the FSM in `Created`,
-    /// matching the field initializers `Node::new` previously used. The
-    /// TUN and DNS state, built by the node from its identity and config,
-    /// is handed in.
-    pub(crate) fn new(ipv6tun: crate::ipv6tun::lifecycle::Handles) -> Self {
+    /// A fresh supervisor: the node and the FSM in `Created`.
+    pub(crate) fn new() -> Self {
         Self {
             state: NodeState::Created,
-            packet_tx: None,
-            ipv6tun,
-            host_link: None,
-            datagram_rx: None,
-            learned_rx: None,
-            exit_rx: None,
-            #[cfg(unix)]
-            udp_fd_tx: None,
-            nostr_rendezvous: crate::nostr::RendezvousDriver::default(),
-            lan_rendezvous: None,
-            #[cfg(unix)]
-            encrypt_workers: None,
-            #[cfg(unix)]
-            decrypt_workers: None,
-            #[cfg(all(test, unix))]
-            staged_pools: StagedPools::default(),
-            netmon_rx: None,
-            netmon_task: None,
             fsm: SupervisorFsm::new(),
         }
     }

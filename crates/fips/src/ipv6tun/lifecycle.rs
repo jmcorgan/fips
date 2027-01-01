@@ -104,8 +104,8 @@ fn report_thread(exit: Exit, body: impl FnOnce(), tx: Option<&Sender<Exit>>) {
     }
 }
 
-/// State and runtime handles of the TUN and DNS children, held by the
-/// node's supervisor.
+/// State and runtime handles of the TUN and DNS children, held in the
+/// node's runtime.
 ///
 /// Our address, the settings, the TUN state and the ICMPv6 limiter are set
 /// when the node is built. Every other field is empty until its child

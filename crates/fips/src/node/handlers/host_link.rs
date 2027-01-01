@@ -93,6 +93,18 @@ impl NodeMtuFeed {
         }
     }
 
+    /// The payload limit last published.
+    pub(crate) fn published(&self) -> u16 {
+        self.published.load(Ordering::Relaxed)
+    }
+
+    /// Record `limit` as the payload limit published, and say whether it
+    /// differs from the last one, which is when it has to be pushed.
+    pub(crate) fn publish(&self, limit: u16) -> bool {
+        // Read first: this runs per datagram, and the limit rarely moves.
+        self.published() != limit && self.published.swap(limit, Ordering::Relaxed) != limit
+    }
+
     /// Stop judging the IPv6 minimum until a TUN comes up again.
     pub(crate) fn idle_short(&self) {
         self.short.store(ShortWatch::Idle as u8, Ordering::Relaxed);
@@ -150,7 +162,7 @@ impl Node {
     /// the adapter has the whole reply before its device opens.
     pub(in crate::node) fn attach_host(&mut self) {
         mark!(Mark::Attach);
-        let request = self.supervisor.ipv6tun.attach_request();
+        let request = self.runtime.adapter.ipv6tun().attach_request();
         self.attach_with(request);
     }
 
@@ -162,7 +174,7 @@ impl Node {
     /// adapter is never attached.
     pub(in crate::node) fn check_attach(&self) -> Result<(), NodeError> {
         mark!(Mark::CheckAttach);
-        let request = self.supervisor.ipv6tun.attach_request();
+        let request = self.runtime.adapter.ipv6tun().attach_request();
         granted(&request, &self.config().node.native_api.effective_grants())
     }
 
@@ -183,7 +195,7 @@ impl Node {
             Mark::Part("attached message"),
             host_link.send(FromMesh::Attached {
                 node: PeerKey::from_xonly(&self.identity().pubkey()),
-                payload_limit: self.node_mtu.published.load(Ordering::Relaxed),
+                payload_limit: self.runtime.adapter.mtu().published(),
             })
         );
         if feeds.path_mtu {
@@ -209,14 +221,16 @@ impl Node {
             Mark::Part("synced message"),
             host_link.send(FromMesh::Synced)
         );
-        ordered!(Mark::Part("node's ends held"), {
-            self.supervisor.host_link = Some(host_link);
-            self.supervisor.datagram_rx = Some(datagrams);
-            self.supervisor.learned_rx = Some(learned);
-        });
+        ordered!(
+            Mark::Part("node's ends held"),
+            self.runtime.adapter.link(host_link, datagrams, learned)
+        );
         ordered!(
             Mark::Part("adapter attached"),
-            self.supervisor.ipv6tun.attached(mesh_link, feeds)
+            self.runtime
+                .adapter
+                .ipv6tun_mut()
+                .attached(mesh_link, feeds)
         );
     }
 
@@ -224,13 +238,12 @@ impl Node {
     /// on it: its receiver closes once both senders go.
     pub(in crate::node) async fn detach_host(&mut self) {
         mark!(Mark::Detach {
-            packets_gone: self.supervisor.packet_tx.is_none() && self.packet_rx.is_none(),
+            packets_gone: self.runtime.inlets.packets_gone(),
         });
-        ordered!(Mark::Part("node's ends dropped"), {
-            self.supervisor.host_link = None;
-            self.supervisor.datagram_rx = None;
-            self.supervisor.learned_rx = None;
-        });
+        ordered!(
+            Mark::Part("node's ends dropped"),
+            self.runtime.adapter.unlink()
+        );
         ordered!(
             Mark::Part("identity feed ended"),
             self.identity_cache.detach()
@@ -241,7 +254,7 @@ impl Node {
         );
         ordered!(
             Mark::Part("adapter detached"),
-            self.supervisor.ipv6tun.detached().await
+            self.runtime.adapter.ipv6tun_mut().detached().await
         );
     }
 
@@ -253,15 +266,7 @@ impl Node {
     /// change was seen.
     pub(in crate::node) fn publish_mtu(&self) -> u16 {
         let limit = self.native_max_payload();
-        // Read first: this runs per datagram, and the limit rarely moves.
-        if self.node_mtu.published.load(Ordering::Relaxed) != limit
-            && self.node_mtu.published.swap(limit, Ordering::Relaxed) != limit
-            && let Some(host_link) = &self.supervisor.host_link
-        {
-            host_link.send(FromMesh::NodeMtu {
-                payload_limit: limit,
-            });
-        }
+        self.runtime.adapter.publish(limit);
         limit
     }
 }
@@ -433,7 +438,7 @@ impl Node {
     /// adapter cannot name is judged by the limit the node carries now.
     #[cfg(test)]
     pub(in crate::node) async fn handle_tun_outbound(&mut self, ipv6_packet: Vec<u8>) {
-        if !self.supervisor.ipv6tun.is_attached() {
+        if !self.runtime.adapter.ipv6tun().is_attached() {
             self.attach_with(Attach {
                 port: Some(link::IPV6_PORT),
                 feeds: link::Feeds {
@@ -443,7 +448,7 @@ impl Node {
             });
         }
         self.publish_mtu();
-        if let Some(datagram) = self.supervisor.ipv6tun.outbound(&ipv6_packet) {
+        if let Some(datagram) = self.runtime.adapter.ipv6tun_mut().outbound(&ipv6_packet) {
             self.handle_datagram(datagram).await;
         }
     }

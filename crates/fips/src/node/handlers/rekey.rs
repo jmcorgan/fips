@@ -312,7 +312,7 @@ impl Node {
     /// current session is offered at a cutover.
     pub(in crate::node) fn link_workers(&self) -> bool {
         #[cfg(unix)]
-        return self.supervisor.decrypt_workers.is_some();
+        return self.runtime.pools.decrypt().is_some();
         #[cfg(not(unix))]
         return false;
     }
@@ -614,19 +614,19 @@ impl Node {
         let Ok(ciphertext) =
             fips_core::noise::seal(sealed.key.key(), sealed.counter, &header, &prompt.plaintext)
         else {
-            self.unsent.push(unsent);
+            self.runtime.unsent.push(unsent);
             return;
         };
         let wire = build_encrypted(&header, &ciphertext);
         let Some(transport) = self.runtime.transports.get(&transport_id) else {
-            self.unsent.push(unsent);
+            self.runtime.unsent.push(unsent);
             return;
         };
         if let Err(e) = self
             .send_nowait(transport, link_id, &remote_addr, &wire)
             .await
         {
-            self.unsent.push(unsent);
+            self.runtime.unsent.push(unsent);
             debug!(
                 peer = %self.peer_display_name(node_addr),
                 error = %e,
@@ -778,7 +778,7 @@ impl Node {
     ) {
         #[cfg(unix)]
         {
-            let Some(workers) = self.supervisor.decrypt_workers.as_ref().cloned() else {
+            let Some(workers) = self.runtime.pools.decrypt().cloned() else {
                 return;
             };
             let Some(fmp_cipher) = recv.key else {
@@ -1175,7 +1175,7 @@ impl Node {
             .or_else(|| prompt.route.clone())
             .or_else(|| self.tree_state.peer_coords(addr).cloned());
         let Some(dest_coords) = dest_coords else {
-            self.unsent.push(unsent);
+            self.runtime.unsent.push(unsent);
             debug!(
                 peer = %self.peer_display_name(addr),
                 "FSP rekey prompt has no destination coordinates, counted as lost"

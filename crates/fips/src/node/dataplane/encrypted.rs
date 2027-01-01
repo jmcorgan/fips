@@ -176,13 +176,13 @@ impl Node {
         // FMP-establishment in `install_handshake`, or at a cutover), the
         // worker owns its FMP recv cipher + replay window. Dispatch the
         // packet and return; the worker will run AEAD off-task and bounce
-        // the plaintext back via `decrypt_fallback_tx` for rx_loop to do the
+        // the plaintext back via the pools' `events_tx` for rx_loop to do the
         // post-decrypt side-effects. A pending session is never registered,
         // so a frame naming one is opened by the link's rekey machine below.
         #[cfg(unix)]
         {
             let cache_key = header.receiver_idx.as_u32();
-            if let Some(workers) = self.supervisor.decrypt_workers.as_ref().cloned()
+            if let Some(workers) = self.runtime.pools.decrypt().cloned()
                 && self.decrypt_registered_sessions.contains(&cache_key)
             {
                 let job = crate::node::decrypt_worker::DecryptJob {
@@ -196,7 +196,7 @@ impl Node {
                     fmp_flags: header.flags,
                     fmp_header: header.header_bytes,
                     fmp_ciphertext_offset: header.ciphertext_offset(),
-                    fallback_tx: self.decrypt_fallback_tx.clone(),
+                    fallback_tx: self.runtime.pools.events_tx().clone(),
                 };
                 if workers.dispatch_job(job) == crate::node::decrypt_worker::Dispatched::Full {
                     self.metrics()
@@ -802,7 +802,7 @@ impl Node {
     /// per rekey on long-lived peers.
     #[cfg(unix)]
     pub(in crate::node) fn unregister_decrypt_worker_session(&mut self, cache_key: u32) {
-        if let Some(workers) = self.supervisor.decrypt_workers.as_ref() {
+        if let Some(workers) = self.runtime.pools.decrypt() {
             workers.unregister_session(cache_key);
         }
         self.decrypt_registered_sessions.remove(&cache_key);

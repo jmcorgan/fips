@@ -189,7 +189,7 @@ async fn offers(
             world
                 .nodes
                 .iter()
-                .all(|tn| tn.node.supervisor.decrypt_workers.is_some()),
+                .all(|tn| tn.node.runtime.pools.decrypt().is_some()),
             "precondition: every node runs a decrypt-worker pool"
         );
         if heal(&mut world, &start, order).await {

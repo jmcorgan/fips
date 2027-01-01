@@ -31,7 +31,7 @@ use super::*;
 pub(super) fn audit(node: &Node, step: &str) {
     crate::node::settle::audit::index(node, step);
     #[cfg(unix)]
-    if node.supervisor.decrypt_workers.is_some() {
+    if node.runtime.pools.decrypt().is_some() {
         for peer in node.peers.values() {
             let current = peer.our_index().unwrap().as_u32();
             assert!(
@@ -66,7 +66,10 @@ async fn steps(workers: bool) {
     if workers {
         use crate::node::decrypt_worker::DecryptWorkerPool;
         for tn in nodes.iter_mut() {
-            tn.node.supervisor.decrypt_workers = Some(DecryptWorkerPool::spawn(1));
+            tn.node
+                .runtime
+                .pools
+                .set_decrypt(Some(DecryptWorkerPool::spawn(1)));
         }
     }
     #[cfg(not(unix))]

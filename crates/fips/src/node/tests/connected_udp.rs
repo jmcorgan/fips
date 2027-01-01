@@ -637,8 +637,11 @@ pub(super) async fn peer_behind_the_encrypt_workers() -> (
     node.runtime
         .transports
         .insert(transport_id, TransportHandle::Udp(udp));
-    node.supervisor.encrypt_workers =
-        Some(crate::node::encrypt_worker::EncryptWorkerPool::spawn(1));
+    node.runtime
+        .pools
+        .set_encrypt(Some(crate::node::encrypt_worker::EncryptWorkerPool::spawn(
+            1,
+        )));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     remote

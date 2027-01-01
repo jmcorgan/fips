@@ -98,12 +98,17 @@ impl Node {
         tokio::pin!(shutdown);
         // `None` = serving; `Some(deadline)` = draining (bounded window).
         let mut drain_deadline: Option<tokio::time::Instant> = None;
-        let mut packet_rx = self.packet_rx.take().ok_or(NodeError::NotStarted)?;
+        let mut packet_rx = self
+            .runtime
+            .inlets
+            .take_packets()
+            .ok_or(NodeError::NotStarted)?;
 
         // Take the receiver of an app-owned TUN's packets, or create a dummy
         // channel that never produces messages (when the embedder owns no
         // TUN). Holding the sender prevents the channel from closing.
-        let (mut tun_outbound_rx, _tun_guard) = match self.supervisor.ipv6tun.app_packets() {
+        let app_packets = self.runtime.adapter.ipv6tun_mut().app_packets();
+        let (mut tun_outbound_rx, _tun_guard) = match app_packets {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -114,7 +119,7 @@ impl Node {
         // Take the receiver of the IPv6 adapter's datagrams, or create a
         // dummy channel (when no start attached the adapter). Same pattern
         // as TUN outbound.
-        let (mut datagram_rx, _datagram_guard) = match self.supervisor.datagram_rx.take() {
+        let (mut datagram_rx, _datagram_guard) = match self.runtime.adapter.take_datagrams() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -125,7 +130,7 @@ impl Node {
         // Take the receiver of the keys the IPv6 adapter's DNS responder
         // learned, or create a dummy channel (when no start attached the
         // adapter). Same pattern as TUN outbound.
-        let (mut learned_rx, _learned_guard) = match self.supervisor.learned_rx.take() {
+        let (mut learned_rx, _learned_guard) = match self.runtime.adapter.take_learned() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -137,7 +142,7 @@ impl Node {
         // node was seeded straight into Running without a start()). Holding the
         // dummy sender in the guard keeps the channel open. Same pattern as TUN
         // outbound / DNS identity.
-        let (mut child_exit_rx, _child_exit_guard) = match self.child_exit_rx.take() {
+        let (mut child_exit_rx, _child_exit_guard) = match self.runtime.inlets.take_exits() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -147,7 +152,7 @@ impl Node {
 
         // The IPv6 adapter's exit receiver, or a dummy channel: the same
         // pattern, for the same reason, as the child-liveness receiver above.
-        let (mut exit_rx, _exit_guard) = match self.supervisor.exit_rx.take() {
+        let (mut exit_rx, _exit_guard) = match self.runtime.inlets.take_adapter_exits() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -157,7 +162,7 @@ impl Node {
 
         // Interface-presence receiver, or a dummy channel — same pattern and
         // same reason as the child-liveness receiver above.
-        let (mut presence_rx, _presence_guard) = match self.transport_presence_rx.take() {
+        let (mut presence_rx, _presence_guard) = match self.runtime.inlets.take_presence() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -178,7 +183,7 @@ impl Node {
         // The encrypt workers' reports of unreachable sends, or a dummy
         // channel when no pool was started: the same pattern, for the same
         // reason, as the child-liveness receiver above.
-        let (mut report_rx, _report_guard) = match self.paths.reports.take() {
+        let (mut report_rx, _report_guard) = match self.runtime.pools.take_reports() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -198,7 +203,7 @@ impl Node {
             let config = self.config().node.control.clone();
             // The IPv6 adapter answers for itself on its own socket beside
             // this one, bound under the same switch.
-            listeners.hold(self.supervisor.ipv6tun.serve_status());
+            listeners.hold(self.runtime.adapter.ipv6tun().serve_status());
             let tx = control_tx.clone();
             let read_handle = self.control_read_handle();
             listeners.hold(tokio::spawn(async move {
@@ -280,7 +285,7 @@ impl Node {
         // is disabled (or the node was seeded straight into Running without a
         // start()). Same guard pattern as TUN outbound and DNS identity: the
         // held sender keeps the channel open so the arm never sees it closed.
-        let (mut netmon_rx, _netmon_guard) = match self.supervisor.netmon_rx.take() {
+        let (mut netmon_rx, _netmon_guard) = match self.runtime.inlets.take_netmon() {
             Some(rx) => (rx, None),
             None => {
                 let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -297,7 +302,7 @@ impl Node {
         let (mut decrypt_fallback_rx, _decrypt_fallback_guard) = {
             #[cfg(unix)]
             {
-                match self.decrypt_fallback_rx.take() {
+                match self.runtime.pools.take_events() {
                     Some(rx) => (rx, None),
                     None => {
                         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -457,12 +462,12 @@ impl Node {
                         // DNS responder's bound address) before health is
                         // republished, so nothing outside the node can observe
                         // an address the listener no longer answers on.
-                        self.supervisor.ipv6tun.exited(exit);
+                        self.runtime.adapter.ipv6tun_mut().exited(exit);
                         // With a TUN thread gone the node has no TUN to warn
                         // for, so the IPv6-minimum warning is not judged again
                         // until a later start's TUN comes up.
                         if exit == crate::ipv6tun::lifecycle::Exit::Tun {
-                            ordered!(Mark::Idle, self.node_mtu.idle_short());
+                            ordered!(Mark::Idle, self.runtime.adapter.mtu().idle_short());
                         }
                         self.step_child_exited(exit.into());
                         self.refresh_tun_mss_ceiling();
@@ -756,7 +761,7 @@ impl Node {
                 // is polled separately from `reload_peer_acl` because the
                 // ACL's embedded alias reloader and this snapshot are
                 // distinct resources; the `path_mtu_lookup` cache and the
-                // `nostr_rendezvous` subsystem are deliberately excluded
+                // Nostr rendezvous subsystem are deliberately excluded
                 // from `Reloadable` since neither reloads from a backing
                 // file (see `node::reloadable`). The `path_mtu_lookup`
                 // cache is nevertheless swept on this tick, by
@@ -1076,7 +1081,7 @@ impl Node {
     /// Run the IPv6 adapter's host half for one packet an embedder that
     /// owns the TUN sent, and handle the datagram it produces.
     async fn handle_app(&mut self, packet: &[u8]) {
-        if let Some(datagram) = self.supervisor.ipv6tun.outbound(packet) {
+        if let Some(datagram) = self.runtime.adapter.ipv6tun_mut().outbound(packet) {
             self.handle_datagram(datagram).await;
         }
     }

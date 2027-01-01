@@ -27,7 +27,7 @@ use crate::peer::handshake::{DialOrigin, Handshake, HandshakeCrypto};
 use crate::proto::fmp::wire::build_msg1;
 use crate::proto::fmp::{Disconnect, DisconnectReason};
 use crate::proto::settle::output::Why;
-use crate::transport::{Link, packet_channel};
+use crate::transport::Link;
 use fips_core::identity::{NodeAddr, PeerIdentity};
 use fips_core::transport::{LinkDirection, LinkId, TransportAddr, TransportId};
 use fips_core::utils::onlink::OnLinkPrefixes;
@@ -204,7 +204,7 @@ impl Node {
                 );
             }
             self.peering.sole_dials.remove(node_addr);
-            self.peer_aliases.remove(node_addr);
+            self.names.forget(node_addr);
             outcome.removed += 1;
         }
 
@@ -233,7 +233,7 @@ impl Node {
                         .alias
                         .clone()
                         .unwrap_or_else(|| identity.short_npub());
-                    self.peer_aliases.insert(*node_addr, name);
+                    self.names.set_alias(*node_addr, name);
                 }
             } else {
                 outcome.unchanged += 1;
@@ -268,7 +268,7 @@ impl Node {
                 .alias
                 .clone()
                 .unwrap_or_else(|| identity.short_npub());
-            self.peer_aliases.insert(*identity.node_addr(), name);
+            self.names.set_alias(*identity.node_addr(), name);
             self.register_identity(*identity.node_addr(), identity.pubkey_full());
 
             if peer_config.is_auto_connect()
@@ -362,7 +362,7 @@ impl Node {
 
         for (identity, alias) in peer_identities {
             let name = alias.unwrap_or_else(|| identity.short_npub());
-            self.peer_aliases.insert(*identity.node_addr(), name);
+            self.names.set_alias(*identity.node_addr(), name);
             // Pre-seed identity cache. The parity may be wrong (npub is x-only)
             // but will be corrected to the real value when the peer is promoted
             // after a successful Noise handshake.
@@ -457,7 +457,7 @@ impl Node {
                 // up fresh endpoints.
                 if matches!(e, crate::node::NodeError::NoTransportForType(_))
                     && !peer_config.via_nostr
-                    && let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc()
+                    && let Some(bootstrap) = self.runtime.features.nostr().engine_arc()
                 {
                     let npub = peer_config.npub.clone();
                     tokio::spawn(async move {
@@ -533,7 +533,7 @@ impl Node {
     /// to [`Self::dial_refreshed_advert`].
     fn refetch_advert_for_dial(&self, peer_config: &PeerConfig) {
         if peer_config.via_nostr
-            && let Some(engine) = self.supervisor.nostr_rendezvous.engine_arc()
+            && let Some(engine) = self.runtime.features.nostr().engine_arc()
         {
             engine.refetch_advert_for_dial(&peer_config.npub);
         }
@@ -545,7 +545,7 @@ impl Node {
     pub(in crate::node) async fn awaits_advert(&self, peer_config: &PeerConfig) -> bool {
         peer_config.addresses.is_empty()
             && RendezvousDriver::nostr_wanted(peer_config, &self.config().node.rendezvous.nostr)
-            && self.supervisor.nostr_rendezvous.engine_arc().is_some()
+            && self.runtime.features.nostr().engine_arc().is_some()
             && self.peer_address_candidates(peer_config).await.is_empty()
     }
 
@@ -1315,7 +1315,7 @@ impl Node {
     }
 
     pub(super) async fn poll_nostr_rendezvous(&mut self) {
-        let Some(bootstrap) = self.supervisor.nostr_rendezvous.engine_arc() else {
+        let Some(bootstrap) = self.runtime.features.nostr().engine_arc() else {
             return;
         };
 
@@ -1324,8 +1324,9 @@ impl Node {
         // acceptable: the inbound msg1 gate in handshake.rs remains the
         // authoritative cap.
         let capacity = self.outbound_admission_check();
-        self.supervisor
-            .nostr_rendezvous
+        self.runtime
+            .features
+            .nostr_mut()
             .send_capacity(&bootstrap, capacity);
         self.push_advert_protection();
         self.push_offer_peers();
@@ -1605,7 +1606,7 @@ impl Node {
     /// The handshake itself is the authentication — a spoofed mDNS advert
     /// with someone else's npub fails the IK exchange and is dropped.
     pub(super) async fn poll_lan_rendezvous(&mut self) {
-        let Some(runtime) = self.supervisor.lan_rendezvous.clone() else {
+        let Some(runtime) = self.runtime.features.lan().cloned() else {
             return;
         };
         let events = runtime.drain_changes().await;
@@ -2063,22 +2064,20 @@ impl Node {
 
         // Create packet channel for transport -> Node communication
         let packet_buffer_size = self.config().node.buffers.packet_channel;
-        let (packet_tx, packet_rx) = packet_channel(packet_buffer_size);
-        self.supervisor.packet_tx = Some(packet_tx.clone());
-        self.packet_rx = Some(packet_rx);
+        let packet_tx = self.runtime.inlets.open_packets(packet_buffer_size);
 
         // Runtime child-liveness channel. Created before any child is
         // spawned so the mDNS/Nostr liveness monitor can clone the sender and
-        // self-report its `Child` on exit. The sender stored on `self` is the
+        // self-report its `Child` on exit. The sender the inlets keep is the
         // keep-alive; the rx_loop takes only the receiver, so the channel
         // never closes spuriously while the node runs.
-        let (child_exit_tx, child_exit_rx) = tokio::sync::mpsc::channel(16);
-        self.child_exit_tx = Some(child_exit_tx);
-        self.child_exit_rx = Some(child_exit_rx);
+        self.runtime.inlets.open_exits();
         // The IPv6 adapter's TUN threads and DNS task report on a channel of
         // the adapter's own, opened for this start in the same way; the
         // receive loop maps each exit to its child.
-        self.supervisor.exit_rx = Some(self.supervisor.ipv6tun.exits());
+        self.runtime
+            .inlets
+            .set_adapter_exits(self.runtime.adapter.ipv6tun_mut().exits());
 
         // Interface-presence channel. Created before `create_transports` so
         // every interface-bound transport gets the sender at construction and
@@ -2087,9 +2086,7 @@ impl Node {
         // it is still `Starting`, and start-completion health resolves to
         // `Degraded` on the first publish rather than publishing `Full` and
         // correcting it a moment later.
-        let (presence_tx, presence_rx) = tokio::sync::mpsc::channel(16);
-        self.transport_presence_tx = Some(presence_tx);
-        self.transport_presence_rx = Some(presence_rx);
+        self.runtime.inlets.open_presence();
 
         // Initialize transports first (before TUN, before Nostr discovery).
         // Creation allocates each transport's id; the supervisor FSM authors
@@ -2108,7 +2105,7 @@ impl Node {
         // No Tun child when the TUN is app-owned (the embedder pre-set
         // `tun_tx` via `enable_app_owned_tun`) — FIPS does no system-TUN ops;
         // the channels installed before `start` carry both directions.
-        let app_tun = self.supervisor.ipv6tun.app_tun();
+        let app_tun = self.runtime.adapter.ipv6tun().app_tun();
         let tun = self.config().tun.enabled && !app_tun;
         let dns = self.config().dns.enabled;
 
@@ -2134,7 +2131,7 @@ impl Node {
                 .unwrap_or(cpu_default);
             #[cfg(test)]
             let decrypt_worker_count =
-                if std::mem::take(&mut self.supervisor.staged_pools.no_decrypt) {
+                if std::mem::take(&mut self.runtime.pools.staged().no_decrypt) {
                     0
                 } else {
                     decrypt_worker_count
@@ -2235,13 +2232,8 @@ impl Node {
                             // fd by construction, so no transport-type test is
                             // needed here.
                             #[cfg(unix)]
-                            if let (Some(tx), Some(fd)) =
-                                (&self.supervisor.udp_fd_tx, handle.raw_fd())
-                            {
-                                let _ = tx.send(crate::node::AppOwnedUdpSocket {
-                                    instance: name.clone(),
-                                    fd,
-                                });
+                            if let Some(fd) = handle.raw_fd() {
+                                self.runtime.seams.hand_udp(name.as_deref(), fd);
                             }
                             self.runtime.transports.insert(id, handle);
                             Event::SubstrateUp { child }
@@ -2277,7 +2269,7 @@ impl Node {
                     if decrypt_worker_count == 0 {
                         // A pool left by an earlier start answers on a
                         // channel nothing reads any more.
-                        self.supervisor.decrypt_workers = None;
+                        self.runtime.pools.set_decrypt(None);
                         info!("FIPS_DECRYPT_WORKERS=0 → in-line decrypt in rx_loop");
                     }
                     start.event(child)
@@ -2324,11 +2316,11 @@ impl Node {
                             }
                             ordered!(
                                 Mark::Part("engine set"),
-                                self.supervisor.nostr_rendezvous.set_engine(runtime)
+                                self.runtime.features.nostr_mut().set_engine(runtime)
                             );
                             ordered!(
                                 Mark::Part("start noted"),
-                                self.supervisor.nostr_rendezvous.mark_started()
+                                self.runtime.features.nostr_mut().mark_started()
                             );
                             info!("Nostr overlay discovery enabled");
                             Event::SubstrateUp { child }
@@ -2403,7 +2395,7 @@ impl Node {
                     };
                     match started {
                         Ok(runtime) => {
-                            self.supervisor.lan_rendezvous = Some(runtime);
+                            self.runtime.features.set_lan(runtime);
                             // Held candidates name transports of the previous
                             // run; start the new one empty.
                             self.peering.lan = PendingLan::default();
@@ -2419,7 +2411,10 @@ impl Node {
                 Child::Tun => {
                     // Initialize TUN interface after transports and peers are
                     // ready.
-                    match ordered!(Mark::Start(child), self.supervisor.ipv6tun.open_tun().await) {
+                    match ordered!(
+                        Mark::Start(child),
+                        self.runtime.adapter.ipv6tun_mut().open_tun().await
+                    ) {
                         Some(device) => {
                             // Publish the node-wide limit for whatever is bound
                             // right now. Starting the threads applies it first,
@@ -2429,14 +2424,17 @@ impl Node {
                             // `crate::ipv6tun::tun::MssCeiling`.
                             self.refresh_tun_mss_ceiling();
                             self.warn_shortfall();
-                            self.supervisor.ipv6tun.spawn_tun(device)?;
+                            self.runtime.adapter.ipv6tun_mut().spawn_tun(device)?;
                             Event::SubstrateUp { child }
                         }
                         None => Event::SubstrateFailed { child },
                     }
                 }
                 Child::Dns => {
-                    let up = ordered!(Mark::Start(child), self.supervisor.ipv6tun.start_dns());
+                    let up = ordered!(
+                        Mark::Start(child),
+                        self.runtime.adapter.ipv6tun_mut().start_dns()
+                    );
                     if up {
                         Event::SubstrateUp { child }
                     } else {
@@ -2500,7 +2498,7 @@ impl Node {
         }
         // Whatever the adapter has not taken by now (no TUN threads came up)
         // is applied by its own task from here on.
-        ordered!(Mark::RunLink, self.supervisor.ipv6tun.run_link());
+        ordered!(Mark::RunLink, self.runtime.adapter.ipv6tun_mut().run_link());
 
         // Publish the FSM-resolved start-completion state
         // instead of the old unconditional `Running`.
@@ -2547,9 +2545,9 @@ impl Node {
         // `Child::Mdns` / `Child::Nostr` on exit. It self-terminates once both
         // have been reported (or were never present), and is only armed when at
         // least one of them is actually running.
-        let mon_lan = self.supervisor.lan_rendezvous.clone();
-        let mon_nostr = self.supervisor.nostr_rendezvous.engine_arc();
-        if let Some(mon_tx) = self.child_exit_tx.clone()
+        let mon_lan = self.runtime.features.lan().cloned();
+        let mon_nostr = self.runtime.features.nostr().engine_arc();
+        if let Some(mon_tx) = self.runtime.inlets.exit_tx()
             && (mon_lan.is_some() || mon_nostr.is_some())
         {
             tokio::spawn(async move {
@@ -2572,20 +2570,19 @@ impl Node {
         // Transport-medium change detection. Spawned after bring-up so its
         // first sample sees the transports the node actually came up with, and
         // outside the FSM's child set for the reason documented on
-        // `Supervisor::netmon_rx`: a detector that dies costs recovery latency,
-        // not health.
+        // `Watch`: a detector that dies costs recovery latency, not health.
         let netmon_cfg = self.config().node.netmon.clone();
         if netmon_cfg.enabled {
             let (rx, task) = ordered!(
                 Mark::Watch,
                 crate::node::netmon::spawn_detector(
                     netmon_cfg,
-                    self.entities_snapshot.clone(),
-                    self.netmon_trigger.clone(),
+                    self.runtime.published.entities().clone(),
+                    self.runtime.watch.trigger(),
                 )
             );
-            self.supervisor.netmon_rx = Some(rx);
-            self.supervisor.netmon_task = Some(task);
+            self.runtime.inlets.set_netmon(rx);
+            self.runtime.watch.set(task);
         } else {
             crate::node::handlers::netmon::warn_detection_disabled();
         }
@@ -2661,7 +2658,7 @@ impl Node {
     async fn execute_teardown(&mut self, actions: Vec<Action>, broadcast_disconnect: bool) {
         // The TUN goes down here, so the IPv6-minimum warning is not judged
         // again until a later start's TUN comes up.
-        ordered!(Mark::Idle, self.node_mtu.idle_short());
+        ordered!(Mark::Idle, self.runtime.adapter.mtu().idle_short());
         // `broadcast_disconnect = false` (drain path) marks the fan-out already
         // done so neither the in-loop seam nor the trailing seam fires.
         let mut disconnect_done = !broadcast_disconnect;
@@ -2683,21 +2680,23 @@ impl Node {
             // Seam (b): drop the packet channels after all transports have
             // stopped and before the TUN teardown.
             if !packet_taken && matches!(child, Child::Tun) && !node_fault!(StopDropsLate) {
-                self.supervisor.packet_tx.take();
-                self.packet_rx.take();
+                self.runtime.inlets.drop_packets();
                 self.detach_host().await;
                 packet_taken = true;
             }
 
             match child {
                 Child::Dns => {
-                    ordered!(Mark::Stop(child), self.supervisor.ipv6tun.stop_dns());
+                    ordered!(
+                        Mark::Stop(child),
+                        self.runtime.adapter.ipv6tun_mut().stop_dns()
+                    );
                 }
                 Child::Nostr => {
                     // Stop Nostr overlay discovery background work. The
                     // published advert is not withdrawn; it ages out by its
                     // NIP-40 expiration.
-                    if let Some(bootstrap) = self.supervisor.nostr_rendezvous.take_engine()
+                    if let Some(bootstrap) = self.runtime.features.nostr_mut().take_engine()
                         && let Err(e) = ordered!(Mark::Stop(child), bootstrap.shutdown().await)
                     {
                         warn!(error = %e, "Failed to shutdown Nostr overlay discovery");
@@ -2707,7 +2706,7 @@ impl Node {
                     // Tear down LAN mDNS responder + browser. Best-effort: the
                     // OS will eventually time the advert out via its TTL even if
                     // we don't get a clean unregister out before the daemon exits.
-                    if let Some(lan) = self.supervisor.lan_rendezvous.take() {
+                    if let Some(lan) = self.runtime.features.take_lan() {
                         ordered!(Mark::Stop(child), lan.shutdown().await);
                     }
                 }
@@ -2740,7 +2739,10 @@ impl Node {
                 }
                 Child::Tun => {
                     // Shutdown TUN interface
-                    ordered!(Mark::Stop(child), self.supervisor.ipv6tun.stop_tun().await);
+                    ordered!(
+                        Mark::Stop(child),
+                        self.runtime.adapter.ipv6tun_mut().stop_tun().await
+                    );
                 }
                 Child::EncryptWorkers | Child::DecryptWorkers => {
                     // Worker pools are never torn down in stop() (matches
@@ -2762,8 +2764,7 @@ impl Node {
                 .await;
         }
         if !packet_taken {
-            self.supervisor.packet_tx.take();
-            self.packet_rx.take();
+            self.runtime.inlets.drop_packets();
             self.detach_host().await;
         }
 
@@ -2773,15 +2774,10 @@ impl Node {
         #[cfg(unix)]
         self.close_udp_sockets().await;
 
-        // The medium-change detector is a bare task with no teardown protocol
-        // of its own: it holds no node state and owns nothing but a timer, so
-        // aborting it is the whole shutdown. Dropping the receiver would also
-        // end it at its next send, but only after one more poll interval, and a
-        // stopped node should not still be sampling the network.
-        if let Some(task) = self.supervisor.netmon_task.take() {
-            ordered!(Mark::WatchEnd, task.abort());
-        }
-        self.supervisor.netmon_rx.take();
+        // The medium-change detector goes last, the task before the receiver
+        // it sends to.
+        self.runtime.watch.end();
+        self.runtime.inlets.drop_netmon();
     }
 
     /// Tell the supervisor FSM that `child` exited on its own at runtime, and
@@ -2810,12 +2806,7 @@ impl Node {
         mark!(Mark::Presence {
             transports: self.runtime.transports.len(),
         });
-        let mut edges = Vec::new();
-        if let Some(rx) = self.transport_presence_rx.as_mut() {
-            while let Ok(edge) = rx.try_recv() {
-                edges.push(edge);
-            }
-        }
+        let edges = self.runtime.inlets.edges();
 
         let mut published = None;
         let saw_edge = !edges.is_empty();
@@ -2855,19 +2846,19 @@ impl Node {
     /// stops them. Shared by [`Self::stop`] and [`Self::enter_drain`].
     fn reconstruct_supervised_up(&self) -> Vec<Child> {
         let mut up: Vec<Child> = Vec::new();
-        if self.supervisor.ipv6tun.dns_up() {
+        if self.runtime.adapter.ipv6tun().dns_up() {
             up.push(Child::Dns);
         }
-        if self.supervisor.nostr_rendezvous.engine().is_some() {
+        if self.runtime.features.nostr().engine().is_some() {
             up.push(Child::Nostr);
         }
-        if self.supervisor.lan_rendezvous.is_some() {
+        if self.runtime.features.lan().is_some() {
             up.push(Child::Mdns);
         }
         for id in self.runtime.transports.keys() {
             up.push(Child::Transport(*id));
         }
-        if self.supervisor.ipv6tun.tun_up() {
+        if self.runtime.adapter.ipv6tun().tun_up() {
             up.push(Child::Tun);
         }
         up
@@ -3158,8 +3149,9 @@ impl Node {
                     continue;
                 }
                 if self
-                    .supervisor
-                    .nostr_rendezvous
+                    .runtime
+                    .features
+                    .nostr()
                     .request_nostr_bootstrap(peer_config)
                     .await
                 {
@@ -3241,7 +3233,7 @@ impl Node {
     /// apply the per-tick 16-cap twice). The returned `ScheduleRetry` actions
     /// name exactly the newly enqueued peers; the driver consumes them to
     /// pre-seed the alias + identity caches for that set (the old sweep's
-    /// per-enqueue `peer_aliases` / `register_identity` side effects).
+    /// per-enqueue display-name / `register_identity` side effects).
     pub(in crate::node) async fn run_open_discovery_sweep(
         &mut self,
         bootstrap: &std::sync::Arc<NostrRendezvous>,
@@ -3274,7 +3266,7 @@ impl Node {
         // keyed by NodeAddr so that, once the core decides which candidates to
         // enqueue, the driver can pre-seed the alias + identity caches for
         // exactly that set (below) — reproducing the old sweep's per-enqueue
-        // `peer_aliases` / `register_identity` side effects byte-for-byte.
+        // display-name / `register_identity` side effects byte-for-byte.
         let now_secs = now_ms / 1000;
         // Authors the sweep is certain to pass over without acting: those with
         // an established link, and unconfigured authors already queued. Left
@@ -3357,7 +3349,7 @@ impl Node {
         // a `ScheduleRetry` for exactly the NEW enqueues (the configured-advert
         // expedite bumps `retry_after` without emitting), which is precisely
         // the set the old sweep pre-seeded — its `register_identity` /
-        // `peer_aliases` sat after every skip `continue`, so only enqueued
+        // display name sat after every skip `continue`, so only enqueued
         // candidates reached it. Consuming the core's own output here to drive
         // that I/O bookkeeping is legitimate sans-IO: the core decides WHICH to
         // enqueue, the driver performs the side effects for exactly that set.
@@ -3378,9 +3370,7 @@ impl Node {
             let Some(identity) = candidate_identities.get(&peer).copied() else {
                 continue;
             };
-            self.peer_aliases
-                .entry(peer)
-                .or_insert_with(|| identity.short_npub());
+            self.names.fill_alias(peer, || identity.short_npub());
             self.register_identity(peer, identity.pubkey_full());
         }
 
@@ -3451,7 +3441,7 @@ impl Node {
         &mut self,
         bootstrap: &std::sync::Arc<NostrRendezvous>,
     ) {
-        if self.supervisor.nostr_rendezvous.startup_sweep_done() {
+        if self.runtime.features.nostr().startup_sweep_done() {
             return;
         }
         if !self.config().node.rendezvous.nostr.enabled
@@ -3459,10 +3449,10 @@ impl Node {
                 != crate::config::NostrRendezvousPolicy::Open
         {
             // Mark done so we don't keep re-checking on every tick.
-            self.supervisor.nostr_rendezvous.set_startup_sweep_done();
+            self.runtime.features.nostr_mut().set_startup_sweep_done();
             return;
         }
-        let Some(started_at_ms) = self.supervisor.nostr_rendezvous.started_at_ms() else {
+        let Some(started_at_ms) = self.runtime.features.nostr().started_at_ms() else {
             return;
         };
         // The delay is measured on the monotonic clock the start was
@@ -3488,7 +3478,7 @@ impl Node {
             .startup_sweep_max_age_secs;
         self.run_open_discovery_sweep(bootstrap, Some(max_age_secs))
             .await;
-        self.supervisor.nostr_rendezvous.set_startup_sweep_done();
+        self.runtime.features.nostr_mut().set_startup_sweep_done();
     }
 
     /// Build the reconciler [`Policy`] from config. `auto_connect_peers` is
@@ -3713,8 +3703,9 @@ impl Node {
     ) -> Result<(), crate::nostr::BootstrapError> {
         let snapshot = self.advert_transport_snapshot();
         let config = std::sync::Arc::clone(&self.context.config);
-        self.supervisor
-            .nostr_rendezvous
+        self.runtime
+            .features
+            .nostr_mut()
             .refresh_overlay_advert(bootstrap, snapshot, &config.node.rendezvous.nostr)
             .await
     }
@@ -3727,8 +3718,9 @@ impl Node {
     ) -> Result<(), crate::nostr::BootstrapError> {
         let snapshot = self.advert_transport_snapshot();
         let config = std::sync::Arc::clone(&self.context.config);
-        self.supervisor
-            .nostr_rendezvous
+        self.runtime
+            .features
+            .nostr_mut()
             .publish_initial_advert(bootstrap, snapshot, &config.node.rendezvous.nostr)
             .await
     }
@@ -3904,8 +3896,9 @@ impl Node {
             looked_up.npub = identity.npub();
         }
         let overlay_addresses = self
-            .supervisor
-            .nostr_rendezvous
+            .runtime
+            .features
+            .nostr()
             .cached_addresses(
                 &looked_up,
                 &static_addresses,
@@ -4072,8 +4065,8 @@ impl Node {
         // which reports it as `InvalidPeerNpub`.
         let peer_identity = PeerIdentity::from_npub(npub).ok();
         if let Some(identity) = peer_identity.as_ref() {
-            self.peer_aliases
-                .insert(*identity.node_addr(), identity.short_npub());
+            self.names
+                .set_alias(*identity.node_addr(), identity.short_npub());
             self.register_identity(*identity.node_addr(), identity.pubkey_full());
         }
 
@@ -4334,9 +4327,9 @@ impl Node {
         }
 
         let packet_tx = self
-            .supervisor
-            .packet_tx
-            .clone()
+            .runtime
+            .inlets
+            .packet_tx()
             .ok_or(NodeError::NotStarted)?;
         let peer_identity = PeerIdentity::from_npub(&traversal.peer_npub).map_err(|e| {
             NodeError::InvalidPeerNpub {
@@ -4353,8 +4346,8 @@ impl Node {
             return Err(NodeError::PeerAlreadyExists(peer_node_addr));
         }
 
-        self.peer_aliases
-            .insert(peer_node_addr, peer_identity.short_npub());
+        self.names
+            .set_alias(peer_node_addr, peer_identity.short_npub());
         self.register_identity(peer_node_addr, peer_identity.pubkey_full());
 
         let transport_id = self.allocate_transport_id();

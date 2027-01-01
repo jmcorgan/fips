@@ -4865,8 +4865,7 @@ async fn node_with_link_seed(
 
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let (transport_packet_tx, _transport_packet_rx) = packet_channel(64);
     let transport_id = TransportId::new(1);
@@ -5652,8 +5651,7 @@ async fn test_idle_session_purge_keeps_link_peer_path_mtu_seed() {
     // conservative ceiling for every later flow until the link re-handshakes.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let (transport_packet_tx, _transport_packet_rx) = packet_channel(64);
     let transport_id = TransportId::new(1);
@@ -9509,7 +9507,7 @@ async fn an_unsent_record_of_a_replaced_session_epoch_is_dropped() {
     );
 
     let before = session_unsent(&nodes, &addr1);
-    nodes[0].node.unsent.push(Unsent::Session {
+    nodes[0].node.runtime.unsent.push(Unsent::Session {
         dest: addr1,
         tag: old,
         counter: 0,
@@ -9521,7 +9519,7 @@ async fn an_unsent_record_of_a_replaced_session_epoch_is_dropped() {
         "a record of the replaced epoch must not reach the new metrics"
     );
 
-    nodes[0].node.unsent.push(Unsent::Session {
+    nodes[0].node.runtime.unsent.push(Unsent::Session {
         dest: addr1,
         tag: new,
         counter: 0,
@@ -10337,7 +10335,7 @@ mod dead_encrypt_worker {
         let node1 = *nodes[1].node.node_addr();
         let dest: std::net::SocketAddr = nodes[1].addr.to_string().parse().unwrap();
         let pool = pool_with_dead_worker_for(dest);
-        nodes[0].node.supervisor.encrypt_workers = Some(pool.clone());
+        nodes[0].node.runtime.pools.set_encrypt(Some(pool.clone()));
 
         let fsp_before = fsp_send_counter(&nodes[0].node, &node1);
         let fmp_before = fmp_send_counter(&nodes[0].node, &node1);

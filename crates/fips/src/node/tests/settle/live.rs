@@ -202,10 +202,14 @@ async fn a_session_a_degraded_pool_refused_passes_the_live_audit() {
     use crate::node::worker_set::TestWorker;
     for _ in 0..64 {
         let mut nodes = vec![loopback_node(false).await, loopback_node(false).await];
-        nodes[0].node.supervisor.decrypt_workers = Some(DecryptWorkerPool::for_test(vec![
-            TestWorker::Run,
-            TestWorker::FailSpawn,
-        ]));
+        nodes[0]
+            .node
+            .runtime
+            .pools
+            .set_decrypt(Some(DecryptWorkerPool::for_test(vec![
+                TestWorker::Run,
+                TestWorker::FailSpawn,
+            ])));
         initiate_handshake(&mut nodes, 0, 1).await;
         pump(&mut nodes).await;
         let current = nodes[0]
@@ -274,8 +278,8 @@ async fn two_started_nodes_on_a_real_pool_pass_the_live_audit() {
 
     let counts = [node_a.links.audits(), node_b.links.audits()];
     let pooled = [
-        node_a.supervisor.decrypt_workers.is_some(),
-        node_b.supervisor.decrypt_workers.is_some(),
+        node_a.runtime.pools.decrypt().is_some(),
+        node_b.runtime.pools.decrypt().is_some(),
     ];
     let onworker = [
         node_a.decrypt_registered_sessions.len(),

@@ -775,8 +775,9 @@ impl Node {
                     .cloned()
                     .collect();
                 let advertised = self
-                    .supervisor
-                    .nostr_rendezvous
+                    .runtime
+                    .features
+                    .nostr()
                     .cached_addresses(
                         config,
                         &configured,

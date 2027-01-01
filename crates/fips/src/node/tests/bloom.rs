@@ -2321,6 +2321,7 @@ fn abandon(nodes: &[TestNode], a: usize, b: usize, counter: u64) {
         .expect("setup: the link has a current epoch");
     nodes[a]
         .node
+        .runtime
         .unsent
         .push(crate::node::unsent::Unsent::Link { peer, tag, counter });
 }

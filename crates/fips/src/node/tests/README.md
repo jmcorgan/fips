@@ -11,11 +11,11 @@ library tests (`cargo test --lib`, or nextest), named
 Unit tests of a single node module live beside that module instead (for
 example `../settle/tests/`, `../peering/tests/`, `../dataplane/tests/`,
 `../netmon/tests.rs` and
-`../session/tests.rs`). Three files here are not node-level tests but unit
+`../session/tests.rs`). Four files here are not node-level tests but unit
 tests of a module in the parent directory, declared from that module with
 `#[path]` and not from `mod.rs`: `decrypt_worker.rs` (from
-`../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`)
-and `reloadable.rs` (from `../reloadable.rs`).
+`../decrypt_worker.rs`), `encrypt_worker.rs` (from `../encrypt_worker.rs`),
+`names.rs` (from `../names.rs`) and `reloadable.rs` (from `../reloadable.rs`).
 
 ## How the tests run
 
@@ -110,11 +110,13 @@ it holds the node to. In outline:
   `refused_start.rs` (a start refused after its transports came up: the
   state it ends in and whether the transports are closed),
   `link_created_at.rs` (the creation time `show_links` reports),
-  `tun_warning.rs`, `app_tun.rs` (the app-owned TUN), `host_link.rs` (the
-  IPv6 adapter link), `dns_mesh.rs`, `udp_dns.rs`, `udp_family.rs` (the UDP
-  instance a numeric address is dialled on: a dual-stack `[::]` one takes an
-  IPv4 address where no IPv4 one is up; and a new peer found by mDNS, from the
-  instance bound to its advert's interface), `udp_iface.rs` (a UDP
+  `tun_warning.rs`, `app_tun.rs` (the app-owned TUN, and the order in which a
+  node dropped without a stop drops its adapter, its transports and its packet
+  channel), `host_link.rs` (the IPv6 adapter link), `dns_mesh.rs`,
+  `udp_dns.rs`, `udp_family.rs` (the UDP instance a numeric address is dialled
+  on: a dual-stack `[::]` one takes an IPv4 address where no IPv4 one is up; and
+  a new peer found by mDNS, from the instance bound to its advert's interface),
+  `udp_iface.rs` (a UDP
   instance whose interface is missing at start), `advert_dial.rs` (an
   open-discovery advert's host name dialed only at an address the advert
   endpoint rule admits, by the retry schedule and by the fallback after a
@@ -173,7 +175,8 @@ it holds the node to. In outline:
   `link_dead_floor.rs`, `disconnect.rs`, `netmon.rs` (the reaction to a
   network change), `mmp_accounting.rs` (what a link's MMP takes from
   the peer's reports, and what it leaves out of loss), `mmp_chartests.rs`
-  and `traffic_diag.rs`.
+  (the report handlers, and the name their metrics lines carry) and
+  `traffic_diag.rs`.
 - **Tree, filters, routing and lookups:** `spanning_tree.rs`,
   `tree_gate.rs`, `tree_send_failure.rs`, `tree_mtu.rs` (TreeAnnounce
   sends the link refuses as too large), `tree_distance_json.rs`

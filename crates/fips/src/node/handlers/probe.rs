@@ -146,7 +146,7 @@ impl Node {
         // Seeding the identity cache is mandatory, not a convenience: the
         // originator path aborts a LookupResponse it cannot verify. `connect`
         // seeds identically for the same reason.
-        self.peer_aliases.insert(target, identity.short_npub());
+        self.names.set_alias(target, identity.short_npub());
         self.register_identity(target, identity.pubkey_full());
 
         let route_now = Self::route_now();

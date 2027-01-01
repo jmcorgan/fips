@@ -71,16 +71,20 @@ async fn test_adopted_udp_traversal_completes_handshake() {
     let (packet_tx_a, packet_rx_a) = packet_channel(64);
     let (packet_tx_b, packet_rx_b) = packet_channel(64);
 
-    node_a.supervisor.packet_tx = Some(packet_tx_a.clone());
-    node_a.packet_rx = Some(packet_rx_a);
+    node_a
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_a.clone(), packet_rx_a);
     node_a.supervisor.state = NodeState::Running;
 
     let mut transport_b = UdpTransport::new(transport_id_b, None, udp_config, packet_tx_b.clone());
     transport_b.start_async().await.unwrap();
 
     let addr_b = transport_b.local_addr().unwrap();
-    node_b.supervisor.packet_tx = Some(packet_tx_b.clone());
-    node_b.packet_rx = Some(packet_rx_b);
+    node_b
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_b.clone(), packet_rx_b);
     node_b.supervisor.state = NodeState::Running;
     node_b
         .runtime
@@ -127,8 +131,7 @@ async fn test_adopted_udp_traversal_completes_handshake() {
 async fn test_failed_adopted_traversal_cleans_up_transport() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
     node.index_allocator = IndexAllocator::with_max_attempts(0);
 
@@ -244,8 +247,7 @@ async fn a_failed_adoption_leaves_the_drop_sample_of_its_transport() {
 async fn test_adopted_traversal_skips_already_connected_peer() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let transport_id = TransportId::new(1);
@@ -302,16 +304,22 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
     let (packet_tx_b, packet_rx_b) = packet_channel(64);
     let (packet_tx_c, packet_rx_c) = packet_channel(64);
 
-    node_a.supervisor.packet_tx = Some(packet_tx_a.clone());
-    node_a.packet_rx = Some(packet_rx_a);
+    node_a
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_a.clone(), packet_rx_a);
     node_a.supervisor.state = NodeState::Running;
 
-    node_b.supervisor.packet_tx = Some(packet_tx_b.clone());
-    node_b.packet_rx = Some(packet_rx_b);
+    node_b
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_b.clone(), packet_rx_b);
     node_b.supervisor.state = NodeState::Running;
 
-    node_c.supervisor.packet_tx = Some(packet_tx_c.clone());
-    node_c.packet_rx = Some(packet_rx_c);
+    node_c
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_c.clone(), packet_rx_c);
     node_c.supervisor.state = NodeState::Running;
 
     let mut transport_a = UdpTransport::new(transport_id_a, None, udp_config.clone(), packet_tx_a);
@@ -329,8 +337,16 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
     let handoff_result = node_b.adopt_established_traversal(handoff).await.unwrap();
 
     // Drive Alice/Bob handshake manually (msg1 -> msg2).
-    let mut rx_a = node_a.packet_rx.take().expect("node_a packet_rx");
-    let mut rx_b = node_b.packet_rx.take().expect("node_b packet_rx");
+    let mut rx_a = node_a
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_a packet_rx");
+    let mut rx_b = node_b
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_b packet_rx");
 
     let pkt_at_a = timeout(Duration::from_secs(1), rx_a.recv())
         .await
@@ -369,7 +385,11 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
         .unwrap();
 
     // Drive Bob/Colin handshake manually (msg1 -> msg2).
-    let mut rx_c = node_c.packet_rx.take().expect("node_c packet_rx");
+    let mut rx_c = node_c
+        .runtime
+        .inlets
+        .take_packets()
+        .expect("node_c packet_rx");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     let pkt_at_b = loop {
@@ -424,8 +444,7 @@ async fn test_adopted_udp_inherits_mtu_from_single_primary_config() {
     let mut node = make_node_with(config);
 
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let peer = make_node();
@@ -474,8 +493,7 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
     let mut node = make_node_with(config);
 
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let peer = make_node();
@@ -509,8 +527,7 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
 async fn adopted_interface(config: Config, name: &str, own: Option<UdpConfig>) -> Option<String> {
     let mut node = make_node_with(config);
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let peer = make_node();
@@ -585,8 +602,7 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
     let mut node_b = make_node();
     let (tx_a, rx_a) = packet_channel(64);
     let (tx_b, rx_b) = packet_channel(64);
-    node_a.supervisor.packet_tx = Some(tx_a);
-    node_a.packet_rx = Some(rx_a);
+    node_a.runtime.inlets.stage_packets(tx_a, rx_a);
     node_a.supervisor.state = NodeState::Running;
 
     let id_b = TransportId::new(1);
@@ -597,8 +613,7 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
     let mut transport_b = UdpTransport::new(id_b, None, listen, tx_b.clone());
     transport_b.start_async().await.unwrap();
     let addr_b = transport_b.local_addr().unwrap();
-    node_b.supervisor.packet_tx = Some(tx_b);
-    node_b.packet_rx = Some(rx_b);
+    node_b.runtime.inlets.stage_packets(tx_b, rx_b);
     node_b.supervisor.state = NodeState::Running;
     node_b
         .runtime
@@ -670,16 +685,20 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
     let (packet_tx_a, packet_rx_a) = packet_channel(64);
     let (packet_tx_b, packet_rx_b) = packet_channel(64);
 
-    node_a.supervisor.packet_tx = Some(packet_tx_a.clone());
-    node_a.packet_rx = Some(packet_rx_a);
+    node_a
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_a.clone(), packet_rx_a);
     node_a.supervisor.state = NodeState::Running;
 
     let mut transport_b = UdpTransport::new(transport_id_b, None, udp_config, packet_tx_b.clone());
     transport_b.start_async().await.unwrap();
 
     let addr_b = transport_b.local_addr().unwrap();
-    node_b.supervisor.packet_tx = Some(packet_tx_b.clone());
-    node_b.packet_rx = Some(packet_rx_b);
+    node_b
+        .runtime
+        .inlets
+        .stage_packets(packet_tx_b.clone(), packet_rx_b);
     node_b.supervisor.state = NodeState::Running;
     node_b
         .runtime
@@ -786,7 +805,7 @@ async fn the_peering_tick_pushes_configured_and_linked_npubs_to_the_advert_cache
     node.install_handshake(link_id, linked, 2000).unwrap();
 
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     node.poll_nostr_rendezvous().await;
     let protected = engine.advert_protection_for_test().await;
@@ -831,15 +850,17 @@ async fn a_restarted_nostr_engine_receives_the_configured_set_before_any_tick() 
 
     let engine_a = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.install_advert_protection(&engine_a);
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(engine_a.clone());
     node.poll_nostr_rendezvous().await;
 
     let engine_b = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.install_advert_protection(&engine_b);
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(engine_b.clone());
 
     assert!(
@@ -893,7 +914,7 @@ async fn the_tick_pushes_the_configured_peers_that_use_nostr_as_the_offer_peer_s
     ];
     let mut node = make_node_with(config);
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     node.poll_nostr_rendezvous().await;
     assert_eq!(
@@ -912,7 +933,7 @@ async fn update_peers_pushes_the_offer_peer_set_without_waiting_for_a_tick() {
     config.peers = vec![via_nostr_peer(removed.npub())];
     let mut node = make_node_with(config);
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
     node.poll_nostr_rendezvous().await;
     assert_eq!(
         engine.offer_peers_for_test().await,
@@ -942,8 +963,9 @@ async fn a_restarted_nostr_engine_receives_the_offer_peer_set_before_any_tick() 
 
     let engine_a = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.install_offer_peers(&engine_a);
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(engine_a.clone());
     node.poll_nostr_rendezvous().await;
 
@@ -963,12 +985,13 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
     let mut node = make_node_with(Config::new());
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     let nostr_cfg = node.config().node.rendezvous.nostr.clone();
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .publish_initial_advert(&engine, Vec::new(), &nostr_cfg)
         .await
         .expect("assembled");
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
     assert_eq!(engine.transports_received_for_test().await, 1, "start-up");
 
     node.poll_nostr_rendezvous().await;
@@ -988,8 +1011,9 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
         enabled: true,
         ..nostr_cfg
     };
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .refresh_overlay_advert(&engine, changed.clone(), &nostr_cfg)
         .await
         .unwrap();
@@ -998,8 +1022,9 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
         2,
         "a change is sent"
     );
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .refresh_overlay_advert(&engine, changed, &nostr_cfg)
         .await
         .unwrap();
@@ -1010,7 +1035,7 @@ async fn the_tick_sends_the_transports_only_when_they_change() {
 async fn the_capacity_is_sent_only_when_it_changes() {
     let mut node = make_node_with(Config::new());
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     node.poll_nostr_rendezvous().await;
     node.poll_nostr_rendezvous().await;
@@ -1020,7 +1045,7 @@ async fn the_capacity_is_sent_only_when_it_changes() {
         "the first tick sends the capacity and the next, unchanged, sends nothing"
     );
 
-    let driver = &mut node.supervisor.nostr_rendezvous;
+    let driver = node.runtime.features.nostr_mut();
     driver.send_capacity(&engine, false);
     assert_eq!(
         engine.capacity_received_for_test().await,
@@ -1044,8 +1069,9 @@ pub(super) async fn lan_node_with(config: Config) -> Node {
     let mut node = make_node_with(config);
     let transport_id = TransportId::new(1);
     let (packet_tx, packet_rx) = packet_channel(1024);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
     node.supervisor.state = NodeState::Running;
     let mut transport = UdpTransport::new(
         transport_id,
@@ -1379,7 +1405,7 @@ fn node_with_traversed_peer(
 ) -> (Node, std::sync::Arc<crate::nostr::NostrRendezvous>) {
     let mut node = make_node();
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
     node.runtime.transports.adopted_mut().insert(
         TransportId::new(7),
         peer.npub(),
@@ -1428,7 +1454,7 @@ async fn a_mismatch_from_the_traversed_address_after_the_link_is_up_sets_no_cool
     let peer = seed_completed_connection(&mut node, link_id, TransportId::new(7), 1000);
     node.install_handshake(link_id, peer, 2000).unwrap();
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
     node.runtime.transports.adopted_mut().insert(
         TransportId::new(7),
         peer.npub(),
@@ -1492,7 +1518,7 @@ async fn a_traversed_peers_link_is_noted_only_while_the_nostr_engine_runs() {
     );
 
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine);
+    node.runtime.features.nostr_mut().set_engine(engine);
     node.poll_nostr_rendezvous().await;
     assert_eq!(
         judged(&node),
@@ -1535,11 +1561,10 @@ async fn an_unknown_version_from_the_traversed_address_before_any_link_sets_the_
 async fn an_unknown_version_datagram_on_a_real_adopted_socket_sets_the_cooldown() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-    node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+    node.runtime.features.nostr_mut().set_engine(engine.clone());
 
     let peer = make_peer_identity();
     let peer_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1636,8 +1661,8 @@ async fn a_configured_udp_instance_keeps_punch_packets_from_the_node_with_rendez
 #[tokio::test]
 async fn an_adopted_udp_instance_keeps_punch_packets_from_the_node() {
     let mut node = make_node();
-    let (packet_tx, mut packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
+    node.runtime.inlets.open_packets(64);
+    let mut packet_rx = node.runtime.inlets.take_packets().unwrap();
     node.supervisor.state = NodeState::Running;
 
     let peer = make_node();
@@ -1680,23 +1705,23 @@ const DIAL_SECS: u64 = 30;
 impl End {
     async fn new(identity: Identity, config: Config) -> End {
         let mut node = Node::with_identity(identity, config).unwrap();
-        let (tx, rx) = packet_channel(256);
+        let tx = node.runtime.inlets.open_packets(256);
+        let rx = node.runtime.inlets.take_packets().unwrap();
         let own = node.allocate_transport_id();
         let udp = UdpConfig {
             bind_addr: Some("127.0.0.1:0".to_string()),
             mtu: Some(1280),
             ..Default::default()
         };
-        let mut udp = UdpTransport::new(own, None, udp, tx.clone());
+        let mut udp = UdpTransport::new(own, None, udp, tx);
         udp.start_async().await.unwrap();
         let addr = udp.local_addr().unwrap();
         node.runtime
             .transports
             .insert(own, TransportHandle::Udp(udp));
-        node.supervisor.packet_tx = Some(tx);
         node.supervisor.state = NodeState::Running;
         let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
-        node.supervisor.nostr_rendezvous.set_engine(engine.clone());
+        node.runtime.features.nostr_mut().set_engine(engine.clone());
         End {
             node,
             rx,
@@ -1740,7 +1765,7 @@ impl End {
             bind_addr: Some("127.0.0.1:0".to_string()),
             ..Default::default()
         };
-        let tx = self.node.supervisor.packet_tx.clone().unwrap();
+        let tx = self.node.runtime.inlets.packet_tx().unwrap();
         let mut tcp = TcpTransport::new(id, None, config, tx);
         tcp.start_async().await.unwrap();
         let addr = TransportAddr::from_socket_addr(tcp.local_addr().unwrap());

@@ -126,8 +126,9 @@ async fn traversal_failed(node: &mut Node, peer_config: PeerConfig) {
         peer_config,
         reason: "punch timed out".to_string(),
     });
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(bootstrap.clone());
     capped(node.poll_nostr_rendezvous()).await;
     bootstrap.settled_for_test().await;
@@ -240,7 +241,7 @@ async fn tcp_node() -> Node {
     node.runtime
         .transports
         .insert(TransportId::new(1), TransportHandle::Tcp(tcp));
-    node.packet_rx = Some(rx);
+    node.runtime.inlets.stage_packets(None, rx);
     node.supervisor.state = NodeState::Running;
     node
 }

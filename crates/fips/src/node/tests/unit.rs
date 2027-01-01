@@ -97,8 +97,9 @@ async fn test_nat_bootstrap_failure_falls_back_to_direct_udp_address() {
     let peer_identity = Identity::generate();
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
 
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
@@ -144,8 +145,9 @@ async fn test_try_peer_addresses_races_all_concrete_udp_candidates() {
     let peer_identity = Identity::generate();
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
 
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
@@ -289,6 +291,10 @@ async fn test_node_start_does_not_wait_for_nostr_relay_startup() {
     assert!(node.nostr_rendezvous_handle().is_some());
 
     node.stop().await.unwrap();
+    assert!(
+        node.nostr_rendezvous_handle().is_none(),
+        "defect: a stopped node still holds the Nostr rendezvous it shut down"
+    );
 }
 
 #[tokio::test]
@@ -905,13 +911,13 @@ async fn test_node_rx_loop_takes_channel() {
     node.start().await.unwrap();
 
     // packet_rx should be available after start
-    assert!(node.packet_rx.is_some());
+    assert!(node.packet_rx().is_some());
 
     // After run_rx_loop takes ownership, it should be None
     // We can't actually run the loop (it blocks), but we can test the take
-    let rx = node.packet_rx.take();
+    let rx = node.runtime.inlets.take_packets();
     assert!(rx.is_some());
-    assert!(node.packet_rx.is_none());
+    assert!(node.packet_rx().is_none());
 
     node.stop().await.unwrap();
 }
@@ -1755,8 +1761,9 @@ async fn held_peer_with_new_address(last_seen_ms: u64) -> HeldPeerUpdate {
     config.peers = vec![old_peer.clone()];
     let mut node = make_node_with(config);
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx.clone());
-    node.packet_rx = Some(packet_rx);
+    node.runtime
+        .inlets
+        .stage_packets(packet_tx.clone(), packet_rx);
 
     let transport_id = TransportId::new(1);
     let mut udp = UdpTransport::new(
@@ -1892,8 +1899,9 @@ async fn test_nostr_traversal_failure_skips_connected_peer() {
         peer_config: crate::config::PeerConfig::new(peer_identity.npub(), "udp", "127.0.0.1:9"),
         reason: "stale traversal failure".to_string(),
     });
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(bootstrap.clone());
 
     node.poll_nostr_rendezvous().await;
@@ -1934,8 +1942,9 @@ async fn test_nostr_traversal_established_skips_connected_peer() {
             socket,
         ),
     });
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(bootstrap.clone());
 
     node.poll_nostr_rendezvous().await;
@@ -2229,8 +2238,7 @@ async fn test_transport_mtu_returns_min_across_operational() {
     // iteration order. This is the core regression test for that.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp1 = make_udp_transport_with_mtu(1, 1497).await;
     let udp2 = make_udp_transport_with_mtu(2, 1280).await;
@@ -2265,8 +2273,7 @@ async fn the_tun_mss_ceiling_follows_a_transport_arriving_and_leaving() {
     // node over-clamped until it restarts.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let wide = make_udp_transport_with_mtu(1, 1452).await;
     node.runtime.transports.insert(TransportId::new(1), wide);
@@ -2319,12 +2326,12 @@ async fn a_presence_edge_refreshes_the_tun_mss_ceiling_without_being_asked() {
     // is the defect in its original form.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let (presence_tx, presence_rx) = tokio::sync::mpsc::channel(4);
-    node.transport_presence_tx = Some(presence_tx.clone());
-    node.transport_presence_rx = Some(presence_rx);
+    node.runtime
+        .inlets
+        .stage_presence(presence_tx.clone(), presence_rx);
 
     // Nothing bound: the conservative seed.
     node.refresh_tun_mss_ceiling();
@@ -2370,8 +2377,7 @@ async fn a_presence_edge_refreshes_the_tun_mss_ceiling_without_being_asked() {
 async fn make_node_with_wide_transport_and_narrow_handoff() -> (Node, crate::EstablishedTraversal) {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.state = NodeState::Running;
 
     let wide_id = node.allocate_transport_id();
@@ -2710,8 +2716,7 @@ async fn test_transport_mtu_min_with_single_operational() {
     // operational.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -2743,8 +2748,7 @@ fn seed_peer() -> (NodeAddr, crate::ipv6tun::link::PeerKey) {
 async fn test_seed_path_mtu_inserts_when_empty() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -2778,8 +2782,7 @@ async fn test_seeded_narrow_link_mtu_reaches_the_clamp_as_a_tight_ceiling() {
     // pins that the clamp honours what the seed actually stores.
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 240).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -2814,8 +2817,7 @@ async fn test_seeded_narrow_link_mtu_reaches_the_clamp_as_a_tight_ceiling() {
 async fn test_seed_path_mtu_keeps_tighter_existing_value() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -2847,8 +2849,7 @@ async fn test_seed_path_mtu_keeps_tighter_existing_value() {
 async fn test_seed_path_mtu_tightens_looser_existing_value() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1280).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -2903,8 +2904,7 @@ async fn test_seed_path_mtu_noop_for_unknown_transport() {
 async fn test_seed_path_mtu_reseeds_when_peer_moves_to_wider_transport() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let narrow = make_udp_transport_with_mtu(1, 1280).await;
     let wide = make_udp_transport_with_mtu(2, 1452).await;
@@ -2943,8 +2943,7 @@ async fn test_seed_path_mtu_reseeds_when_peer_moves_to_wider_transport() {
 async fn test_seed_path_mtu_discards_learned_value_from_abandoned_link() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let narrow = make_udp_transport_with_mtu(1, 1280).await;
     let wide = make_udp_transport_with_mtu(2, 1452).await;
@@ -2980,8 +2979,7 @@ async fn test_seed_path_mtu_discards_learned_value_from_abandoned_link() {
 async fn test_seed_path_mtu_keeps_tighter_value_when_reseeding_same_transport() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -3018,8 +3016,7 @@ async fn test_seed_path_mtu_keeps_tighter_value_when_reseeding_same_transport() 
 async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -3060,8 +3057,7 @@ async fn test_releasing_a_path_drops_the_seeding_transport_record_with_the_value
 async fn test_releasing_a_path_for_a_still_linked_peer_reseeds_both_stores() {
     let mut node = make_node();
     let (packet_tx, packet_rx) = packet_channel(64);
-    node.supervisor.packet_tx = Some(packet_tx);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(packet_tx, packet_rx);
 
     let udp = make_udp_transport_with_mtu(1, 1452).await;
     node.runtime.transports.insert(TransportId::new(1), udp);
@@ -3293,8 +3289,9 @@ async fn process_pending_retries_does_not_await_advert_refetch() {
     bootstrap
         .set_advert_relays_for_test(vec![spawn_blackhole_relay()])
         .await;
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(Arc::new(bootstrap));
     // Running gate, so the admission short-circuit is not what suppresses the
     // dial — same fingerprint the capacity-gate test relies on.
@@ -3364,8 +3361,9 @@ async fn poll_nostr_rendezvous_established_gated_at_capacity() {
             socket,
         ),
     });
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(bootstrap.clone());
 
     let before_peers = node.peer_count();
@@ -4375,12 +4373,9 @@ fn app_owned_udp_fd_seam_second_arm_replaces_the_first() {
         instance: Some("aware".to_string()),
         fd: 7,
     };
-    node.supervisor
-        .udp_fd_tx
-        .as_ref()
-        .expect("the second arming installed a sender")
-        .send(sent.clone())
-        .expect("the surviving receiver is live");
+    node.runtime
+        .seams
+        .hand_udp(sent.instance.as_deref(), sent.fd);
 
     assert_eq!(
         rx2.try_recv().ok(),
@@ -4476,7 +4471,7 @@ fn app_owned_ble_radio_slots_are_per_node() {
 #[test]
 fn app_owned_ble_radio_seam_is_absent_until_armed() {
     let node = make_node();
-    assert!(node.ble_radio.is_none());
+    assert!(node.runtime.seams.ble().is_none());
 }
 
 /// A configured `ble:` block that this build cannot turn into a transport is
@@ -4795,9 +4790,9 @@ async fn dns_responder_serves_a_proxying_embedder() {
     // `dataplane/rx_loop.rs` does, then assert the cache is populated.
     let identity = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        node.supervisor
-            .learned_rx
-            .as_mut()
+        node.runtime
+            .adapter
+            .learned_mut()
             .expect("the attach installed the identity receiver")
             .recv(),
     )
@@ -4858,8 +4853,9 @@ async fn an_adapter_dns_exit_clears_the_dns_address() {
     assert!(node.dns_local_addr().is_some(), "responder came up");
 
     // What `run_rx_loop` does when the DNS task self-reports its exit.
-    node.supervisor
-        .ipv6tun
+    node.runtime
+        .adapter
+        .ipv6tun_mut()
         .exited(crate::ipv6tun::lifecycle::Exit::Dns);
 
     assert!(
@@ -4898,8 +4894,9 @@ async fn a_dns_exit_on_the_adapter_channel_degrades_the_node_and_retracts_its_ad
     assert_eq!(node.state(), NodeState::Running);
     assert!(node.dns_local_addr().is_some(), "responder came up");
 
-    node.supervisor
-        .ipv6tun
+    node.runtime
+        .adapter
+        .ipv6tun()
         .exit_sender()
         .unwrap()
         .send(crate::ipv6tun::lifecycle::Exit::Dns)
@@ -4938,7 +4935,7 @@ async fn the_node_opens_the_adapter_exit_channel_before_its_dns_responder_starts
     node.start().await.unwrap();
     assert!(node.dns_local_addr().is_some(), "responder came up");
 
-    let sender = node.supervisor.ipv6tun.exit_sender().unwrap();
+    let sender = node.runtime.adapter.ipv6tun().exit_sender().unwrap();
     assert_eq!(
         sender.strong_count(),
         3,
@@ -4960,7 +4957,7 @@ async fn the_node_opens_the_adapter_exit_channel_before_its_dns_responder_starts
 async fn an_adapter_exit_after_a_restart_reaches_the_new_receive_loop() {
     let mut node = make_node_with(dns_config());
     node.start().await.unwrap();
-    let first = node.supervisor.ipv6tun.exit_sender().unwrap();
+    let first = node.runtime.adapter.ipv6tun().exit_sender().unwrap();
     let drive = tokio::time::timeout(
         Duration::from_millis(100),
         node.run_rx_loop_with_shutdown(std::future::pending()),
@@ -4975,7 +4972,7 @@ async fn an_adapter_exit_after_a_restart_reaches_the_new_receive_loop() {
     node.start().await.unwrap();
     assert_eq!(node.state(), NodeState::Running);
     assert!(node.dns_local_addr().is_some(), "responder came up again");
-    let sender = node.supervisor.ipv6tun.exit_sender().unwrap();
+    let sender = node.runtime.adapter.ipv6tun().exit_sender().unwrap();
     assert!(
         !sender.same_channel(&first),
         "a restart must open a fresh exit channel",
@@ -5500,8 +5497,8 @@ fn test_peer_display_name_uses_cached_short_npub() {
 
 #[test]
 fn test_peer_display_name_tracks_alias_change() {
-    // The display name is NOT cached on the peer: `peer_aliases` is a
-    // runtime-mutable map (`update_peers` inserts and removes entries), so
+    // The display name is NOT cached on the peer: the alias is a
+    // runtime-mutable entry (`update_peers` sets and removes it), so
     // a cached name would go stale. Caching only the immutable short npub
     // must leave that tracking intact.
     let mut node = make_node();
@@ -5517,10 +5514,10 @@ fn test_peer_display_name_tracks_alias_change() {
         peer_identity.short_npub()
     );
 
-    node.peer_aliases.insert(peer_addr, "gateway".to_string());
+    node.names.set_alias(peer_addr, "gateway".to_string());
     assert_eq!(node.peer_display_name(&peer_addr), "gateway");
 
-    node.peer_aliases.remove(&peer_addr);
+    node.names.forget(&peer_addr);
     assert_eq!(
         node.peer_display_name(&peer_addr),
         peer_identity.short_npub()
@@ -5549,10 +5546,13 @@ fn mesh_filter_resolves_the_live_tun_device_rather_than_the_configured_name() {
     config.tun.name = Some("fips-absent-dev".to_string());
     let mut node = Node::new(config).unwrap();
 
-    assert_eq!(node.supervisor.ipv6tun.mesh_ifindex(), None);
+    assert_eq!(node.runtime.adapter.ipv6tun().mesh_ifindex(), None);
 
-    node.supervisor.ipv6tun.name_tun(loopback);
-    assert_eq!(node.supervisor.ipv6tun.mesh_ifindex(), Some(expected));
+    node.runtime.adapter.ipv6tun_mut().name_tun(loopback);
+    assert_eq!(
+        node.runtime.adapter.ipv6tun().mesh_ifindex(),
+        Some(expected)
+    );
 }
 
 /// The tick's crypto worker liveness sweep: a lost worker degrades the node and
@@ -5607,7 +5607,7 @@ mod worker_liveness {
     }
 
     fn kill(node: &Node, kill: &mpsc::Sender<()>, live_after: usize) {
-        let pool = node.supervisor.encrypt_workers.as_ref().unwrap();
+        let pool = node.runtime.pools.encrypt().unwrap();
         kill_worker(pool.liveness(), kill, live_after);
     }
 
@@ -5615,7 +5615,7 @@ mod worker_liveness {
     async fn a_dead_worker_degrades_the_node_and_names_the_live_count() {
         let mut node = running_node();
         let (pool, kills) = pool_of_two();
-        node.supervisor.encrypt_workers = Some(pool);
+        node.runtime.pools.set_encrypt(Some(pool));
         kill(&node, &kills[1], 1);
 
         let ((), logs) = crate::testutil::capture_logs(|| node.poll_worker_liveness());
@@ -5651,10 +5651,12 @@ mod worker_liveness {
     async fn a_dead_decrypt_worker_degrades_the_node_and_names_its_pool() {
         let mut node = running_node();
         let (encrypt, _encrypt_kills) = pool_of_two();
-        node.supervisor.encrypt_workers = Some(encrypt);
+        node.runtime.pools.set_encrypt(Some(encrypt));
         let (plan, kills) = two_workers();
-        node.supervisor.decrypt_workers = Some(DecryptWorkerPool::for_test(plan));
-        let pool = node.supervisor.decrypt_workers.as_ref().unwrap();
+        node.runtime
+            .pools
+            .set_decrypt(Some(DecryptWorkerPool::for_test(plan)));
+        let pool = node.runtime.pools.decrypt().unwrap();
         kill_worker(pool.liveness(), &kills[0], 1);
 
         let ((), logs) = crate::testutil::capture_logs(|| node.poll_worker_liveness());
@@ -5674,9 +5676,11 @@ mod worker_liveness {
     async fn healthy_pools_leave_the_node_running() {
         let mut node = running_node();
         let (pool, _kills) = pool_of_two();
-        node.supervisor.encrypt_workers = Some(pool);
+        node.runtime.pools.set_encrypt(Some(pool));
         let (plan, _decrypt_kills) = two_workers();
-        node.supervisor.decrypt_workers = Some(DecryptWorkerPool::for_test(plan));
+        node.runtime
+            .pools
+            .set_decrypt(Some(DecryptWorkerPool::for_test(plan)));
 
         let ((), logs) = crate::testutil::capture_logs(|| node.poll_worker_liveness());
         assert!(logs.warnings().is_empty(), "{:?}", logs.warnings());
@@ -5699,16 +5703,16 @@ mod worker_liveness {
         decrypt: DecryptWorkerPool,
     ) -> StartOutcome {
         let mut node = make_healthy_node();
-        node.supervisor.staged_pools.encrypt = Some(encrypt);
-        node.supervisor.staged_pools.decrypt = Some(decrypt);
+        node.runtime.pools.staged().encrypt = Some(encrypt);
+        node.runtime.pools.staged().decrypt = Some(decrypt);
         node.start().await.unwrap();
-        let staged = &node.supervisor.staged_pools;
+        let staged = &node.runtime.pools.staged();
         let taken = staged.encrypt.is_none() && staged.decrypt.is_none();
         let outcome = StartOutcome {
             state: node.state(),
             degraded: node.supervisor.fsm.degraded_children(),
-            encrypt_installed: node.supervisor.encrypt_workers.is_some(),
-            decrypt_installed: node.supervisor.decrypt_workers.is_some(),
+            encrypt_installed: node.runtime.pools.encrypt().is_some(),
+            decrypt_installed: node.runtime.pools.decrypt().is_some(),
         };
         node.stop().await.unwrap();
         assert!(taken, "start-up did not install both staged pools");
@@ -5766,7 +5770,7 @@ mod worker_liveness {
         node.start().await.unwrap();
         assert_eq!(node.state(), NodeState::Running);
         let (pool, kills) = pool_of_two();
-        node.supervisor.encrypt_workers = Some(pool);
+        node.runtime.pools.set_encrypt(Some(pool));
         if kill_one {
             kill(&node, &kills[1], 1);
         }
@@ -6017,8 +6021,9 @@ async fn a_narrow_transport_binding_after_start_draws_one_ipv6_minimum_warning_f
         "precondition: the late transport leaves the node short of the IPv6 minimum"
     );
     let presence = node
-        .transport_presence_tx
-        .clone()
+        .runtime
+        .inlets
+        .presence_tx()
         .expect("a started node holds the presence sender");
     for _ in 0..2 {
         presence
@@ -6131,8 +6136,9 @@ async fn a_node_whose_tun_thread_ended_draws_no_ipv6_minimum_warning_when_a_narr
     // A TUN thread ends on its own, and then a narrow transport binds. The
     // loop's arms are biased, the adapter's exits ahead of presence edges, so
     // it hears of the exit first.
-    node.supervisor
-        .ipv6tun
+    node.runtime
+        .adapter
+        .ipv6tun()
         .exit_sender()
         .expect("a started node holds the adapter's exit sender")
         .send(crate::ipv6tun::lifecycle::Exit::Tun)
@@ -6141,8 +6147,9 @@ async fn a_node_whose_tun_thread_ended_draws_no_ipv6_minimum_warning_when_a_narr
     let late = node.allocate_transport_id();
     let narrow = make_udp_transport_with_mtu(late.as_u32(), 1280).await;
     node.runtime.transports.insert(late, narrow);
-    node.transport_presence_tx
-        .clone()
+    node.runtime
+        .inlets
+        .presence_tx()
         .expect("a started node holds the presence sender")
         .send(crate::transport::TransportPresence {
             transport_id: late,
@@ -6229,11 +6236,11 @@ async fn lan_advert(
 ) -> (bool, Option<u16>, Vec<(u16, bool)>) {
     let mut node = lan_node_with_udp(udp);
     node.start().await.unwrap();
-    let running = node.supervisor.lan_rendezvous.is_some();
+    let running = node.runtime.features.lan().is_some();
     let advertised = node
-        .supervisor
-        .lan_rendezvous
-        .as_ref()
+        .runtime
+        .features
+        .lan()
         .and_then(|lan| lan.advertised_port());
     let bindings = node
         .runtime
@@ -6246,6 +6253,10 @@ async fn lan_advert(
         })
         .collect();
     node.stop().await.unwrap();
+    assert!(
+        node.runtime.features.lan().is_none(),
+        "defect: a stopped node still holds the mDNS rendezvous it shut down"
+    );
     (running, advertised, bindings)
 }
 
@@ -6378,8 +6389,9 @@ async fn failed_traversals_while_every_relay_is_unreachable_put_a_peer_in_no_coo
         Node::now_ms() / 1000,
     );
     bootstrap.insert_advert_for_test(peer.npub(), advert).await;
-    node.supervisor
-        .nostr_rendezvous
+    node.runtime
+        .features
+        .nostr_mut()
         .set_engine(bootstrap.clone());
     let mut state = super::super::peering::retry::RetryState::new(peer_config);
     state.reconnect = true;

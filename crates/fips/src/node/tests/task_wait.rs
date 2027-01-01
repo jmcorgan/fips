@@ -68,7 +68,7 @@ async fn the_receive_loop_starts_the_watch() {
     let (logs, _guard) = capture_logs_scoped();
     let mut node = make_node();
     let (_packet_tx, packet_rx) = packet_channel(8);
-    node.packet_rx = Some(packet_rx);
+    node.runtime.inlets.stage_packets(None, packet_rx);
     let holds = async {
         tokio::time::sleep(Duration::from_millis(30)).await;
         std::thread::sleep(HOLD);
