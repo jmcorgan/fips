@@ -24,7 +24,7 @@ fn read_failure_reason(e: &StreamError) -> &'static str {
             | std::io::ErrorKind::ConnectionAborted => "remote-closed",
             _ => "read-error",
         },
-        _ => "framing",
+        StreamError::Frame(_) => "framing",
     }
 }
 

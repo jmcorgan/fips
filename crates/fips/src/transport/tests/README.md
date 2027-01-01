@@ -40,6 +40,12 @@ private items.
   tested beside each transport, in its own `tests/exit.rs`; those of Ethernet
   and of Tor in `directory` mode, which this file does not start, ask through
   the handle there.
+- `framing.rs`: declared from `../framing.rs` as its `tests` module. The
+  stream reader: whole frames of each kind, alone and one after another, up to
+  the largest accepted; a refused prefix, which ends the read before another
+  byte is taken; a stream that ends inside a prefix or a frame; and the texts
+  of its errors, which the log lines of a failed receive show. Which prefixes
+  are refused is tested in `fips-core`, whose rule it is.
 - `medium.rs`: declared from `../medium.rs` as its `tests` module. The
   medium classifiers, which are pure, from facts captured on a Linux VM
   host's interfaces and from the layouts the kernel gives a Wi-Fi interface:
@@ -65,9 +71,9 @@ private items.
   and fails instead when `FIPS_TEST_PRIVILEGED` is set; run it by hand
   under `sudo` with that variable set.
 
-`mod.rs`, `framing.rs`, `presence.rs`, `stream.rs` and `watcher.rs` still
-carry older inline `mod tests` blocks. New tests go here rather than into
-those blocks; the inline blocks are not converted in passing. The
-transports' own tests live beside each transport, in its
-directory; a rule every connection-oriented transport must keep goes in
-`conformance/` instead, so it is written once.
+`mod.rs`, `presence.rs`, `stream.rs` and `watcher.rs` still carry older
+inline `mod tests` blocks. New tests go here rather than into those blocks;
+the inline blocks are not converted in passing. The transports' own tests
+live beside each transport, in its directory; a rule every
+connection-oriented transport must keep goes in `conformance/` instead, so
+it is written once.

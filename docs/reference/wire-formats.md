@@ -66,8 +66,9 @@ Datagram-oriented transports (UDP, raw Ethernet) preserve natural
 packet boundaries and require no additional framing. Stream-oriented
 transports (TCP, Tor) must delineate FIPS packets within the byte
 stream; the common prefix `payload_len` field provides this framing
-directly. TCP and Tor share a common stream reader (`transport/framing.rs`)
-that implements this framing.
+directly. The stream transports share one reader (`transport/framing.rs` in
+`fips-mesh`), which finds the end of a frame by `fips-core`'s
+`transport::framing`.
 
 **Ethernet data frame header.** The Ethernet transport prepends a 3-byte
 header before the FMP payload on data frames: a 1-byte frame type

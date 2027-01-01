@@ -27,6 +27,9 @@ a user of the `fips` library names as `fips_core::...` or
 - the transport value types: `TransportId`, `LinkId`, `LinkDirection`,
   `TransportAddr` and `LinkStats`. The transports themselves stay in
   fips-mesh;
+- `transport::framing`, what the stream transports share that needs no
+  socket: where a frame ends, and which bytes start none. It is hidden from
+  the docs, and only the transports use it, never the protocol;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an
   alias over `OsEntropy`;
@@ -406,7 +409,8 @@ in any release:
   the `PATH_` constants the docs show, the FMP and FSP lifecycle cores,
   the spanning tree's state and `proto::bloom::BloomState`), the
   node's identity cache, path MTUs, rate limiters and statistics history
-  (`node`), the per-address limiter (`proto::rate_limit`), `utils::bound_log`,
+  (`node`), the per-address limiter (`proto::rate_limit`),
+  `transport::framing`, `utils::bound_log`,
   `utils::counts`, `utils::hash`, `utils::onlink`, `utils::punch` and
   `utils::routable`, and single items elsewhere, such as the Noise
   session's worker hand-outs. `#[doc(hidden)]` is a convention: the

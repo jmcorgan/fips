@@ -21,6 +21,7 @@ microcontroller, see
 | Noise handshakes and sessions | Worker threads |
 | The state machines of every layer | The loop and timers that drive them |
 | Limits, caches and statistics | Configuration, logs, control socket |
+| What a transport decides without its socket, so far where a frame on a stream ends | The transports |
 
 The rule is whether the behaviour is the same on every target. A
 protocol decision is, so it belongs in the core. Opening a socket is

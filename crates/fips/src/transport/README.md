@@ -78,6 +78,9 @@ second channel.
   payload length), for TCP, Tor, Nym and BLE. `RECV_CEILING` (`u16::MAX`)
   is the receive bound every stream transport uses. A first byte that is
   not a FIPS version (a TLS ClientHello, say) is an error, not a frame.
+  Where a frame ends and what is refused is decided by
+  `fips_core::transport::framing`; the reader only reads what it says, and
+  its `StreamError` is that rule's `FrameError` or an I/O error.
 - `stream.rs`: lifecycle rules for the stream transports' per-connection
   writer and receive loops: process-wide connection ids
   (`next_conn_id`), `remove_own` (remove a pool entry only if it is this

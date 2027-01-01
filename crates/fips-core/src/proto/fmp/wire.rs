@@ -274,6 +274,35 @@ pub fn expected_payload_len(phase: u8, total: usize) -> Option<u16> {
     }
 }
 
+/// How long a frame is on the wire, as far as its phase alone tells.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSize {
+    /// Exactly this many bytes.
+    Exactly(usize),
+    /// This many bytes or more; the frame's `payload_len` tells how many.
+    AtLeast(usize),
+    /// No frame of this phase exists.
+    Unknown,
+}
+
+/// The size of a frame of `phase`, prefix included.
+///
+/// A reader of a stream needs it before it has the frame: with `payload_len` it
+/// says where the frame ends, and a handshake message of a wrong size is no
+/// frame. What `payload_len` counts differs by phase, as for
+/// [`expected_payload_len`].
+#[doc(hidden)]
+#[inline]
+pub fn frame_size(phase: u8) -> FrameSize {
+    match phase {
+        PHASE_ESTABLISHED => FrameSize::AtLeast(ENCRYPTED_MIN_SIZE),
+        PHASE_MSG1 => FrameSize::Exactly(MSG1_WIRE_SIZE),
+        PHASE_MSG2 => FrameSize::Exactly(MSG2_WIRE_SIZE),
+        _ => FrameSize::Unknown,
+    }
+}
+
 // ============================================================================
 // Common Prefix
 // ============================================================================

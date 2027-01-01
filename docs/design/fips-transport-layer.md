@@ -398,8 +398,9 @@ packet boundaries:
 - **Unknown phase**: close connection (protocol error)
 
 This provides zero framing overhead and built-in phase validation. The
-stream reader is implemented in a separate module
-(`transport/framing.rs`) for reuse by the Tor transport.
+rule is in `fips-core` (`transport::framing`), and the stream reader that
+applies it is a separate module of `fips-mesh` (`transport/framing.rs`),
+which the Tor, Nym and BLE transports use too.
 
 ### Connection Establishment
 

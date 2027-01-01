@@ -16,7 +16,9 @@ module of that file, sees its private items and keeps its test names.
   of those below it but the tests, and has each of its fields listed; a struct
   made up for the test whose fields are listed passes, and one with a field
   no list names fails; an owner made up for the test passes, and one that
-  reads a clock fails.
+  reads a clock fails. No source outside `transport/` names more of it than
+  the types its `mod.rs` re-exports from `types`; the ways to write such a
+  path are each found when planted, and the check fails when it read nothing.
 
 - `testutil.rs`: tests for `testutil.rs` (`testutil::tests::...`): the
   bounded runner the rekey explorer uses runs its most jobs at once and

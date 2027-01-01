@@ -55,7 +55,10 @@ it out. Handshake message bytes are opaque here.
   msg1 and msg2 headers, the handshake message types, disconnect
   reasons and the disconnect message, and `FRAME_OVERHEAD`, the bytes an
   established frame adds around a link message, which the node's wire
-  length accounting and the path ack size rule both use.
+  length accounting and the path ack size rule both use. `frame_size`,
+  hidden from the docs, says how long a frame of a phase is, exactly or at
+  least, which is all a reader of a stream needs beside `payload_len` to find
+  where the frame ends.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants

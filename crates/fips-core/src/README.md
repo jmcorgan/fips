@@ -50,8 +50,9 @@ changing anything here.
   supplies the time. The core takes instants as arguments and never
   reads a clock. Its own README describes it.
 - `transport/`: the transport value types (identifiers, address,
-  statistics) that transports and the protocol cores both name. Its own
-  README describes it.
+  statistics) that transports and the protocol cores both name, and what the
+  transports decide without a socket. The rest of the crate uses the types
+  only. Its own README describes it.
 - `utils/`: small shared value types: the session index and its
   allocator, which draws from the host's entropy source, the hash
   map for keys a peer can choose, keyed from that source, the set of
