@@ -13,7 +13,8 @@ session opens. The module is `node::handlers::session`.
   `send_session_data`, `../lookup.rs` retries a session once a lookup is
   answered, and the tick runs `check_session_mmp_reports`.
 - **Who decides.** Which sessions there are and who may open one is `Sessions`'
-  (`../../session/`). A session's handshakes, keys and epochs are held by its
+  (`../../session/`), as is what a session reports and when. A session's
+  handshakes, keys and epochs are held by its
   rekey machine (`fips_core::proto::rekey`), which its `SessionEntry`
   (`../../session/`) owns. The outputs of a step are carried out in
   `../rekey.rs`.
@@ -32,10 +33,14 @@ session opens. The module is `node::handlers::session`.
 - `receive.rs`: `handle_encrypted_session_msg`, from a frame's header through
   its decryption to the handler of its message type.
 - `handshake.rs`: SessionSetup, SessionAck and SessionMsg3 as they arrive.
-- `reports.rs`: the session layer's MMP reports and log lines, and the path MTU
-  a peer reports.
-- `signals.rs`: CoordsRequired, PathBroken and MtuExceeded, the test each must
-  pass to be believed (`signal_verdict`), and the lookup a lost route starts.
+- `carry.rs`: the sessions told of an event (`tell_sessions`), what they ask for
+  through the work queue (`SessionEffect`), carried out, and the text of its
+  lines.
+- `reports.rs`: the reports that fall due, those that arrive, and the path MTU a
+  peer reports. What each changes is decided by `Sessions`.
+- `signals.rs`: CoordsRequired, PathBroken and MtuExceeded as they arrive, which
+  `Sessions` believes or not, and the lookup a lost route starts. A PathBroken
+  also changes the coordinate cache and the path MTUs, so its steps are here.
 - `admit.rs`: the lines for a session or a setup the table refuses. Who may
   open one is decided by `Sessions`.
 - `open.rs`: `initiate_session`, an attempt beside a peer's setups, and the

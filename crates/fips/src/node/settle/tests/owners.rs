@@ -56,7 +56,7 @@ const OWNERS: &[Owner] = &[
             ],
         )),
         name: "Sessions",
-        effects: None,
+        effects: Some("SessionEffect"),
     },
 ];
 
@@ -149,6 +149,16 @@ fn every_part_of_the_node_with_effects_is_held_to_the_rules_of_an_owner() {
         }
     }
     asking.sort();
+    // An owner with a directory keeps its effects in a file of it.
+    let whose = |file| {
+        let mut owners = OWNERS.iter();
+        let owner = owners.find(|owner| {
+            let dir = owner.dir.unwrap_or(owner.file);
+            Path::new(file).starts_with(dir) && owner.effects.is_some()
+        });
+        owner.map_or(file, |owner| owner.file)
+    };
+    let asking: Vec<&str> = asking.iter().map(String::as_str).map(whose).collect();
     let asks = |owner: &&Owner| owner.effects.is_some();
     let mut listed: Vec<&str> = OWNERS.iter().filter(asks).map(|owner| owner.file).collect();
     listed.push("node/effects.rs");

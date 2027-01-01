@@ -17,11 +17,12 @@
 use secp256k1::PublicKey;
 use tracing::{debug, info};
 
-use crate::node::Node;
 use crate::node::effects::NodeEffect;
 use crate::node::probes::{ProbeAnswer, ProbeAsk, ProbeEffect, ProbeNote, Seen, SessionFacts};
 use crate::node::session::SessionEntry;
+use crate::node::session::effect::WarmupFor;
 use crate::node::work::run;
+use crate::node::{Node, NodeError};
 use crate::proto::probe::{Budgets, Observation, Preflight, RttCounters, describe_path};
 use crate::time::HostInstant;
 use fips_core::identity::{NodeAddr, PeerIdentity};
@@ -152,11 +153,7 @@ impl Node {
                 return ProbeAnswer::LookupStarted(outcome.kind(), outcome.fanout());
             }
             ProbeAsk::OpenSession(key) => return self.open_for_probe(target, key).await,
-            ProbeAsk::SendWarmup => {
-                if let Err(e) = self.send_coords_warmup(&target).await {
-                    debug!(probe_id = id, error = %e, "Probe warmup send failed");
-                }
-            }
+            ProbeAsk::SendWarmup => self.send_warmup(target, WarmupFor::Probe(id)).await,
             ProbeAsk::CloseSession => self.close_for_probe(id, &target),
             ProbeAsk::Note(note) => self.log_probe(id, &target, note),
         }
@@ -248,6 +245,11 @@ impl Node {
             self.path_mtu_lookup_release(target);
         }
         debug!(probe_id = id, dest = %name, "Probe tore down the session it opened");
+    }
+
+    /// Log that the warmup the probe `id` asked for failed.
+    pub(in crate::node) fn log_probe_unwarmed(id: u64, error: &NodeError) {
+        debug!(probe_id = id, error = %error, "Probe warmup send failed");
     }
 
     /// Log the line of the probe `id` of `target` that `note` stands for.

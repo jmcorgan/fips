@@ -157,6 +157,10 @@ const SESSIONS: &[(&str, Held)] = &[
     ("setups", Exempt(BUDGET)),
     ("replies", Exempt(BY_DEST)),
     ("open_buf", Exempt(OPEN_BUF)),
+    (
+        "reported",
+        Exempt("what came of one tick's reports; it is empty between ticks"),
+    ),
     ("stats", Exempt(COUNTS)),
 ];
 

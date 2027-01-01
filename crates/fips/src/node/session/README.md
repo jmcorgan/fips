@@ -53,6 +53,9 @@ an initiator cuts over at its msg3 and resends it until the peer is heard,
 and the executor counts and logs the restart (`peer_restarted`) and keeps
 the session. The entry keeps no handshake or rekey state of its own.
 
+- `effect.rs`: what the sessions ask the node for through its work queue
+  (`SessionEffect`), what they are told of it (`SessionAnswer`), and the lines
+  they have logged (`SessionNote`), all plain data.
 - `host.rs`: everything of a session that is the host's: the session clock's
   aliases and its milliseconds, the parameters of a session's machine from the
   node's configuration (`session_params`, which takes the rekey thresholds,

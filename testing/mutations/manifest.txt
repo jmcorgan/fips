@@ -954,6 +954,7 @@ NativeFlushGoesOn	red	fips-mesh	node::tests::held_native::a_native_flush_whose_s
 NativeFlushGoesOn	red	fips-mesh	node::tests::held_native::a_native_flush_whose_failed_send_moves_the_link_still_drops_the_rest
 NativeFlushGoesOn	pass	fips-mesh	node::tests::native_mtu::a_held_native_datagram_over_the_path_known_at_the_flush_is_dropped_and_counted_and_the_rest_is_sent
 IdlePurgeAnswersHeld	red	fips-mesh	node::tests::held_tun::an_idle_purge_drops_held_packets_unanswered_and_their_age_goes_at_the_next_tick	an idle purge answers nothing
+FailedWarmupUnspent	red	fips-mesh	node::tests::session::a_warmup_that_cannot_be_sent_still_uses_one_of_the_budget_and_the_data_goes_after_it	the failed warmup uses one of the budget
 HeldPiecesGoOn	red	fips-mesh	node::tests::held_tun::a_held_packet_whose_second_piece_cannot_be_sent_is_held_whole_and_first_and_nothing_follows
 HeldPiecesGoOn	red	fips-core	node::hold::tun::tests::a_refused_piece_leaves_its_whole_datagram_first_and_nothing_behind_it_is_sent
 HeldPiecesGoOn	pass	fips-mesh	node::tests::held_tun::a_held_packet_the_path_cannot_carry_is_answered_and_the_one_behind_it_is_sent

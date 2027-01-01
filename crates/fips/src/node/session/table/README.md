@@ -13,12 +13,29 @@ as each always has.
 It also decides who may open one: `admit` for a session of this node's own,
 which only a full table refuses, and `admit_setup` for a received setup, which
 meets the table, the half-open share and its link peer's budget in an order its
-text explains. It holds the budget of warmups that routing signals ask for
-(`warmup_due`, `coords_wanted`), lends its buffer to the open of a frame
-(`open_frame`), and counts what the sessions count (`stats`). The handlers in
+text explains. It lends its buffer to the open of a frame (`open_frame`), and
+counts what the sessions count (`stats`); what is counted beside that is in
+counters of the node's, which it is given (`SessionCount`). The handlers in
 `../../handlers/session/` and `../../handlers/rekey.rs` still change an entry in
 place through `get_mut`, `insert` and `remove`, and count through `stats_mut`.
 
+What a tick whose reports may be due and a routing signal that is believed lead
+to comes in one way: `handle` takes a `SessionEvent`, the answer to an effect
+being one, and returns the effects. One effect is asked for without it: the
+warmup that a probe wants, or that goes ahead of a data packet its coordinates do
+not fit in, which the node runs itself (`send_warmup`) in the middle of what it
+is doing. How it is made and what it counts is decided here all the same
+(`build`, `sent`).
+
 - `mod.rs`: the type, what is read of the sessions by name, and who may open
   one.
+- `event.rs`: `SessionEvent`, what the sessions are told, and `handle`.
+- `reports.rs`: the reports a tick sends, the periodic line about what a session
+  measures, how a tick whose reports failed spaces out the next ones, and what a
+  peer's report (`report_heard`) or path MTU (`mtu_notified`) changes.
+- `send.rs`: `build`, which makes a message a session sends of its own accord as
+  its turn in the queue comes, and `sent`, which takes what became of it.
+- `signals.rs`: which routing signals are believed (`believes`), the budget of
+  warmups they ask for (`warm`), and what a CoordsRequired and an MtuExceeded
+  lead to (`coords_wanted`, `mtu_exceeded`).
 - `tests/`: unit tests, with a README of their own.

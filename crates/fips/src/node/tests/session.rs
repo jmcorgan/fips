@@ -1,6 +1,7 @@
 //! End-to-end session establishment tests.
 
 use super::*;
+use crate::node::session::effect::WarmupFor;
 use crate::node::session::{session_after, session_at};
 use crate::node::tests::spanning_tree::{
     TestNode, cleanup_nodes, delay_loopback_delivery, drain_all_packets, generate_random_edges,
@@ -7806,12 +7807,13 @@ async fn test_a_coords_warmup_to_a_destination_with_no_cached_coordinates_sends_
         "precondition: node 1's queue is empty"
     );
 
-    nodes[0]
-        .node
-        .send_coords_warmup(&node1_addr)
-        .await
-        .expect("a skipped warmup is not an error");
+    let (logs, guard) = capture_logs_scoped();
+    let why = WarmupFor::Data;
+    nodes[0].node.send_warmup(node1_addr, why).await;
+    drop(guard);
 
+    let skipped = "No cached coordinates for destination, skipping CoordsWarmup";
+    assert_eq!(logs.lines_with(skipped).len(), 1, "it is no failure");
     assert_eq!(
         nodes[1].packet_rx.len(),
         0,
@@ -9472,11 +9474,15 @@ async fn a_withheld_previous_epoch_frame_never_extends_the_drain() {
 /// to `to`, sealed under `nodes[from]`'s current epoch.
 async fn send_report(nodes: &mut [TestNode], from: usize, to: &NodeAddr, highest: u64) {
     let body = crate::proto::mmp::SessionReceiverReport::from(&receiver_report(highest)).encode();
-    nodes[from]
-        .node
-        .send_session_msg(to, SessionMessageType::ReceiverReport.to_byte(), &body)
-        .await
-        .expect("send_session_msg failed");
+    let node = &mut nodes[from].node;
+    let entry = node.sessions.get_mut(to).expect("the session");
+    let of = SessionMessageType::ReceiverReport.to_byte();
+    let frame = entry.seal_frame(Node::session_now(), 0, of, &body);
+    let frame = frame.expect("the report is sealed");
+    let payload = [&frame.header[..], &frame.ciphertext].concat();
+    let mut datagram = SessionDatagram::new(*node.node_addr(), *to, payload);
+    let sent = node.send_session_datagram(&mut datagram).await;
+    sent.expect("the report is sent");
 }
 
 /// An FSP rekey responder that has cut over keeps its new epoch's session
@@ -9836,11 +9842,7 @@ async fn every_send_path_takes_k_from_the_epoch() {
     sent.push(("data", delivered_flags(&mut nodes, 1, &addr0).await));
     send_report(&mut nodes, 0, &addr1, 1).await;
     sent.push(("report", delivered_flags(&mut nodes, 1, &addr0).await));
-    nodes[0]
-        .node
-        .send_coords_warmup(&addr1)
-        .await
-        .expect("send_coords_warmup failed");
+    nodes[0].node.send_warmup(addr1, WarmupFor::Data).await;
     sent.push(("warmup", delivered_flags(&mut nodes, 1, &addr0).await));
     for (path, flags) in &sent {
         assert_eq!(

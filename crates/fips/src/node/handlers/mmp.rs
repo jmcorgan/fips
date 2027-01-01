@@ -504,10 +504,7 @@ impl Node {
                         mmp.mark_logged(now_ms);
                     }
                 }
-                MmpAction::ReapPeer { .. }
-                | MmpAction::Heartbeat { .. }
-                | MmpAction::SendSessionReport { .. }
-                | MmpAction::LogSession { .. } => {}
+                MmpAction::ReapPeer { .. } | MmpAction::Heartbeat { .. } => {}
             }
         }
     }
@@ -708,10 +705,7 @@ impl Node {
                         }
                     }
                 }
-                MmpAction::SendLinkReport { .. }
-                | MmpAction::LogLink { .. }
-                | MmpAction::SendSessionReport { .. }
-                | MmpAction::LogSession { .. } => {}
+                MmpAction::SendLinkReport { .. } | MmpAction::LogLink { .. } => {}
             }
         }
     }

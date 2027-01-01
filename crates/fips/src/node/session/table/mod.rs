@@ -4,6 +4,15 @@
 //! method named for what it wants, so what it may do is all here, and who may
 //! open or end one is decided in one place.
 
+mod event;
+mod reports;
+mod send;
+mod signals;
+
+pub(in crate::node) use event::SessionEvent;
+pub(in crate::node) use reports::{Notified, Unheard};
+pub(in crate::node) use signals::{Estimate, Exceeded};
+
 use super::{MAX_CANDIDATES, SessionEntry, SessionInstant};
 use crate::identity::OsEntropy;
 use crate::node::rate_limit::SessionSetupRateLimiter;
@@ -17,7 +26,7 @@ use fips_core::proto::fsp::rekey::FspProfile;
 use fips_core::proto::rekey::{EpochTag, Framed, NodeKeys};
 use fips_core::time::Instant;
 use secp256k1::XOnlyPublicKey;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 /// Divisor giving the share of the session table that unauthenticated
@@ -49,26 +58,6 @@ pub(in crate::node) enum Refused {
     /// Its link peer has sent all the setups of this class that it may for
     /// now.
     RateLimited(Msg1Class),
-}
-
-/// Whether a routing signal about a destination is answered with a warmup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::node) enum Warmup {
-    /// It is.
-    Due,
-    /// No session is established to send one on.
-    NoSession,
-    /// One was asked for too short a time ago.
-    Paced,
-}
-
-/// What is done about a transit that has no coordinates for a destination.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::node) struct Wanted {
-    /// Whether they are sent at once.
-    pub warmup: Warmup,
-    /// Whether the destination is looked up.
-    pub lookup: bool,
 }
 
 /// What the session to a destination is, for a datagram to be sent there.
@@ -110,6 +99,9 @@ pub(in crate::node) struct Sessions {
     /// The buffer the rekey machines open frames into, kept across frames so
     /// an open reuses its allocation. Its contents mean nothing between calls.
     open_buf: Vec<u8>,
+    /// Each destination that a report of the tick now being carried out was
+    /// for, and whether one was sent to it.
+    reported: BTreeMap<NodeAddr, bool>,
     /// What the sessions count.
     stats: SessionStats,
 }
@@ -123,6 +115,7 @@ impl Sessions {
             setups,
             replies: RoutingErrorRateLimiter::with_interval_ms(reply_interval_ms),
             open_buf: Vec::new(),
+            reported: BTreeMap::new(),
             stats: SessionStats::default(),
         }
     }
@@ -317,36 +310,6 @@ impl Sessions {
         }
         self.stats.record_reject(SessionReject::HalfOpenFull);
         Err(Refused::HalfOpenFull { half_open, share })
-    }
-
-    // === What a routing signal asks for ===
-
-    /// Whether a routing signal about `dest`, which the caller believes, is
-    /// answered with a warmup at `now`. An answer spends the interval for
-    /// `dest` also when there is no session to send it on.
-    pub(in crate::node) fn warmup_due(&mut self, dest: &NodeAddr, now: SessionInstant) -> Warmup {
-        if !self.replies.should_send(dest, now) {
-            return Warmup::Paced;
-        }
-        match self.toward(dest) {
-            Toward::Established { .. } => Warmup::Due,
-            Toward::Opening { .. } | Toward::Absent => Warmup::NoSession,
-        }
-    }
-
-    /// What is done at `now` about a transit that has no coordinates for
-    /// `dest`. It is looked up only if its key is known (`key_known`), since
-    /// the proof in the answer cannot be verified without.
-    pub(in crate::node) fn coords_wanted(
-        &mut self,
-        dest: &NodeAddr,
-        key_known: bool,
-        now: SessionInstant,
-    ) -> Wanted {
-        Wanted {
-            warmup: self.warmup_due(dest, now),
-            lookup: key_known,
-        }
     }
 
     // === Their frames ===

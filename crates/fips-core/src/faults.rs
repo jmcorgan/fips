@@ -899,6 +899,9 @@ faults! {
     /// The purge of an idle session answers the host's packets held for its
     /// destination, as the end of a lookup does.
     IdlePurgeAnswersHeld,
+    /// A coordinate warmup that could not be sent is not taken off the
+    /// session's budget.
+    FailedWarmupUnspent,
     /// A flush of held IPv6 datagrams goes on past the piece that was refused.
     HeldPiecesGoOn,
     /// A flush behind an answered lookup whose send fails looks for the route

@@ -20,6 +20,7 @@
 //! measures where the next datagram goes.
 
 use super::*;
+use crate::node::session::effect::WarmupFor;
 use crate::node::tests::session::pump_until_quiet;
 use crate::node::tests::spanning_tree::{
     TestNode, cleanup_nodes, converge_nodes, drain_all_packets, initiate_handshake, make_test_node,
@@ -209,11 +210,7 @@ async fn an_authenticated_coords_warmup_from_the_session_peer_replaces_its_verif
     let (refused, authenticated) = (p.refused_at_a(), p.authenticated_at_a());
 
     let a = p.addr(p.a);
-    p.nodes[p.b]
-        .node
-        .send_coords_warmup(&a)
-        .await
-        .expect("B sends a CoordsWarmup");
+    p.nodes[p.b].node.send_warmup(a, WarmupFor::Data).await;
     tokio::time::sleep(Duration::from_millis(20)).await;
     process_available_packets(&mut p.nodes).await;
 
@@ -497,11 +494,7 @@ async fn after_the_destination_moves_under_another_parent_its_authenticated_warm
 
     // D states its new position in an authenticated message.
     let heard = authenticated(&nodes, a, &d_addr);
-    nodes[d]
-        .node
-        .send_coords_warmup(&a_addr)
-        .await
-        .expect("D sends a CoordsWarmup");
+    nodes[d].node.send_warmup(a_addr, WarmupFor::Data).await;
     pump_until_quiet(&mut nodes).await;
     assert!(
         authenticated(&nodes, a, &d_addr) > heard,

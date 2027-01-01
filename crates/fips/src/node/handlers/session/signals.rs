@@ -1,81 +1,41 @@
-//! The plaintext routing signals: CoordsRequired, PathBroken and MtuExceeded,
-//! and which of them are believed.
+//! The plaintext routing signals as they arrive: CoordsRequired, PathBroken and
+//! MtuExceeded. Which of them are believed, and what they change of a session,
+//! is decided by `Sessions` (`crate::node::session`).
 
+use crate::ipv6tun::link::PeerKey;
 use crate::node::Node;
-use crate::node::reject::SessionReject;
-use crate::node::session::Warmup;
+use crate::node::session::effect::{SessionStep, Signal};
+use crate::node::session::{Estimate, Exceeded, SessionEvent};
 use crate::proto::fsp::quorum::Broken;
+use crate::proto::mmp::MIN_REACTIVE_PATH_MTU;
 use crate::proto::probe::LookupOutcomeKind;
 use crate::proto::routing::{CoordsRequired, MtuExceeded, PathBroken};
 use fips_core::identity::NodeAddr;
 use fips_core::node::path_mtus::Write;
 
-/// Outcome of the routing-signal admission test.
-///
-/// `Unbound` and `Forged` are both refusals, kept apart because they mean
-/// different things to an operator. `Unbound` is consistent with a benign
-/// race — a signal arriving just after a local session teardown. `Forged`
-/// is not consistent with any honest emitter, so it is the sharper
-/// indicator and is counted separately.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SignalVerdict {
-    /// The named destination is an address this node bound itself.
-    Admit,
-    /// The src/dest pairing is structurally impossible for a legitimate
-    /// emitter.
-    Forged,
-    /// No qualifying session entry exists for the named destination.
-    Unbound,
-}
-
-impl SignalVerdict {
-    /// Short stable label for the `verdict` log field.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Admit => "admit",
-            Self::Forged => "forged",
-            Self::Unbound => "unbound",
-        }
-    }
-}
-
 impl Node {
-    /// Whether a routing signal naming `dest`, arriving in a datagram
-    /// claiming source `src`, may be acted on, and if not, which kind of
-    /// refusal it is.
-    ///
-    /// `src` is the SessionDatagram's `src_addr`: a plain wire field,
-    /// authenticated only hop-by-hop by FMP Noise and never end to end. It
-    /// is therefore logged, not trusted. What is enforced here is that this
-    /// node has bound `dest` itself, either by initiating toward it or by
-    /// completing Noise XK, which binds the address to the peer's static
-    /// key (see the address-mismatch check in `handle_session_msg3`). A
-    /// responder entry that is still awaiting msg3 does NOT qualify: it is
-    /// keyed on an address the sender merely claimed, so admitting it would
-    /// let one forged SessionSetup unlock a signal about any address.
-    ///
-    /// The first two clauses reject nothing legitimate, and so return
-    /// `Forged` rather than `Unbound`. A datagram whose destination is this
-    /// node takes the deliver-local branch before any forwarding, so no node
-    /// ever emits a signal naming us as `dest`; and the emitter is by
-    /// construction a transit node for the datagram it is reporting on, so
-    /// it is never itself that datagram's destination.
-    ///
-    /// This narrows who can be targeted; it does not authenticate the
-    /// sender, which nothing short of a wire format change can do.
-    fn signal_verdict(&self, src: &NodeAddr, dest: &NodeAddr) -> SignalVerdict {
-        if dest == self.node_addr() || src == dest {
-            return SignalVerdict::Forged;
-        }
-        if self
+    /// Whether the routing signal `signal`, in a datagram that claims to come
+    /// from `src`, is acted on: `reporter` says in it that `dest` is
+    /// concerned. `Sessions::believes` decides. One that is not has its line
+    /// here.
+    fn believes(
+        &mut self,
+        signal: Signal,
+        src: &NodeAddr,
+        dest: &NodeAddr,
+        reporter: &NodeAddr,
+    ) -> bool {
+        let me = self.context.identity.node_addr();
+        let Err(why) = self
             .sessions
-            .get(dest)
-            .is_some_and(|e| e.is_established() || e.is_initiator())
-        {
-            SignalVerdict::Admit
-        } else {
-            SignalVerdict::Unbound
-        }
+            .believes(signal, src, dest, me, &*self.metrics)
+        else {
+            return true;
+        };
+        debug!(src = %src, dest = %dest, reporter = %reporter,
+            signal = signal.name(), verdict = why.label(),
+            "Routing signal names an address this node has not bound; dropping");
+        false
     }
 
     /// Handle a CoordsRequired error signal from a transit router.
@@ -86,7 +46,7 @@ impl Node {
     /// warmup counter for subsequent data packets.
     ///
     /// `src_addr` is the datagram's claimed source and is not
-    /// end-to-end authenticated; see `signal_verdict`.
+    /// end-to-end authenticated; see `Sessions::believes`.
     pub(in crate::node) async fn handle_coords_required(
         &mut self,
         src_addr: &NodeAddr,
@@ -107,18 +67,12 @@ impl Node {
         // it — warmup send, discovery, warmup-counter reset — so the gate has
         // to run before any of that, and ahead of the rate limiter, whose
         // state would otherwise be keyed on an attacker-chosen address.
-        let verdict = self.signal_verdict(src_addr, &msg.dest_addr);
-        if verdict != SignalVerdict::Admit {
-            debug!(src = %src_addr, dest = %msg.dest_addr, reporter = %msg.reporter,
-                signal = "CoordsRequired", verdict = verdict.label(),
-                "Routing signal names an address this node has not bound; dropping");
-            self.metrics().errors.unbound.coords.inc();
-            if verdict == SignalVerdict::Forged {
-                self.metrics().errors.unbound.forged.inc();
-            }
-            self.sessions
-                .stats_mut()
-                .record_reject(SessionReject::UnknownSession);
+        if !self.believes(
+            Signal::CoordsRequired,
+            src_addr,
+            &msg.dest_addr,
+            &msg.reporter,
+        ) {
             return;
         }
 
@@ -128,38 +82,12 @@ impl Node {
             "CoordsRequired: transit router needs coordinates"
         );
 
-        let key_known = self.has_cached_identity(&msg.dest_addr);
-        let now = Self::route_now();
-        let wanted = self.sessions.coords_wanted(&msg.dest_addr, key_known, now);
-        match wanted.warmup {
-            Warmup::Due => {
-                if let Err(e) = self.send_coords_warmup(&msg.dest_addr).await {
-                    debug!(dest = %msg.dest_addr, error = %e,
-                        "Failed to send CoordsWarmup in response to CoordsRequired");
-                }
-            }
-            Warmup::NoSession => {}
-            Warmup::Paced => trace!(dest = %msg.dest_addr,
-                "CoordsRequired response rate-limited, skipping standalone CoordsWarmup"),
-        }
-        if wanted.lookup {
-            self.maybe_initiate_lookup(&msg.dest_addr).await;
-        } else {
-            debug!(dest = %msg.dest_addr,
-                "Skipping discovery after CoordsRequired: no cached identity for target");
-        }
-
-        // Reset coords warmup counter so the next N packets also include
-        // COORDS_PRESENT, re-warming transit caches along the path.
-        let n = self.config().node.session.coords_warmup_packets;
-        if let Some(entry) = self.sessions.get_mut(&msg.dest_addr) {
-            entry.set_coords_warmup_remaining(n);
-            debug!(
-                dest = %msg.dest_addr,
-                warmup_packets = n,
-                "Reset coords warmup counter after CoordsRequired"
-            );
-        }
+        let wanted = SessionEvent::CoordsRequired {
+            dest: msg.dest_addr,
+            key_known: self.has_cached_identity(&msg.dest_addr),
+            now: Self::route_now(),
+        };
+        self.tell_sessions(wanted).await;
     }
 
     /// Handle a PathBroken error signal from a transit router.
@@ -176,7 +104,7 @@ impl Node {
     /// entry on one report is what let the next forged warm replace it.
     ///
     /// `src_addr` is the datagram's claimed source and is not
-    /// end-to-end authenticated; see `signal_verdict`. `link_peer` is the
+    /// end-to-end authenticated; see `Sessions::believes`. `link_peer` is the
     /// authenticated peer the datagram arrived over. It is the report's vote
     /// in the quorum, because the body's reporter is whatever the sender
     /// wrote, and it is compared with the forward path to count mismatches;
@@ -200,20 +128,8 @@ impl Node {
         // The premise: this signal carries no end-to-end authentication, so
         // the body's `dest_addr` is attacker-chosen. The coord-cache action,
         // the lookup and the path-MTU release below all act on whatever
-        // address the body names unless the gate refuses it here, in the
-        // shell, which is the only layer that knows who sent the datagram.
-        let verdict = self.signal_verdict(src_addr, &msg.dest_addr);
-        if verdict != SignalVerdict::Admit {
-            debug!(src = %src_addr, dest = %msg.dest_addr, reporter = %msg.reporter,
-                signal = "PathBroken", verdict = verdict.label(),
-                "Routing signal names an address this node has not bound; dropping");
-            self.metrics().errors.unbound.broken.inc();
-            if verdict == SignalVerdict::Forged {
-                self.metrics().errors.unbound.forged.inc();
-            }
-            self.sessions
-                .stats_mut()
-                .record_reject(SessionReject::UnknownSession);
+        // address the body names unless the gate refuses it here.
+        if !self.believes(Signal::PathBroken, src_addr, &msg.dest_addr, &msg.reporter) {
             return;
         }
 
@@ -224,17 +140,11 @@ impl Node {
         );
         self.count_path_broken_mismatches(link_peer, &msg);
 
-        match self.sessions.warmup_due(&msg.dest_addr, Self::route_now()) {
-            Warmup::Due => {
-                if let Err(e) = self.send_coords_warmup(&msg.dest_addr).await {
-                    debug!(dest = %msg.dest_addr, error = %e,
-                        "Failed to send CoordsWarmup in response to PathBroken");
-                }
-            }
-            Warmup::NoSession => {}
-            Warmup::Paced => trace!(dest = %msg.dest_addr,
-                "PathBroken response rate-limited, skipping standalone CoordsWarmup"),
-        }
+        let broken = SessionEvent::PathBroken {
+            dest: msg.dest_addr,
+            now: Self::route_now(),
+        };
+        self.tell_sessions(broken).await;
 
         // The vote is the link the report arrived over, so a sender on one
         // link counts once however many reporters it names.
@@ -288,15 +198,12 @@ impl Node {
 
         // Reset coords warmup counter so the next N packets include
         // COORDS_PRESENT, re-warming transit caches along the new path.
-        let n = self.config().node.session.coords_warmup_packets;
-        if let Some(entry) = self.sessions.get_mut(&msg.dest_addr) {
-            entry.set_coords_warmup_remaining(n);
-            debug!(
-                dest = %msg.dest_addr,
-                warmup_packets = n,
-                "Reset coords warmup counter after PathBroken"
-            );
-        }
+        let refill = SessionStep::Refill {
+            dest,
+            packets: self.config().node.session.coords_warmup_packets,
+            signal: Signal::PathBroken,
+        };
+        self.tell_sessions(SessionEvent::Step(refill)).await;
     }
 
     /// Look `dest` up again after a send on its established session found no
@@ -387,7 +294,7 @@ impl Node {
     /// PathMtuState for the affected session, causing an immediate decrease.
     ///
     /// `src_addr` is the datagram's claimed source and is not
-    /// end-to-end authenticated; see `signal_verdict`.
+    /// end-to-end authenticated; see `Sessions::believes`.
     pub(in crate::node) async fn handle_mtu_exceeded(&mut self, src_addr: &NodeAddr, inner: &[u8]) {
         self.metrics().errors.mtu_exceeded.inc();
 
@@ -407,18 +314,7 @@ impl Node {
         // They are independent refusals — a bound destination can still carry
         // an unusable value — so neither subsumes the other and each keeps its
         // own counter.
-        let verdict = self.signal_verdict(src_addr, &msg.dest_addr);
-        if verdict != SignalVerdict::Admit {
-            debug!(src = %src_addr, dest = %msg.dest_addr, reporter = %msg.reporter,
-                signal = "MtuExceeded", verdict = verdict.label(),
-                "Routing signal names an address this node has not bound; dropping");
-            self.metrics().errors.unbound.mtu.inc();
-            if verdict == SignalVerdict::Forged {
-                self.metrics().errors.unbound.forged.inc();
-            }
-            self.sessions
-                .stats_mut()
-                .record_reject(SessionReject::UnknownSession);
+        if !self.believes(Signal::MtuExceeded, src_addr, &msg.dest_addr, &msg.reporter) {
             return;
         }
 
@@ -430,92 +326,48 @@ impl Node {
             "MtuExceeded: transit router reports oversized packet"
         );
 
-        // Both effects below — the session's own path MTU and the
-        // Ipv6Address-keyed lookup the TUN MSS clamp reads — are refused from
-        // here, so one return covers both. The guards sit ahead of the apply
-        // rather than between the two effects, which is what makes the floor
-        // govern `current_mtu` and not only the lookup table.
-
-        // Refuse a bottleneck too small to describe a usable path; a stored
-        // value that low drives the SYN-time MSS clamp into single digits or
-        // zero. The reactive carrier is unauthenticated, so it has its own
-        // floor constant, currently equal to the actionable one.
-        if msg.mtu < crate::proto::mmp::MIN_REACTIVE_PATH_MTU {
-            warn!(
-                dest = %peer_name,
-                reporter = %msg.reporter,
-                bottleneck_mtu = msg.mtu,
-                floor = crate::proto::mmp::MIN_REACTIVE_PATH_MTU,
-                "MtuExceeded reports a path MTU below the actionable floor; ignoring"
-            );
-            self.metrics().errors.mtu_exceeded_below_floor.inc();
-            return;
-        }
-
-        // Corroboration. The admission gate narrows which destination may be
-        // named; it cannot authenticate the reporter, so a legal value is a
-        // legal value from anyone and the floor alone only sets the outcome of
-        // a forgery rather than preventing it. An honest report exists only
-        // because a frame this node emitted did not fit some hop, so require
-        // that this node has actually sent something larger than the value
-        // being claimed since the last accepted decrease. Honest path-MTU
-        // discovery satisfies this by construction; a forgery has to wait for
-        // us to emit a frame bigger than the value it wants to claim, which
-        // bounds every accepted claim from below by our own traffic.
-        let sent_wire_len = self
+        let exceeded = self
             .sessions
-            .get(&msg.dest_addr)
-            .map(|e| e.max_sent_wire_len())
-            .unwrap_or(0);
-        if msg.mtu >= sent_wire_len {
-            debug!(
-                dest = %peer_name,
-                reporter = %msg.reporter,
-                bottleneck_mtu = msg.mtu,
-                max_sent_wire_len = sent_wire_len,
-                "MtuExceeded reports a bottleneck no smaller than anything this node has sent; ignoring"
-            );
-            self.metrics().errors.mtu_exceeded_uncorroborated.inc();
-            return;
-        }
-
-        // Apply to PathMtuState via apply_reactive_decrease(): a report can
-        // only lower the estimate. One at or above it changes nothing, so it
-        // must neither touch the increase ladder the destination's own
-        // notifications drive nor spend the evidence the next honest decrease
-        // will need.
-        let mut spend = true;
-        if let Some(entry) = self.sessions.get_mut(&msg.dest_addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            let old_mtu = mmp.path_mtu.current_mtu();
-            if msg.mtu >= old_mtu {
+            .mtu_exceeded(&msg.dest_addr, msg.mtu, &*self.metrics);
+        let (key, estimate) = match exceeded {
+            Exceeded::Holds { key, estimate } => (key, estimate),
+            Exceeded::BelowFloor => {
+                warn!(
+                    dest = %peer_name,
+                    reporter = %msg.reporter,
+                    bottleneck_mtu = msg.mtu,
+                    floor = MIN_REACTIVE_PATH_MTU,
+                    "MtuExceeded reports a path MTU below the actionable floor; ignoring"
+                );
+                return;
+            }
+            Exceeded::Unproven { sent } => {
                 debug!(
                     dest = %peer_name,
                     reporter = %msg.reporter,
                     bottleneck_mtu = msg.mtu,
-                    current_mtu = old_mtu,
-                    "MtuExceeded at or above the current path MTU estimate; not applied"
+                    max_sent_wire_len = sent,
+                    "MtuExceeded reports a bottleneck no smaller than anything this node has sent; ignoring"
                 );
-                spend = false;
-            } else if mmp.path_mtu.apply_reactive_decrease(msg.mtu) {
-                let new_mtu = mmp.path_mtu.current_mtu();
-                info!(
-                    dest = %peer_name,
-                    old_mtu,
-                    new_mtu,
-                    reporter = %msg.reporter,
-                    "Path MTU decreased via reactive MtuExceeded signal"
-                );
+                return;
             }
-        }
-
-        // Spent: the evidence vouched for this decrease and does not vouch for
-        // the next one. An initiating session has no `mmp` and so reaches this
-        // with the apply above skipped; the reset belongs to the acceptance,
-        // not to the apply.
-        if spend && let Some(entry) = self.sessions.get_mut(&msg.dest_addr) {
-            entry.clear_sent_wire_len();
+        };
+        match estimate {
+            Estimate::Absent => {}
+            Estimate::Kept(current) => debug!(
+                dest = %peer_name,
+                reporter = %msg.reporter,
+                bottleneck_mtu = msg.mtu,
+                current_mtu = current,
+                "MtuExceeded at or above the current path MTU estimate; not applied"
+            ),
+            Estimate::Lowered { old, new } => info!(
+                dest = %peer_name,
+                old_mtu = old,
+                new_mtu = new,
+                reporter = %msg.reporter,
+                "Path MTU decreased via reactive MtuExceeded signal"
+            ),
         }
 
         // Mirror the bottleneck into the Ipv6Address-keyed lookup, which
@@ -528,13 +380,9 @@ impl Node {
         // The admission gate above, not this block, is what restricts which
         // addresses can be written here.
         let fips_addr = fips_core::identity::Ipv6Address::from_node_addr(&msg.dest_addr);
-        // The admission gate requires a session this node opened or one a
-        // completion proved, so the destination's key is known either way.
-        let peer_key = self
-            .sessions
-            .get(&msg.dest_addr)
-            .and_then(|e| e.key())
-            .map(|k| crate::ipv6tun::link::PeerKey::from_xonly(&k));
+        // A signal is believed only about a destination this node opened a
+        // session to or one a handshake proved, so its key is known.
+        let peer_key = key.map(|key| PeerKey::from_xonly(&key));
         let (write, news) = self.path_mtus.tighten(fips_addr, peer_key, msg.mtu);
         self.runtime.adapter.tell(news);
         match write {

@@ -6,6 +6,7 @@
 //! rekey machine runs that first handshake, then holds the session's keys
 //! and rotates them.
 
+pub(in crate::node) mod effect;
 mod host;
 mod table;
 
@@ -36,7 +37,9 @@ pub(crate) use host::{GlobalTags, SessionClock, SessionInstant, ThreadJitter, se
 use host::{millis, with_env, with_scratch};
 #[cfg(test)]
 pub(crate) use host::{session_after, session_at};
-pub(in crate::node) use table::{Refused, Sessions, Toward, Warmup};
+pub(in crate::node) use table::{
+    Estimate, Exceeded, Notified, Refused, SessionEvent, Sessions, Toward, Unheard,
+};
 
 /// The rekey machine of one session: its first handshake (this node's own
 /// attempt, the peer's setups held as candidates, the retained msg3), then
@@ -146,6 +149,8 @@ pub(crate) fn keyed(
 /// Why a frame could not be sealed under a session.
 #[derive(Debug)]
 pub(crate) enum SealFailure {
+    /// There is no session.
+    NoSession,
     /// The session has no established keys.
     NotEstablished,
     /// The keys refused: the frame is too large, or the send counter is

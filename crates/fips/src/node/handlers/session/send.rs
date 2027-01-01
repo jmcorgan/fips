@@ -4,6 +4,7 @@
 use crate::node::session::SealFailure;
 #[cfg(unix)]
 use crate::node::session::SessionInstant;
+use crate::node::session::effect::{Ask, SessionEffect, WarmupFor};
 use crate::node::unsent::Unsent;
 #[cfg(unix)]
 use crate::node::unsent::UnsentNote;
@@ -126,10 +127,7 @@ impl Node {
                 (true, Some(src), Some(dst))
             } else {
                 // Coords don't fit piggybacked — send standalone CoordsWarmup first
-                if let Err(e) = self.send_coords_warmup(dest_addr).await {
-                    debug!(dest = %self.peer_display_name(dest_addr), error = %e,
-                        "Failed to send standalone CoordsWarmup before data packet");
-                }
+                self.send_warmup(*dest_addr, WarmupFor::Data).await;
                 (false, None, None)
             }
         } else {
@@ -363,18 +361,13 @@ impl Node {
                     reserved
                 }
                 Ok(None) => return Ok(false),
-                Err(SealFailure::NotEstablished) => {
-                    return Err(NodeError::SendFailed {
-                        node_addr: *dest_addr,
-                        reason: "session not established".into(),
-                    });
-                }
                 Err(SealFailure::Noise(e)) => {
                     return Err(NodeError::SendFailed {
                         node_addr: *dest_addr,
                         reason: format!("session counter reservation failed: {}", e),
                     });
                 }
+                Err(e) => return Err(seal_error(*dest_addr, e)),
             }
         };
 
@@ -585,134 +578,15 @@ impl Node {
         self.send_shim(dest_addr, &compressed).await
     }
 
-    /// Send a non-data session message (reports, notifications) over an established session.
-    ///
-    /// Similar to `send_session_data()` but:
-    /// - Takes an explicit `msg_type` byte (0x11, 0x12, 0x13, etc.)
-    /// - Never includes COORDS_PRESENT (reports are lightweight)
-    /// - Takes the key-epoch bit, the timestamp and the spin bit from the
-    ///   epoch it is sealed under, as every send path does
-    /// - Records the send in MMP sender state
-    pub(in crate::node) async fn send_session_msg(
-        &mut self,
-        dest_addr: &NodeAddr,
-        msg_type: u8,
-        payload: &[u8],
-    ) -> Result<(), NodeError> {
-        let now = Self::session_now();
-
-        let entry = self
-            .sessions
-            .get_mut(dest_addr)
-            .ok_or_else(|| NodeError::SendFailed {
-                node_addr: *dest_addr,
-                reason: "no session".into(),
-            })?;
-
-        // Seal under the current epoch with no CP flag, the 12-byte FSP
-        // header built on the reserved counter as the AAD.
-        let frame = entry
-            .seal_frame(now, 0, msg_type, payload)
-            .map_err(|e| seal_error(*dest_addr, e))?;
-        let unsent = Unsent::Session {
-            dest: *dest_addr,
-            tag: frame.tag,
-            counter: frame.counter,
+    /// Send the coordinates of both ends to `dest_addr` in a message of their
+    /// own, for the transits on the way to cache, as `why` asks for. That it
+    /// failed is logged and changes nothing.
+    pub(in crate::node) async fn send_warmup(&mut self, dest_addr: NodeAddr, why: WarmupFor) {
+        let ask = Ask::Warmup {
+            dest: dest_addr,
+            why,
         };
-
-        // Assemble: header(12) + ciphertext (no coords)
-        let mut fsp_payload = Vec::with_capacity(FSP_HEADER_SIZE + frame.ciphertext.len());
-        fsp_payload.extend_from_slice(&frame.header);
-        fsp_payload.extend_from_slice(&frame.ciphertext);
-
-        let my_addr = *self.node_addr();
-        let mut datagram = SessionDatagram::new(my_addr, *dest_addr, fsp_payload)
-            .with_ttl(self.config().node.session.default_ttl);
-
-        self.send_session_datagram_or_record(&mut datagram, unsent)
-            .await?;
-
-        // Record in MMP sender state (no touch — MMP reports don't reset idle timer)
-        if let Some(entry) = self.sessions.get_mut(dest_addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            mmp.sender
-                .record_sent(frame.counter, frame.timestamp, frame.ciphertext.len());
-        }
-
-        Ok(())
-    }
-
-    /// Send a standalone CoordsWarmup message to warm transit node caches.
-    ///
-    /// Constructs an encrypted FSP message with CP flag set and
-    /// msg_type=CoordsWarmup. Transit nodes extract the cleartext
-    /// coordinates via `try_warm_coord_cache()` (same as CP-flagged data
-    /// packets). The encrypted inner payload is the 6-byte inner header
-    /// with no application data.
-    pub(in crate::node) async fn send_coords_warmup(
-        &mut self,
-        dest_addr: &NodeAddr,
-    ) -> Result<(), NodeError> {
-        let now = Self::session_now();
-
-        // A warmup's only content is the two coordinates; with none cached
-        // for the destination, ours would stand in for its own.
-        let Some(dest_coords) = self.cached_dest_coords(dest_addr) else {
-            trace!(
-                dest = %self.peer_display_name(dest_addr),
-                "No cached coordinates for destination, skipping CoordsWarmup"
-            );
-            return Ok(());
-        };
-        let my_coords = self.tree_state.my_coords().clone();
-
-        let entry = self
-            .sessions
-            .get_mut(dest_addr)
-            .ok_or_else(|| NodeError::SendFailed {
-                node_addr: *dest_addr,
-                reason: "no session".into(),
-            })?;
-        // FSP inner header only, no body payload, sealed under the current
-        // epoch with the CP flag; the key-epoch bit is that epoch's, as on
-        // every other message.
-        let msg_type = SessionMessageType::CoordsWarmup.to_byte();
-        let frame = entry
-            .seal_frame(now, FSP_FLAG_CP, msg_type, &[])
-            .map_err(|e| seal_error(*dest_addr, e))?;
-        let unsent = Unsent::Session {
-            dest: *dest_addr,
-            tag: frame.tag,
-            counter: frame.counter,
-        };
-
-        // Assemble: header(12) + coords + ciphertext
-        let coords_size = coords_wire_size(&my_coords) + coords_wire_size(&dest_coords);
-        let mut fsp_payload =
-            Vec::with_capacity(FSP_HEADER_SIZE + coords_size + frame.ciphertext.len());
-        fsp_payload.extend_from_slice(&frame.header);
-        encode_coords(&my_coords, &mut fsp_payload);
-        encode_coords(&dest_coords, &mut fsp_payload);
-        fsp_payload.extend_from_slice(&frame.ciphertext);
-
-        let my_addr = *self.node_addr();
-        let mut datagram = SessionDatagram::new(my_addr, *dest_addr, fsp_payload)
-            .with_ttl(self.config().node.session.default_ttl);
-
-        self.send_session_datagram_or_record(&mut datagram, unsent)
-            .await?;
-
-        // Record in MMP (infrastructure traffic — no idle timer touch)
-        if let Some(entry) = self.sessions.get_mut(dest_addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            mmp.sender
-                .record_sent(frame.counter, frame.timestamp, frame.ciphertext.len());
-        }
-
-        debug!(dest = %self.peer_display_name(dest_addr), "Sent standalone CoordsWarmup");
-        Ok(())
+        self.run_sessions(vec![SessionEffect::Send(ask)]).await;
     }
 
     /// [`Self::send_session_datagram`] for a datagram carrying a session
@@ -806,8 +680,9 @@ pub(super) fn shim_body(payload: &[u8]) -> Vec<u8> {
 
 /// The send failure a refused session seal is reported as, worded as the
 /// session's own encrypt refusals have always been.
-fn seal_error(node_addr: NodeAddr, failure: SealFailure) -> NodeError {
+pub(super) fn seal_error(node_addr: NodeAddr, failure: SealFailure) -> NodeError {
     let reason = match failure {
+        SealFailure::NoSession => "no session".into(),
         SealFailure::NotEstablished => "session not established".into(),
         SealFailure::Noise(e) => format!("session encrypt failed: {}", e),
     };

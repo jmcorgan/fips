@@ -17,6 +17,7 @@ use portable_atomic::{AtomicU64, Ordering};
 use crate::node::reject::{
     BloomReject, DataplaneReject, DiscoveryReject, ForwardingReject, TreeReject,
 };
+use crate::node::session::effect::{Disbelief, SessionCount, Signal};
 use crate::node::stats::{
     BloomStatsSnapshot, CongestionStatsSnapshot, DataplaneStatsSnapshot, ErrorSignalStatsSnapshot,
     ForwardingStatsSnapshot, LookupStatsSnapshot, NativeStatsSnapshot, TreeStatsSnapshot,
@@ -822,6 +823,28 @@ impl Counts<LookupCount> for MetricsRegistry {
             LookupCount::ResponseAccepted => lookup.resp_accepted.inc(),
             LookupCount::ResponseMtuBelowFloor => self.errors.lookup_resp_mtu_below_floor.inc(),
             LookupCount::Refused(why) => lookup.record_reject(why),
+        }
+    }
+}
+
+/// The sessions count here what their own counters do not have.
+impl Counts<SessionCount> for MetricsRegistry {
+    fn count(&self, what: SessionCount) {
+        let errors = &self.errors;
+        match what {
+            SessionCount::Disbelieved(signal, why) => {
+                match signal {
+                    Signal::CoordsRequired => errors.unbound.coords.inc(),
+                    Signal::PathBroken => errors.unbound.broken.inc(),
+                    Signal::MtuExceeded => errors.unbound.mtu.inc(),
+                }
+                if why == Disbelief::Forged {
+                    errors.unbound.forged.inc();
+                }
+            }
+            SessionCount::ReportedMtuBelowFloor => errors.path_mtu_notif_below_floor.inc(),
+            SessionCount::ExceededMtuBelowFloor => errors.mtu_exceeded_below_floor.inc(),
+            SessionCount::ExceededMtuUnproven => errors.mtu_exceeded_uncorroborated.inc(),
         }
     }
 }

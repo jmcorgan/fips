@@ -1,6 +1,8 @@
-//! Unit tests for `Sessions` (`../mod.rs`): who may open a session and what a
-//! routing signal asks for. What the node does by it, and in which order a
+//! Unit tests for `Sessions` (`../mod.rs`): who may open a session. What the node does by it, and in which order a
 //! setup meets the bounds, is tested on nodes in `node/tests/`.
+
+mod reports;
+mod signals;
 
 use super::*;
 use crate::Identity;
@@ -121,28 +123,6 @@ fn each_link_peer_has_a_budget_of_setups_of_its_own() {
     assert_eq!(knock(&mut s, &one, 0), refused);
     assert_eq!(knock(&mut s, &other, 0), Ok(()));
     assert_eq!(s.stats().setup_rate_limited, 1);
-}
-
-/// The answer of a lookup is verified against the target's key.
-#[test]
-fn a_destination_a_transit_cannot_place_is_looked_up_only_if_its_key_is_known() {
-    let mut s = sessions(1);
-    let dest = dial(&mut s);
-    for known in [true, false] {
-        let wanted = s.coords_wanted(&dest, known, session_at(0));
-        assert_eq!(wanted.lookup, known);
-    }
-}
-
-#[test]
-fn a_signal_about_a_session_not_yet_up_sends_nothing_and_spends_the_interval() {
-    let mut s = sessions(1);
-    let dest = dial(&mut s);
-    let at = session_at(0);
-    assert_eq!(s.warmup_due(&dest, at), Warmup::NoSession);
-    assert_eq!(s.warmup_due(&dest, at), Warmup::Paced);
-    let later = session_after(at, 1000);
-    assert_eq!(s.warmup_due(&dest, later), Warmup::NoSession);
 }
 
 #[test]

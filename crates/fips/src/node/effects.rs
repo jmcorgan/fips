@@ -7,6 +7,7 @@
 
 use super::Node;
 use super::probes::{ProbeAnswer, ProbeEffect};
+use super::session::effect::{SessionAnswer, SessionAsked, SessionEffect};
 use super::work::{Effect, Plain, Shell, Work};
 use crate::proto::lookup;
 use crate::time::HostInstant;
@@ -30,6 +31,8 @@ pub(in crate::node) enum NodeEffect {
     Probe(ProbeEffect),
     /// The native hold's, carried out in `handlers/native.rs`.
     Native(NativeEffect),
+    /// The sessions', carried out in `handlers/session/carry.rs`.
+    Session(SessionEffect),
 }
 
 /// The owner that asked, with what it goes on by.
@@ -42,6 +45,8 @@ pub(in crate::node) enum Asker {
     Probe(ProbeEffect),
     /// The native hold, with the datagram whose send it asked for.
     Native(Option<NativeSent>),
+    /// The sessions, with what they go on by beside the answer.
+    Session(SessionAsked),
 }
 
 /// What came of an effect.
@@ -52,6 +57,8 @@ pub(in crate::node) enum Answer {
     Probe(ProbeAnswer),
     /// What became of a send, for an owner that goes on by it.
     Sent(Verdict),
+    /// What the sessions asked for came to this.
+    Session(SessionAnswer),
 }
 
 // What an owner has the adapter told, and a flush of the IPv6 adapter's
@@ -74,6 +81,7 @@ impl Effect for NodeEffect {
             Self::Lookup(_) => Asker::Lookup(None),
             Self::Probe(effect) => Asker::Probe(effect.asker()),
             Self::Native(effect) => Asker::Native(effect.sent()),
+            Self::Session(effect) => Asker::Session(effect.asker()),
         }
     }
 }
@@ -94,6 +102,7 @@ impl Shell for Node {
             }
             NodeEffect::Probe(effect) => Answer::Probe(self.carry_probe(effect).await),
             NodeEffect::Native(effect) => self.carry_native(effect).await,
+            NodeEffect::Session(effect) => Answer::Session(self.carry_session(effect).await),
         }
     }
 
@@ -104,6 +113,7 @@ impl Shell for Node {
             (Asker::Probe(asked), Answer::Probe(answer)) => self.answer_probe(asked, answer),
             (Asker::Native(None), Answer::Done) => Vec::new(),
             (Asker::Native(Some(sent)), Answer::Sent(verdict)) => self.native_sent(sent, verdict),
+            (Asker::Session(asked), Answer::Session(answer)) => self.answer_session(asked, answer),
             (asker, _) => {
                 unreachable!("carrying an effect out answers in its owner's kind, not {asker:?}")
             }
