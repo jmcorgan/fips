@@ -11,12 +11,14 @@ empty Windows placeholder types, which that gate keeps from compiling.)
 The node builds one `EthernetTransport` per `transports.ethernet` entry,
 hands it its public key for beacons and a channel for presence edges, and
 drives it through `TransportHandle::Ethernet` in `../mod.rs`.
-`EthernetConfig` is in `crates/fips/src/config/transport.rs`. The transport is the one
-user today of three shared modules one level up: `../presence.rs` (the
-presence state machine and absence policy, re-exported here as
-`Presence` and `AbsencePolicy` so the published path stays
-`transport::ethernet`), `../medium.rs` (wired or wireless, read at each
-bind) and `../watcher.rs` (kernel link events). On Linux it sizes its
+`EthernetConfig` is in `crates/fips/src/config/transport.rs`. It uses three
+shared modules one level up: `../presence.rs` (the presence state machine and
+absence policy, re-exported here as `Presence` and `AbsencePolicy` so the
+published path stays `transport::ethernet`; a UDP instance bound to an
+interface takes its bind back-off from there), `../medium.rs` (wired or
+wireless, read at each bind, which only this transport asks) and
+`../watcher.rs` (kernel link events, which that UDP instance and the node watch
+too). On Linux it sizes its
 socket buffers through `../sockbuf.rs`.
 
 ## Binding and presence
@@ -75,8 +77,7 @@ or the device it reads from is gone or replaced.
   whose source is a group address, since taking one as a peer would send
   link traffic to every host on the segment. It declares `rebind_tests`
   (Linux only), `detach_tests`, `congestion_tests`, `medium_tests`,
-  `frame_tests`, `mtu_tests` and `exit_tests` from `tests/`, and still carries an inline
-  `mod tests` block.
+  `frame_tests`, `mtu_tests`, `exit_tests` and `tests` from `tests/`.
 - `io.rs`: the socket abstraction. It selects the platform `PacketSocket`
   by `#[path]` (`io_linux.rs` or `io_macos.rs`, compiled as its child
   module `platform`) and provides `AsyncPacketSocket`: an `AsyncFd`
@@ -88,14 +89,12 @@ or the device it reads from is gone or replaced.
   the macOS reader thread's channel send that wakes on shutdown.
 - `io_linux.rs`: the `AF_PACKET` socket: open, bind by device index,
   interface MTU and MAC, the kernel drop counter, and the socket's bound
-  index, read back to tell a replaced device. It declares its drop tests
-  from `tests/` and carries an inline `mod tests` block.
+  index, read back to tell a replaced device.
 - `io_macos.rs`: the BPF socket. BPF works on whole frames, so `send_to`
   prepends the 14-byte Ethernet header and `recv_from` strips it, and one
   read can return several frames chained by `bpf_hdr`, split by
   `parse_next_frame`. The ioctl numbers and structure sizes are written
-  out and held by compile-time assertions. Its ioctl tests come from
-  `tests/`; its inline tests run on macOS only.
+  out and held by compile-time assertions. Its tests run on macOS only.
 - `neighbor.rs`: the beacon format (`build_beacon`, `parse_beacon`) and
   `NeighborBuffer`, the discovered peers `discover()` drains, keyed by
   source MAC and capped at 1024 distinct MACs. A MAC already in the buffer
@@ -128,4 +127,4 @@ or the device it reads from is gone or replaced.
   can tell an interface that is away from a transport never started.
 - The neighbor buffer's cap bounds what an unauthenticated broadcast
   frame naming a new MAC each time can make the node hold.
-- New unit tests go in `tests/`, not in a source file's inline block.
+- Unit tests go in `tests/`, never in a source file.

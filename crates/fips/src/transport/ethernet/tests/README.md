@@ -4,8 +4,20 @@ Unit tests for files in `crates/fips/src/transport/ethernet/` that keep their te
 outside the source file. Each file here is a child module of the source file
 it tests, declared from that file as
 `#[cfg(...)] #[path = "tests/<file>.rs"] mod <name>;`, so it can reach the
-source file's private items.
+source file's private items. `mod.rs` is the exception: it is the `tests`
+module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 
+- `mod.rs` tests `../mod.rs`: the MAC address and data frame helpers; that a
+  missing interface starts the transport absent and a bind fault fails the
+  start; what a send, a second start, a stop and a drop do while the interface
+  is away; the presence edges published, kept while the channel is full and
+  superseded by a newer one; the absence deadline, the probe floor and the
+  classification and labels of a detach; and the interface queries of
+  `../io.rs`, asked of the loopback interface and of one that is not there.
+  One test reads an interface with no addresses, which the runner makes and
+  names in `FIPS_TEST_ADDRLESS_IFACE`. Three bind a real interface where they
+  may, and where they may not fail if `FIPS_TEST_PRIVILEGED` is set, or, for
+  the bind fault, check the refusal instead.
 - `rebind.rs` tests `../mod.rs` as module `rebind_tests`: an Ethernet
   transport whose interface is deleted and recreated under the same name, as
   an OpenWrt network or wifi reload does, goes on beaconing, sending and
@@ -40,18 +52,31 @@ source file's private items.
 - `stats.rs` tests `../stats.rs` as its `tests` module: kernel drop readings
   add up to a running total, and the total appears under `kernel_drops` in
   the stats JSON that `show_transports` serves and the chaos harness reads.
-- `io.rs` tests `../io.rs` as module `interface_tests`, beside that file's
-  older inline `tests` block: `ENODEV` and `ENXIO` from a call on an
+- `neighbor.rs` tests `../neighbor.rs` as its `tests` module: a beacon reads
+  back as the key it was built from, and a short one or one of another type or
+  version does not; the buffer holds one entry for each MAC, drains the oldest
+  sighting first, refuses and counts a new MAC once 1024 are held, and always
+  refreshes one it holds.
+- `send_frame.rs` tests `../io.rs` as its `tests` module: `send_frame`, which
+  only the macOS reader thread calls, delivers into a channel with room and
+  stops for a receiver that is gone or a shutdown request while the channel is
+  full. One test is `#[ignore]`d and listed as a known defect: it shows that a
+  plain `blocking_send` never returns there.
+- `io.rs` tests `../io.rs` as module `interface_tests`: `ENODEV` and `ENXIO` from a call on an
   interface report it absent, and any other error is a start failure naming
   the call.
-- `io_linux.rs` tests `../io_linux.rs` as module `drop_tests`, beside that
-  file's older inline `tests` block: frames turned away by a full receive
+- `io_linux.rs` tests `../io_linux.rs` as module `drop_tests`: frames turned away by a full receive
   buffer are counted by `take_drops`, and reading the count resets it. It
   opens a packet socket on `lo`, so it needs `CAP_NET_RAW`; unprivileged it
   returns early, and fails instead when `FIPS_TEST_PRIVILEGED` is set. Run
   it by hand under `sudo` with that variable set. Its other tests need no
   privilege: the MAC address and MTU reads each report an index no interface
   has as absence, and both read `lo`.
+- `socket_leak.rs` tests `../io_linux.rs` as its `tests` module: an open that
+  fails, for a missing interface or an invalid name, leaves no descriptor
+  behind. It counts them in a child process that runs this one test by its full
+  name, so a rename has to change the name there too. It needs `CAP_NET_RAW`,
+  with the same rule as `io_linux.rs`.
 - `frames.rs` tests `../mod.rs` as module `frame_tests`: the per-frame
   receive rules in `dispatch_frame` and the destination check in
   `parse_mac_addr`, with no socket. A beacon or data frame from a group
@@ -81,12 +106,17 @@ source file's private items.
   a Mac, so it is not only agreeing with itself. Its run-time tests, which
   only a Mac runs, need no root: the MAC address and MTU reads each report an
   interface that is gone as absent, and both read `lo0`.
+- `bpf.rs` tests `../io_macos.rs` as its `tests` module: a read is split into
+  its frames, with runts and a header that claims more than was read skipped;
+  the `bpf_hdr` layout is the kernel's; and the shutdown pipe the reader thread
+  waits on reads as it should. Two more are `#[ignore]`d, since they open a BPF
+  device as root: the kernel grants more than its default buffer, and the drop
+  count of a bound descriptor can be read. Only a Mac runs any of it.
 
 ## Rules
 
-- Older tests in `crates/fips/src/transport/ethernet/` stay in their source files' inline
-  `mod tests` blocks; new tests go here. `mod.rs` already has an inline
-  `tests` module, so its files here are declared under different names.
+- No source file in `crates/fips/src/transport/ethernet/` has an inline test
+  block; tests go here, in the file for their subject.
 - The receive loop's per-frame decision lives in `dispatch_frame`, apart
   from the socket, so a new receive rule gets its test in `frames.rs`.
 - The network-namespace tests in `rebind.rs` need root. They are

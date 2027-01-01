@@ -74,6 +74,13 @@ private items.
   macOS read itself (`SIOCGIFMEDIA`) is compiled by the cross-check and not
   run; the structure's 44-byte size and the request number built from it
   are held by compile-time assertions there.
+- `presence.rs`: declared from `../presence.rs` as its `tests` module. The
+  presence state starts absent, reports only real edges and tells new hardware
+  by its MAC; its clock measures an absence or a binding, not a phase, so a
+  failed bind does not restart it; a poisoned lock still answers; the bind
+  back-off climbs to 30 s; bindings that die young back off, and after the third
+  such death a new one is announced only once it has lasted 10 s; and the
+  labels `show_transports` prints.
 - `sockbuf.rs`: declared from `../sockbuf.rs` as its `tests` module. A
   buffer sized through `set_buffer` is never smaller than the plain socket
   option alone gives and is what the kernel reports, with or without
@@ -83,8 +90,12 @@ private items.
   granted past `net.core.rmem_max`. Unprivileged that test returns early,
   and fails instead when `FIPS_TEST_PRIVILEGED` is set; run it by hand
   under `sudo` with that variable set.
+- `watcher.rs`: declared from `../watcher.rs` as its `tests` module. On Linux
+  the event source opens, for link events and for the wider egress-path
+  groups; a source whose reads keep failing is given up after a few pauses
+  instead of spinning; and a watcher with no source never fires.
 
-`mod.rs`, `presence.rs`, `stream.rs` and `watcher.rs` still carry older
+`mod.rs` and `stream.rs` still carry older
 inline `mod tests` blocks. New tests go here rather than into those blocks;
 the inline blocks are not converted in passing. The transports' own tests
 live beside each transport, in its directory; a rule every
