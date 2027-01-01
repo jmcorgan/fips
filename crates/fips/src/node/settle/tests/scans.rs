@@ -1113,14 +1113,14 @@ const INPUTS: &[(&str, &str, bool, &str)] = &[
          profiles' by compile-time assertions",
     ),
     (
-        "node/session/mod.rs",
+        "node/session/host.rs",
         "session_params",
         false,
         "the configuration mapping for a session's rekey machine, as \
          `link_params` is for a link's",
     ),
     (
-        "node/session/mod.rs",
+        "node/session/host.rs",
         "const _",
         false,
         "the compile-time assertion that the session profile's jitter is \

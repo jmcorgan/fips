@@ -53,23 +53,25 @@ an initiator cuts over at its msg3 and resends it until the peer is heard,
 and the executor counts and logs the restart (`peer_restarted`) and keeps
 the session. The entry keeps no handshake or rekey state of its own.
 
-- `mod.rs`: the session table types (`SessionEntry`, `SessionRekey`,
-  `SessionOutputs`), the machine's parameters (`session_params`, which
-  takes the node's rekey thresholds, handshake timeout, tick and resend
-  count, with a fallback to the defaults for a part the machine refuses),
-  the constructors of a session's machine for a first handshake either way,
-  the seal and the frame and handshake steps the send and receive paths
-  use, the machine's poll, whether a poll is due (`wake_due`) and the
-  prompt seal, the query the half-open share of the session table is
-  charged by (`grows`), and the session clock aliases. Test builds add
-  constructors of an established, an opened and an answering session.
-  `key()` gives the peer's key as far as this node knows it: proven by a
-  completion, or else the key it opened the session toward.
-  The process-wide epoch tag source and the thread-RNG jitter source here
-  serve the link rekey machines too (`GlobalTags`, `ThreadJitter`), so no
-  epoch tag repeats across the two layers. `GlobalTags` takes the source's
-  lock for each draw alone, so a step that draws no tag, as a frame in
-  steady state does not, never takes it.
+- `host.rs`: everything of a session that is the host's: the session clock's
+  aliases and its milliseconds, the parameters of a session's machine from the
+  node's configuration (`session_params`, which takes the rekey thresholds,
+  handshake timeout, tick and resend count, with a fallback to the defaults
+  and a warning for a part the machine refuses), and the environment a call of
+  a machine borrows (`with_env`). The process-wide epoch tag source and the
+  thread-RNG jitter source here serve the link rekey machines too
+  (`GlobalTags`, `ThreadJitter`), so no epoch tag repeats across the two
+  layers. `GlobalTags` takes the source's lock for each draw alone, so a step
+  that draws no tag, as a frame in steady state does not, never takes it.
+- `mod.rs`: `SessionEntry` and the types of its machine (`SessionRekey`,
+  `SessionOutputs`): the constructors of a session's machine for a first
+  handshake either way, the seal and the frame and handshake steps the send
+  and receive paths use, the machine's poll, whether a poll is due
+  (`wake_due`) and the prompt seal, and the query the half-open share of the
+  session table is charged by (`grows`). Test builds add constructors of an
+  established, an opened and an answering session. `key()` gives the peer's
+  key as far as this node knows it: proven by a completion, or else the key it
+  opened the session toward.
   The handlers that send and receive session messages, and the executor
   of the machine's outputs (`run_session_outputs` in
   `handlers/rekey.rs`), live under `crates/fips/src/node/handlers/`, not here.

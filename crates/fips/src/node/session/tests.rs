@@ -7,7 +7,7 @@ use super::*;
 use crate::noise::HandshakeState;
 use crate::proto::fsp::wire::{FSP_FLAG_K, build_fsp_header};
 use fips_core::noise::NoiseSession;
-use fips_core::proto::rekey::Slot;
+use fips_core::proto::rekey::{Config, MAX_AFTER, Slot, TagSource};
 use secp256k1::{Keypair, Secp256k1, SecretKey};
 
 /// The DataPacket message type, for frames sealed through the entry.
@@ -317,6 +317,21 @@ fn session_params_take_the_configured_timers_and_thresholds_and_fall_back_only_w
         (config.after, config.messages),
         (Duration::from_secs(16), 7),
         "the smallest interval the configuration accepts reaches the machine"
+    );
+}
+
+/// A log filter names the target, which stays this directory's module whichever
+/// file the line is written in.
+#[test]
+fn a_threshold_the_machine_refuses_is_warned_of_under_the_session_target() {
+    let mut node = crate::config::NodeConfig::default();
+    node.rekey.after_secs = 1;
+    let (log, _guard) = crate::testutil::capture_logs_scoped();
+    let params = session_params(&node);
+    assert_eq!(params.config().after, Config::fsp().after, "the default");
+    assert_eq!(
+        log.targets("Session rekeys use the default thresholds"),
+        ["fips::node::session"]
     );
 }
 
