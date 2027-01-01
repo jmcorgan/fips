@@ -556,6 +556,7 @@ async fn second_path_to_a_stale_peer(a_smaller: bool) {
         let lo = LoopbackTransport::new(t2, at, super::spanning_tree::LOOPBACK_REGISTRY.clone());
         pair.nodes[n]
             .node
+            .runtime
             .transports
             .insert(t2, TransportHandle::Loopback(lo));
     }

@@ -257,7 +257,8 @@ async fn node_with_tcp() -> Node {
     };
     let mut tcp = TcpTransport::new(TransportId::new(TCP_ID), None, tcp_cfg, tx);
     tcp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
     node.packet_rx = Some(rx);
     node.supervisor.state = NodeState::Running;
@@ -284,6 +285,7 @@ async fn twenty_five_forged_frames_on_a_second_tcp_connection_leave_a_tcp_held_p
 
     let mut node = node_with_tcp().await;
     let listen = node
+        .runtime
         .transports
         .get(&TransportId::new(TCP_ID))
         .and_then(|t| t.local_addr())
@@ -341,7 +343,7 @@ async fn twenty_five_forged_frames_on_a_second_tcp_connection_leave_a_tcp_held_p
         "frames from a connection no path of the link holds count nothing"
     );
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
     drop(peer_conn);

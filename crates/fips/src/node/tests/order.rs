@@ -1104,7 +1104,7 @@ async fn a_failed_adoption_undoes_itself_in_the_written_order() {
     let result = node.adopt_established_traversal(handoff).await;
     let got = take();
     assert!(
-        result.is_err() && node.transports.is_empty(),
+        result.is_err() && node.runtime.transports.is_empty(),
         "precondition: the adoption fails and leaves no transport: {result:?}"
     );
     holds(

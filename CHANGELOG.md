@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing in its place. A classifier of your own still decides alone, and can
   test for those packets with `fips::is_punch_packet`.
 
+- **Source-breaking for consumers of the library crate**: the node keeps the
+  record of the UDP sockets it takes over from NAT traversals privately, and
+  no longer in the Nostr driver. `fips::nostr::BootstrapPeer` and
+  `fips::nostr::MismatchEvidence` are gone, and so are these methods of
+  `fips::nostr::RendezvousDriver`: `is_bootstrap_transport`,
+  `bootstrap_transport_npub`, `bootstrap_peer`, `insert_bootstrap_transport`,
+  `mismatch_evidence`, `note_linked_bootstraps`, `unused_bootstraps` and
+  `remove_bootstrap_transport`. Nothing replaces them.
+  `Node::adopt_established_traversal` is unchanged.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a

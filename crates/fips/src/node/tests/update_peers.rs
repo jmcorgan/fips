@@ -275,7 +275,8 @@ async fn update_peers_applies_the_rebuilt_acl_before_dialing_an_added_peer() {
         packet_tx,
     );
     udp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     node.update_peers(vec![
@@ -303,7 +304,7 @@ async fn update_peers_applies_the_rebuilt_acl_before_dialing_an_added_peer() {
     );
     assert_eq!(dialed[0], addr(&z), "the one dial is the control peer Z");
 
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }

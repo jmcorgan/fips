@@ -45,10 +45,12 @@ async fn udp_node(config: Config, sockets: Vec<(&str, std::net::UdpSocket)>) -> 
         };
         let mut udp = UdpTransport::new(id, Some(name.to_string()), config, tx.clone());
         udp.adopt_socket_async(sock).await.expect("start on it");
-        node.transports.insert(id, TransportHandle::Udp(udp));
+        node.runtime
+            .transports
+            .insert(id, TransportHandle::Udp(udp));
     }
     let transport_id = TransportId::new(1);
-    let local = node.transports[&transport_id].local_addr().unwrap();
+    let local = node.runtime.transports[&transport_id].local_addr().unwrap();
     TestNode {
         node,
         transport_id,
@@ -228,8 +230,11 @@ async fn dialled_from_for_an_advert_on(arrived: u32, multipath: bool) -> (u16, u
     };
     let mut udp = UdpTransport::new(bound, Some("lan".to_string()), config, tx);
     udp.start_async().await.expect("start bound to lo");
-    n.node.transports.insert(bound, TransportHandle::Udp(udp));
-    let port = |id| n.node.transports[&id].local_addr().unwrap().port();
+    n.node
+        .runtime
+        .transports
+        .insert(bound, TransportHandle::Udp(udp));
+    let port = |id| n.node.runtime.transports[&id].local_addr().unwrap().port();
     let (any, lan) = (port(TransportId::new(1)), port(bound));
 
     n.node.supervisor.state = NodeState::Running;

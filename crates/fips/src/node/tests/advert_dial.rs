@@ -237,7 +237,8 @@ async fn tcp_node() -> Node {
     };
     let mut tcp = TcpTransport::new(TransportId::new(1), None, cfg, tx);
     tcp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(1), TransportHandle::Tcp(tcp));
     node.packet_rx = Some(rx);
     node.supervisor.state = NodeState::Running;

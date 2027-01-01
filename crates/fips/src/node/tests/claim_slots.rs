@@ -162,7 +162,8 @@ async fn victim() -> Victim {
     eth.start_async()
         .await
         .expect("ethernet start (needs root in the netns)");
-    node.transports
+    node.runtime
+        .transports
         .insert(eth_id, TransportHandle::Ethernet(eth));
 
     let udp = TransportId::new(2);
@@ -177,7 +178,9 @@ async fn victim() -> Victim {
         packet_tx,
     );
     transport.start_async().await.unwrap();
-    node.transports.insert(udp, TransportHandle::Udp(transport));
+    node.runtime
+        .transports
+        .insert(udp, TransportHandle::Udp(transport));
 
     node.peers
         .raw()
@@ -258,7 +261,7 @@ impl Victim {
 
     /// Stop the victim's transports.
     async fn stop(mut self) {
-        for transport in self.node.transports.values_mut() {
+        for transport in self.node.runtime.transports.values_mut() {
             transport.stop().await.ok();
         }
     }

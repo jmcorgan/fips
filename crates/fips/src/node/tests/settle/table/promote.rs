@@ -158,7 +158,7 @@ pub(super) async fn next_packet(tn: &mut TestNode) -> ReceivedPacket {
 /// The BLE mark `tn` holds at `addr` on its first transport.
 #[cfg(ble_available)]
 pub(super) async fn mark_at(tn: &TestNode, addr: &TransportAddr) -> Option<bool> {
-    match tn.node.transports.get(&tn.transport_id) {
+    match tn.node.runtime.transports.get(&tn.transport_id) {
         Some(crate::transport::TransportHandle::Ble(t)) => t.is_verified(addr).await,
         _ => panic!("precondition: the node's first transport is BLE"),
     }

@@ -298,6 +298,7 @@ impl Node {
         // The carve-out only admits anything when the gate would otherwise
         // refuse, so an accepting transport has nothing to confirm.
         if self
+            .runtime
             .transports
             .get(&transport_id)
             .is_none_or(|t| t.accept_connections())
@@ -333,7 +334,8 @@ impl Node {
         if self.is_established_link_msg1(transport_id, remote_addr) {
             return true;
         }
-        self.transports
+        self.runtime
+            .transports
             .get(&transport_id)
             .is_none_or(|t| t.accept_connections())
     }
@@ -378,7 +380,7 @@ impl Node {
         let Some((tid, addr)) = self.established_link(peer) else {
             return false;
         };
-        match self.transports.get(&tid) {
+        match self.runtime.transports.get(&tid) {
             Some(transport) => transport.has_connection(&addr).await,
             None => false,
         }
@@ -429,6 +431,7 @@ impl Node {
         let fallback = match route {
             Route::Arrival => {
                 let transport = self
+                    .runtime
                     .transports
                     .get(&packet.transport_id)
                     .ok_or_else(|| "no transport for the msg1's arrival".to_string())?;
@@ -444,6 +447,7 @@ impl Node {
             .established_link(peer)
             .ok_or_else(|| "the peer has no established link".to_string())?;
         let transport = self
+            .runtime
             .transports
             .get(&tid)
             .ok_or_else(|| "no transport for the peer's link".to_string())?;
@@ -1242,7 +1246,7 @@ impl Node {
         let Some(link) = self.links.id(no) else {
             return;
         };
-        let Some(transport) = self.transports.get(&packet.transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&packet.transport_id) else {
             return;
         };
         match transport.send_existing(&packet.remote_addr, msg2).await {
@@ -1388,7 +1392,7 @@ impl Node {
         // dials: if the msg1's connection has closed, a dial to its address
         // (for an inbound connection, the initiator's ephemeral port) would
         // hold the rx loop for up to the connect timeout.
-        let sent = match self.transports.get(&ambient.transport_id) {
+        let sent = match self.runtime.transports.get(&ambient.transport_id) {
             Some(transport) => Some(transport.send_existing(&ambient.remote_addr, msg2).await),
             None => None,
         };
@@ -2133,7 +2137,7 @@ impl Node {
             if let Some(link) = self.links.get(&link_id) {
                 let tid = link.transport_id();
                 let addr = link.remote_addr().clone();
-                if let Some(transport) = self.transports.get(&tid) {
+                if let Some(transport) = self.runtime.transports.get(&tid) {
                     transport.close_connection(&addr).await;
                 }
             }
@@ -2413,7 +2417,7 @@ impl Node {
                     // (FRC-1203), for a peer whose handshake the ACL has
                     // passed; no probe is stepped here.
                     let facts = NodeFacts {
-                        transports: &self.transports,
+                        transports: &self.runtime.transports,
                         denied: false,
                     };
                     let mut caps = LinkCaps {

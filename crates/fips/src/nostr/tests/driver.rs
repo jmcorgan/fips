@@ -1,5 +1,4 @@
-//! Tests of the advert endpoints the driver turns into dial candidates, and
-//! of when it gives up an adopted transport that nothing is on.
+//! Tests of the advert endpoints the driver turns into dial candidates.
 
 use super::*;
 
@@ -149,43 +148,4 @@ fn overlay_addresses_of_an_advert_with_only_unknown_kinds_are_none() {
         42,
     );
     assert!(found.is_empty(), "{found:?}");
-}
-
-/// An adopted transport is given up once nothing has been on it for the
-/// limit. One that is used again in that time starts over.
-#[test]
-fn an_adopted_transport_is_unused_only_after_the_limit_without_a_break() {
-    let mut driver = RendezvousDriver::default();
-    let id = TransportId::new(7);
-    let peer = NodeAddr::from_bytes([1; 16]);
-    let at = "198.51.100.7:4000".parse().unwrap();
-    driver.insert_bootstrap_transport(id, "npub".into(), peer, at);
-
-    assert!(driver.unused_bootstraps(1_000, 30_000, |_| true).is_empty());
-    assert!(
-        driver
-            .unused_bootstraps(2_000, 30_000, |_| false)
-            .is_empty()
-    );
-    assert!(
-        driver
-            .unused_bootstraps(31_999, 30_000, |_| false)
-            .is_empty()
-    );
-    assert!(
-        driver
-            .unused_bootstraps(32_000, 30_000, |_| true)
-            .is_empty()
-    );
-    assert!(
-        driver
-            .unused_bootstraps(33_000, 30_000, |_| false)
-            .is_empty()
-    );
-    assert!(
-        driver
-            .unused_bootstraps(62_999, 30_000, |_| false)
-            .is_empty()
-    );
-    assert_eq!(driver.unused_bootstraps(63_000, 30_000, |_| false), [id]);
 }

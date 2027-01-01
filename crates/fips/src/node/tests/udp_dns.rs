@@ -65,7 +65,8 @@ pub(super) async fn hooked_node_with(config: Config, hook: TestResolver) -> (Nod
     udp.hook_resolver(hook);
     udp.start_async().await.unwrap();
     let local = udp.local_addr().unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(UDP_ID), TransportHandle::Udp(udp));
     node.packet_rx = Some(rx);
     node.supervisor.state = NodeState::Running;
@@ -138,7 +139,7 @@ pub(super) fn is_msg1(bytes: &[u8]) -> bool {
 
 /// Stop every transport, so no lookup task outlives the test's sockets.
 pub(super) async fn stop_all(node: &mut Node) {
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }

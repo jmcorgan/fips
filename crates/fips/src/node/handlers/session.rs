@@ -2791,6 +2791,7 @@ impl Node {
 
         // Need a UDP transport (this whole path is sendmsg-on-raw-fd).
         let transport = self
+            .runtime
             .transports
             .get(&transport_id)
             .ok_or(NodeError::TransportNotFound(transport_id))?;
@@ -3024,7 +3025,7 @@ impl Node {
                 return;
             }
         };
-        let Some(transport) = self.transports.get(&transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&transport_id) else {
             debug!(next_hop = %next_hop_addr, "Transport gone before inline send of session data");
             unsent.into_iter().for_each(UnsentNote::record);
             return;

@@ -58,7 +58,7 @@ async fn a_failed_heartbeat_send_is_not_recorded_as_landed() {
 
     // Due on every tick, so the only variable is what the send does.
     set_heartbeat_interval(&mut nodes[0].node, 0);
-    nodes[0].node.transports.clear();
+    nodes[0].node.runtime.transports.clear();
 
     nodes[0].node.check_link_heartbeats().await;
 
@@ -155,7 +155,7 @@ async fn a_silent_peers_link_rekey_ends_30_s_after_its_first_msg1_backs_off_and_
     );
 
     // From here every send fails.
-    nodes[0].node.transports.clear();
+    nodes[0].node.runtime.transports.clear();
     let mut next = None;
     for s in 31..=46u64 {
         crate::time::advance(Duration::from_secs(1));
@@ -450,7 +450,7 @@ async fn a_failing_peer_is_retried_after_the_gap_and_not_before() {
 
     let dead_id = TransportId::new(91);
     let (tx, _rx) = packet_channel(64);
-    nodes[0].node.transports.insert(
+    nodes[0].node.runtime.transports.insert(
         dead_id,
         TransportHandle::Udp(crate::transport::udp::UdpTransport::new(
             dead_id,

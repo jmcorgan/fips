@@ -262,7 +262,7 @@ async fn a_peer_on_a_connection_oriented_transport_is_left_to_the_periodic_heart
         ..Default::default()
     };
     let (tx, _rx) = packet_channel(64);
-    nodes[0].node.transports.insert(
+    nodes[0].node.runtime.transports.insert(
         tcp_id,
         TransportHandle::Tcp(TcpTransport::new(tcp_id, None, cfg, tx)),
     );
@@ -520,7 +520,7 @@ async fn a_heartbeat_that_failed_is_not_counted_and_does_not_suppress_the_next()
 
     let dead_id = TransportId::new(88);
     let (tx, _rx) = packet_channel(64);
-    nodes[0].node.transports.insert(
+    nodes[0].node.runtime.transports.insert(
         dead_id,
         TransportHandle::Udp(crate::transport::udp::UdpTransport::new(
             dead_id,
@@ -608,6 +608,7 @@ async fn a_transports_bind_address_reaches_the_probe_target() {
     );
     nodes[0]
         .node
+        .runtime
         .transports
         .insert(bound_id, TransportHandle::Udp(udp));
 

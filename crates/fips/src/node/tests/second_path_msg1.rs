@@ -150,7 +150,7 @@ async fn second_path(
 
 /// Stop every transport the node holds.
 async fn stop_all(node: &mut Node) {
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }

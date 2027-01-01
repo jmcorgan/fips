@@ -57,17 +57,21 @@ pub(super) async fn unplug(tn: &mut TestNode) -> crate::transport::TransportHand
     let tid = tn.transport_id;
     let loopback = tn
         .node
+        .runtime
         .transports
         .remove(&tid)
         .expect("the node has its loopback transport");
-    tn.node.transports.insert(tid, absent_ethernet(tid).await);
+    tn.node
+        .runtime
+        .transports
+        .insert(tid, absent_ethernet(tid).await);
     loopback
 }
 
 /// Put `loopback` back on `tn` and stop the transport it replaces.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) async fn replug(tn: &mut TestNode, loopback: crate::transport::TransportHandle) {
-    if let Some(mut eth) = tn.node.transports.insert(tn.transport_id, loopback) {
+    if let Some(mut eth) = tn.node.runtime.transports.insert(tn.transport_id, loopback) {
         eth.stop().await.ok();
     }
 }

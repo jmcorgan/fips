@@ -18,7 +18,7 @@ mod tests;
 pub(crate) use machine::signal::FRESHNESS_SKEW_TOLERANCE_MS;
 
 pub use crate::node::handoff::{BootstrapHandoffResult, EstablishedTraversal};
-pub use driver::{AdvertTransportSnapshot, BootstrapPeer, MismatchEvidence, RendezvousDriver};
+pub use driver::{AdvertTransportSnapshot, RendezvousDriver};
 pub use fips_core::utils::punch::is_punch_packet;
 pub use runtime::NostrRendezvous;
 pub use types::{

@@ -91,7 +91,8 @@ pub(super) async fn tcp_node(on: bool) -> TestNode {
             .expect("precondition: the TCP transport is bound")
             .to_string(),
     );
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Tcp(transport));
     TestNode {
         node,
@@ -116,7 +117,7 @@ pub(super) async fn tcp_pair(on: bool, zero_smaller: bool) -> Vec<TestNode> {
 /// The TCP pool's (inbound, outbound) connection counts at `tn`'s first
 /// transport; (0, 0) when it has no TCP transport there.
 pub(super) fn pool(tn: &TestNode) -> (u64, u64) {
-    match tn.node.transports.get(&tn.transport_id) {
+    match tn.node.runtime.transports.get(&tn.transport_id) {
         Some(TransportHandle::Tcp(t)) => {
             let s = t.stats().snapshot();
             (s.pool_inbound, s.pool_outbound)

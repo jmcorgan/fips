@@ -373,7 +373,7 @@ async fn a_peer_rows_transport_type_is_the_links_after_a_switch_and_absent_once_
     }
 
     nodes[0].node.path_removed(t1).await;
-    if let Some(mut handle) = nodes[0].node.transports.remove(&t1) {
+    if let Some(mut handle) = nodes[0].node.runtime.transports.remove(&t1) {
         let _ = handle.stop().await;
     }
     let (on, off) = rows(&mut nodes[0], &npub);
@@ -513,7 +513,7 @@ async fn a_pin_by_transport_ends_when_its_transport_is_removed() {
     );
 
     nodes[0].node.path_removed(t2()).await;
-    if let Some(mut handle) = nodes[0].node.transports.remove(&t2()) {
+    if let Some(mut handle) = nodes[0].node.runtime.transports.remove(&t2()) {
         let _ = handle.stop().await;
     }
     assert_eq!(

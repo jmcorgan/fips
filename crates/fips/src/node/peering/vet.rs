@@ -62,7 +62,7 @@ impl Node {
         transport_id: TransportId,
         remote_addr: TransportAddr,
     ) -> Option<TransportAddr> {
-        let resolved = match self.transports.get(&transport_id)? {
+        let resolved = match self.runtime.transports.get(&transport_id)? {
             TransportHandle::Udp(udp) => udp
                 .resolve_for_off_task(&remote_addr)
                 .await

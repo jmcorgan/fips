@@ -658,7 +658,7 @@ impl Node {
             }
         }
         // Local transport congestion (kernel drops)
-        self.transport_drops.values().any(|s| s.dropping)
+        self.runtime.transports.dropping()
     }
 
     /// Sample transport congestion indicators.
@@ -667,20 +667,7 @@ impl Node {
     /// queries the cumulative kernel drop counter and sets the `dropping`
     /// flag if new drops occurred since the previous sample.
     pub(in crate::node) fn sample_transport_congestion(&mut self) {
-        let mut new_drop_events = Vec::new();
-        for (&tid, transport) in &self.transports {
-            let congestion = transport.congestion();
-            let state = self.transport_drops.entry(tid).or_default();
-            if let Some(current) = congestion.recv_drops {
-                let new_drops = current > state.prev_drops;
-                if new_drops && !state.dropping {
-                    new_drop_events.push(tid);
-                }
-                state.dropping = new_drops;
-                state.prev_drops = current;
-            }
-        }
-        for tid in new_drop_events {
+        for tid in self.runtime.transports.sample_drops() {
             self.metrics().congestion.kernel_drop_events.inc();
             warn!(
                 transport_id = tid.as_u32(),

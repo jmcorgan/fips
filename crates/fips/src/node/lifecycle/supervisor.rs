@@ -802,7 +802,8 @@ impl SupervisorFsm {
 /// encrypt/decrypt worker pools — together with the published `NodeState`.
 /// This is a pure relocation: the driver (`start()`/`stop()`) reaches each
 /// field through `self.supervisor.*`, and the initializers are the same ones
-/// `Node::new` used.
+/// `Node::new` used. The transports, with the UDP sockets a teardown waits on,
+/// are in the node's runtime.
 pub(crate) struct Supervisor {
     /// Node operational state (the published `NodeState`; the driver keeps its
     /// verbatim writes here at their current positions).
@@ -843,8 +844,7 @@ pub(crate) struct Supervisor {
 
     /// Node-side driver state for the Nostr overlay peer-rendezvous
     /// subsystem: the engine handle, its startup timestamp, the one-shot
-    /// startup-sweep latch, and the per-peer bootstrap-transport bookkeeping
-    /// adopted from NAT-traversal handoffs.
+    /// startup-sweep latch, and what was last sent to the engine.
     pub(in crate::node) nostr_rendezvous: crate::nostr::RendezvousDriver,
     /// mDNS / DNS-SD responder + browser for local-link peer discovery.
     /// Identity is unverified at this layer — the Noise IK handshake
@@ -867,14 +867,6 @@ pub(crate) struct Supervisor {
     /// thread could be started.
     #[cfg(unix)]
     pub(crate) decrypt_workers: Option<crate::node::decrypt_worker::DecryptWorkerPool>,
-
-    /// A watch on each UDP socket that may hold a listen port past the stop
-    /// of its transport: every connected socket from when it is opened, so
-    /// one whose peer has since been removed is here too, and each listen
-    /// socket from when its transport stops. The teardown waits on them. A
-    /// strong count of 0 means the socket is closed.
-    #[cfg(unix)]
-    pub(in crate::node) udp_sockets: Vec<std::sync::Weak<()>>,
 
     /// Pools a test has built for start-up to install in place of spawning
     /// its own.
@@ -933,22 +925,12 @@ impl Supervisor {
             encrypt_workers: None,
             #[cfg(unix)]
             decrypt_workers: None,
-            #[cfg(unix)]
-            udp_sockets: Vec::new(),
             #[cfg(all(test, unix))]
             staged_pools: StagedPools::default(),
             netmon_rx: None,
             netmon_task: None,
             fsm: SupervisorFsm::new(),
         }
-    }
-
-    /// Have the next teardown wait until `socket` is closed, and forget the
-    /// sockets that already are.
-    #[cfg(unix)]
-    pub(in crate::node) fn watch_socket(&mut self, socket: std::sync::Weak<()>) {
-        self.udp_sockets.retain(|held| held.strong_count() > 0);
-        self.udp_sockets.push(socket);
     }
 }
 

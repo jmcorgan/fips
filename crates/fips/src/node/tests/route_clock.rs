@@ -499,6 +499,7 @@ async fn a_transit_mtu_exceeded_is_emitted_after_a_backward_wall_clock_step() {
 
     let (mut node, peer, _stats, _remote) = peer_behind_the_encrypt_workers().await;
     let mtu = node
+        .runtime
         .transports
         .get(&fips_core::transport::TransportId::new(1))
         .expect("precondition: the fixture's UDP transport")
@@ -538,7 +539,7 @@ async fn a_transit_mtu_exceeded_is_emitted_after_a_backward_wall_clock_step() {
     pass(PAST_ERROR_INTERVAL);
     forward(&mut node, &peer, &oversize).await;
     let suppressed = suppressed(&node);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
     assert_eq!(

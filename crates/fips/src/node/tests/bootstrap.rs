@@ -3,6 +3,7 @@
 use super::*;
 use crate::EstablishedTraversal;
 use crate::config::{TcpConfig, TransportInstances, UdpConfig};
+use crate::node::runtime::{MismatchEvidence, TransportDropState};
 use crate::proto::fmp::wire::{PHASE_MSG1, PHASE_MSG2};
 use crate::transport::tcp::TcpTransport;
 use crate::transport::udp::UdpTransport;
@@ -82,6 +83,7 @@ async fn test_adopted_udp_traversal_completes_handshake() {
     node_b.packet_rx = Some(packet_rx_b);
     node_b.supervisor.state = NodeState::Running;
     node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -113,10 +115,10 @@ async fn test_adopted_udp_traversal_completes_handshake() {
     assert!(node_a.get_peer(&peer_b_node_addr).unwrap().has_session());
     assert!(node_b.get_peer(&peer_a_node_addr).unwrap().has_session());
 
-    for (_, transport) in node_a.transports.iter_mut() {
+    for (_, transport) in node_a.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_b.transports.iter_mut() {
+    for (_, transport) in node_b.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -146,9 +148,96 @@ async fn test_failed_adopted_traversal_cleans_up_transport() {
         "handoff should fail when handshake setup cannot allocate a session index"
     );
     assert!(
-        node.transports.is_empty(),
+        node.runtime.transports.is_empty(),
         "failed handoff should remove the adopted transport"
     );
+}
+
+/// A transport's drop sample as the tick leaves it while the kernel drops.
+fn dropping_sample() -> TransportDropState {
+    TransportDropState {
+        prev_drops: 100,
+        dropping: true,
+    }
+}
+
+/// A stop takes an adopted transport out, and leaves what is kept beside it:
+/// the record of its adoption and its last drop sample.
+#[tokio::test]
+async fn a_stop_leaves_the_record_and_the_drop_sample_of_an_adopted_transport() {
+    let mut node = lan_node().await;
+    let handoff = EstablishedTraversal::new(
+        "sess-stop",
+        make_peer_identity().npub(),
+        "127.0.0.1:9".parse().unwrap(),
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    let adopted = node
+        .adopt_established_traversal(handoff)
+        .await
+        .expect("precondition: the adoption succeeds");
+    let id = adopted.transport_id;
+    node.runtime
+        .transports
+        .drops_mut()
+        .insert(id, dropping_sample());
+
+    node.stop().await.expect("precondition: the node stops");
+
+    assert!(
+        node.runtime.transports.is_empty(),
+        "precondition: the stop takes every transport out"
+    );
+    assert!(
+        node.runtime.transports.adopted().contains(&id),
+        "defect: the stop dropped the record of the adoption"
+    );
+    assert!(
+        node.runtime.transports.drops_mut().contains_key(&id),
+        "defect: the stop dropped the transport's drop sample"
+    );
+}
+
+/// An adoption that fails takes back the transport and its record, and leaves
+/// a drop sample taken of it.
+#[tokio::test]
+async fn a_failed_adoption_leaves_the_drop_sample_of_its_transport() {
+    let mut node = lan_node().await;
+    // No session index can be allocated, so the dial that ends the adoption
+    // fails.
+    node.index_allocator = IndexAllocator::with_max_attempts(0);
+    let handoff = EstablishedTraversal::new(
+        "sess-sample",
+        make_peer_identity().npub(),
+        "127.0.0.1:9".parse().unwrap(),
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    // The adoption gives its transport the id after this one. It is taken back
+    // before the call returns, so its sample is planted ahead of it.
+    let id = TransportId::new(node.runtime.transports.next_id().as_u32() + 1);
+    node.runtime
+        .transports
+        .drops_mut()
+        .insert(id, dropping_sample());
+
+    let result = node.adopt_established_traversal(handoff).await;
+
+    assert!(result.is_err(), "precondition: the adoption fails");
+    assert_eq!(
+        node.runtime.transports.next_id().as_u32(),
+        id.as_u32() + 1,
+        "precondition: the adoption gave its transport the id of the sample"
+    );
+    assert!(
+        !node.runtime.transports.contains_key(&id)
+            && !node.runtime.transports.adopted().contains(&id),
+        "precondition: the failed adoption takes back its transport and record"
+    );
+    assert!(
+        node.runtime.transports.drops_mut().contains_key(&id),
+        "defect: the failed adoption dropped the transport's drop sample"
+    );
+    stop_transports(&mut node).await;
 }
 
 #[tokio::test]
@@ -229,6 +318,7 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
     transport_a.start_async().await.unwrap();
     let addr_a = transport_a.local_addr().unwrap();
     node_a
+        .runtime
         .transports
         .insert(transport_id_a, TransportHandle::Udp(transport_a));
 
@@ -267,6 +357,7 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
     transport_c.start_async().await.unwrap();
     let addr_c = transport_c.local_addr().unwrap();
     node_c
+        .runtime
         .transports
         .insert(transport_id_c, TransportHandle::Udp(transport_c));
 
@@ -312,13 +403,13 @@ async fn test_third_peer_can_handshake_via_adopted_transport_socket() {
         "node_b should promote node_c when node_c handshakes via adopted socket"
     );
 
-    for (_, transport) in node_a.transports.iter_mut() {
+    for (_, transport) in node_a.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_b.transports.iter_mut() {
+    for (_, transport) in node_b.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_c.transports.iter_mut() {
+    for (_, transport) in node_c.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -356,7 +447,7 @@ async fn test_adopted_udp_inherits_mtu_from_single_primary_config() {
         "adopted UDP transport should inherit MTU from the primary [transports.udp] config",
     );
 
-    for (_, transport) in node.transports.iter_mut() {
+    for (_, transport) in node.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -407,7 +498,7 @@ async fn test_adopted_udp_inherits_mtu_from_named_primary_config() {
         "adopted UDP transport should inherit MTU from the named [transports.udp.<name>] config matching transport_name",
     );
 
-    for (_, transport) in node.transports.iter_mut() {
+    for (_, transport) in node.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -439,7 +530,7 @@ async fn adopted_interface(config: Config, name: &str, own: Option<UdpConfig>) -
         panic!("the adopted transport is a UDP one");
     };
     let interface = udp.interface().map(str::to_string);
-    for (_, transport) in node.transports.iter_mut() {
+    for (_, transport) in node.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
     interface
@@ -510,6 +601,7 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
     node_b.packet_rx = Some(rx_b);
     node_b.supervisor.state = NodeState::Running;
     node_b
+        .runtime
         .transports
         .insert(id_b, TransportHandle::Udp(transport_b));
 
@@ -533,7 +625,7 @@ async fn traversed_peers_socket_interface(own: Option<UdpConfig>) -> String {
         crate::transport::udp::io::bound_interface(connected.as_raw_fd()).unwrap()
     };
     for node in [&mut node_a, &mut node_b] {
-        for (_, transport) in node.transports.iter_mut() {
+        for (_, transport) in node.runtime.transports.iter_mut() {
             transport.stop().await.ok();
         }
     }
@@ -590,6 +682,7 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
     node_b.packet_rx = Some(packet_rx_b);
     node_b.supervisor.state = NodeState::Running;
     node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -657,10 +750,10 @@ async fn test_connected_udp_activates_on_an_adopted_traversal_transport_and_on_a
     );
     drop(connected);
 
-    for (_, transport) in node_a.transports.iter_mut() {
+    for (_, transport) in node_a.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
-    for (_, transport) in node_b.transports.iter_mut() {
+    for (_, transport) in node_b.runtime.transports.iter_mut() {
         transport.stop().await.ok();
     }
 }
@@ -965,7 +1058,8 @@ pub(super) async fn lan_node_with(config: Config) -> Node {
         packet_tx,
     );
     transport.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(transport));
     node
 }
@@ -1000,7 +1094,7 @@ pub(super) fn loopback_prefix() -> fips_core::utils::onlink::OnLinkPrefixes {
 }
 
 pub(super) async fn stop_transports(node: &mut Node) {
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }
@@ -1286,7 +1380,7 @@ fn node_with_traversed_peer(
     let mut node = make_node();
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.supervisor.nostr_rendezvous.set_engine(engine.clone());
-    node.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+    node.runtime.transports.adopted_mut().insert(
         TransportId::new(7),
         peer.npub(),
         *peer.node_addr(),
@@ -1335,7 +1429,7 @@ async fn a_mismatch_from_the_traversed_address_after_the_link_is_up_sets_no_cool
     node.install_handshake(link_id, peer, 2000).unwrap();
     let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
     node.supervisor.nostr_rendezvous.set_engine(engine.clone());
-    node.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+    node.runtime.transports.adopted_mut().insert(
         TransportId::new(7),
         peer.npub(),
         *peer.node_addr(),
@@ -1362,6 +1456,48 @@ async fn a_mismatch_from_the_traversed_address_after_the_link_is_up_sets_no_cool
         engine.cooldown_until(&peer.npub(), Node::now_ms()),
         None,
         "the link was seen, so the window has closed"
+    );
+}
+
+/// The poll notes that a traversed peer has a link only while the Nostr
+/// engine runs. Without one the record is as it was, and the peer's address
+/// still counts as evidence once the link is gone.
+#[tokio::test]
+async fn a_traversed_peers_link_is_noted_only_while_the_nostr_engine_runs() {
+    let mut node = make_node();
+    let link_id = LinkId::new(1);
+    let peer = seed_completed_connection(&mut node, link_id, TransportId::new(7), 1000);
+    node.install_handshake(link_id, peer, 2000).unwrap();
+    let from: std::net::SocketAddr = "198.51.100.7:4000".parse().unwrap();
+    node.runtime.transports.adopted_mut().insert(
+        TransportId::new(7),
+        peer.npub(),
+        *peer.node_addr(),
+        from,
+    );
+    // The evidence with the link gone, so only a link noted earlier refuses it.
+    let judged = |node: &Node| {
+        node.runtime
+            .transports
+            .adopted()
+            .evidence(&TransportId::new(7), Some(from), |_| false)
+            .label()
+    };
+
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        judged(&node),
+        "traversed",
+        "defect: the link was noted with no engine running"
+    );
+
+    let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
+    node.supervisor.nostr_rendezvous.set_engine(engine);
+    node.poll_nostr_rendezvous().await;
+    assert_eq!(
+        judged(&node),
+        "after-link",
+        "defect: the link was not noted with the engine running"
     );
 }
 
@@ -1554,7 +1690,9 @@ impl End {
         let mut udp = UdpTransport::new(own, None, udp, tx.clone());
         udp.start_async().await.unwrap();
         let addr = udp.local_addr().unwrap();
-        node.transports.insert(own, TransportHandle::Udp(udp));
+        node.runtime
+            .transports
+            .insert(own, TransportHandle::Udp(udp));
         node.supervisor.packet_tx = Some(tx);
         node.supervisor.state = NodeState::Running;
         let engine = std::sync::Arc::new(crate::nostr::NostrRendezvous::new_for_test());
@@ -1606,7 +1744,10 @@ impl End {
         let mut tcp = TcpTransport::new(id, None, config, tx);
         tcp.start_async().await.unwrap();
         let addr = TransportAddr::from_socket_addr(tcp.local_addr().unwrap());
-        self.node.transports.insert(id, TransportHandle::Tcp(tcp));
+        self.node
+            .runtime
+            .transports
+            .insert(id, TransportHandle::Tcp(tcp));
         (id, addr)
     }
 
@@ -1639,20 +1780,25 @@ impl End {
     /// The transports adopted from traversals that are still held.
     fn adopted(&self) -> Vec<TransportId> {
         let udp = |handle: &TransportHandle| matches!(handle, TransportHandle::Udp(_));
-        let held = self.node.transports.iter().filter(|(_, h)| udp(h));
+        let held = self.node.runtime.transports.iter().filter(|(_, h)| udp(h));
         let mut ids: Vec<_> = held.map(|(id, _)| *id).collect();
         ids.retain(|id| *id != self.own);
         for id in &ids {
             assert!(
-                self.node
-                    .supervisor
-                    .nostr_rendezvous
-                    .is_bootstrap_transport(id),
+                self.node.runtime.transports.adopted().contains(id),
                 "{id} is held but not recorded as adopted"
             );
         }
         ids
     }
+}
+
+/// Whether `end` still has any record of having adopted `id`: that it was,
+/// or for which peer.
+fn recorded(end: &End, id: TransportId) -> bool {
+    let adopted = end.node.runtime.transports.adopted();
+    adopted.contains(&id)
+        || adopted.evidence(&id, None, |_| false) != MismatchEvidence::NotBootstrap
 }
 
 /// The adopted transports of `end` that nothing is on.
@@ -1915,9 +2061,7 @@ async fn an_unused_traversed_socket_goes_when_its_dial_ends() {
         let peer = l.node.get_peer(s.node.node_addr()).unwrap();
         assert_eq!(peer.transport_id(), Some(l.own));
         assert!(l.adopted().is_empty(), "the transport is gone");
-        let rendezvous = &l.node.supervisor.nostr_rendezvous;
-        assert!(!rendezvous.is_bootstrap_transport(&adopted[0]));
-        assert!(rendezvous.bootstrap_peer(&adopted[0]).is_none());
+        assert!(!recorded(&l, adopted[0]), "its record is gone");
         assert_eq!(candidates_on(&l, &s, adopted[0]), 0, "candidates left");
         std::net::UdpSocket::bind(at_l).expect("the socket is closed");
         stop_ends([l, s]).await;
@@ -2009,8 +2153,7 @@ async fn a_traversed_socket_goes_after_a_crossing_moved_the_link_off_it() {
             run(&mut l, &mut s, DIAL_SECS + 5).await;
             assert_one_link(&l, &s, &when);
             assert!(!s.adopted().contains(&left), "{when}: {left} is still held");
-            let rendezvous = &s.node.supervisor.nostr_rendezvous;
-            assert!(rendezvous.bootstrap_peer(&left).is_none(), "{when}");
+            assert!(!recorded(&s, left), "{when}: {left} is still recorded");
             assert!(unused(&l).is_empty(), "{when}: {:?} left", unused(&l));
             stop_ends([l, s]).await;
         }

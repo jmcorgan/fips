@@ -230,6 +230,7 @@ async fn lan_setup(claims: u8) -> LanSetup {
     transport.start_async().await.unwrap();
     nodes[1]
         .node
+        .runtime
         .transports
         .insert(udp, TransportHandle::Udp(transport));
 
@@ -272,7 +273,7 @@ impl LanSetup {
 
     async fn finish(mut self) {
         drop(std::mem::take(&mut self.held));
-        for transport in self.nodes[1].node.transports.values_mut() {
+        for transport in self.nodes[1].node.runtime.transports.values_mut() {
             transport.stop().await.ok();
         }
         cleanup_nodes(&mut self.nodes).await;

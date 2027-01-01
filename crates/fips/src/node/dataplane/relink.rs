@@ -39,25 +39,25 @@ impl Node {
         if node_fault!(RelinkClearsFirst) {
             if let Some((tid, addr)) = &old
                 && old != new
-                && let Some(transport) = self.transports.get(tid)
+                && let Some(transport) = self.runtime.transports.get(tid)
             {
                 transport.clear_verified(addr, node, new.is_none()).await;
             }
             if let Some((tid, addr)) = &new
-                && let Some(transport) = self.transports.get(tid)
+                && let Some(transport) = self.runtime.transports.get(tid)
             {
                 transport.mark_verified(addr, node).await;
             }
             return;
         }
         if let Some((tid, addr)) = &new
-            && let Some(transport) = self.transports.get(tid)
+            && let Some(transport) = self.runtime.transports.get(tid)
         {
             transport.mark_verified(addr, node).await;
         }
         if let Some((tid, addr)) = &old
             && old != new
-            && let Some(transport) = self.transports.get(tid)
+            && let Some(transport) = self.runtime.transports.get(tid)
         {
             transport.clear_verified(addr, node, new.is_none()).await;
         }
@@ -65,7 +65,8 @@ impl Node {
 
     /// Whether `transport` needs to hear of every authenticated frame's link.
     pub(in crate::node) fn tracks_peers(&self, transport: TransportId) -> bool {
-        self.transports
+        self.runtime
+            .transports
             .get(&transport)
             .is_some_and(|t| t.tracks_peers())
     }

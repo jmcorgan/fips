@@ -318,7 +318,7 @@ impl Node {
         // A machine built at promotion, for a peer whose handshake the ACL
         // has passed; no probe is stepped here.
         let facts = NodeFacts {
-            transports: &self.transports,
+            transports: &self.runtime.transports,
             denied: false,
         };
         let mut caps = LinkCaps {

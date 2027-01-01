@@ -265,6 +265,7 @@ async fn redial_after_drop(nodes: &mut [TestNode], s: usize, l: usize) -> Result
     };
     nodes[s]
         .node
+        .runtime
         .transports
         .get(&tid)
         .expect("precondition: the peer's transport is held")
@@ -590,6 +591,7 @@ pub(super) async fn second_msg1_late(on: bool, dialer_larger: bool, second: Seco
             );
             nodes[n]
                 .node
+                .runtime
                 .transports
                 .insert(t2, TransportHandle::Loopback(lo));
         }
@@ -1558,7 +1560,10 @@ const SILENCE: Duration = Duration::from_secs(16);
 /// of `crossed_dial::add_transport`, which is private.
 fn loopback(tn: &mut TestNode, id: TransportId, addr: TransportAddr) {
     let lo = LoopbackTransport::with_mtu(id, addr, 1280, LOOPBACK_REGISTRY.clone());
-    tn.node.transports.insert(id, TransportHandle::Loopback(lo));
+    tn.node
+        .runtime
+        .transports
+        .insert(id, TransportHandle::Loopback(lo));
 }
 
 /// Crossed dials whose larger node's msg1 reaches the smaller node late.
@@ -1903,7 +1908,7 @@ async fn reaped_dial(on: bool) {
     let b1 = nodes[1].addr.clone();
     let first = two_dials(&mut nodes).await;
     reap(&mut nodes, first).await;
-    let closed = match nodes[0].node.transports.get(&t1) {
+    let closed = match nodes[0].node.runtime.transports.get(&t1) {
         Some(TransportHandle::Loopback(t)) => t.closed(),
         _ => panic!("precondition: node 0's transport is loopback"),
     };
@@ -1942,7 +1947,7 @@ async fn ble_reaped(on: bool) {
     let _bank = link_genuinely(&nodes).await;
     let tid = nodes[0].transport_id;
     let b = nodes[1].addr.clone();
-    let pooled = async |nodes: &[TestNode]| match nodes[0].node.transports.get(&tid) {
+    let pooled = async |nodes: &[TestNode]| match nodes[0].node.runtime.transports.get(&tid) {
         Some(TransportHandle::Ble(t)) => t.is_verified(&b).await.is_some(),
         _ => panic!("precondition: node 0's transport is BLE"),
     };
@@ -2329,7 +2334,7 @@ async fn a_tcp_crossing_with_one_msg1_inside_the_others_connect_window_settles_b
 
 /// The closes `tn` asked of its loopback transport `id`, in order.
 fn closes(tn: &TestNode, id: TransportId) -> Vec<TransportAddr> {
-    match tn.node.transports.get(&id) {
+    match tn.node.runtime.transports.get(&id) {
         Some(TransportHandle::Loopback(t)) => t.closed(),
         _ => panic!("precondition: transport {id} is a loopback transport"),
     }
@@ -2501,7 +2506,7 @@ async fn roamed_through(on: bool) {
     );
     let session = nodes[l].node.get_peer(&s_addr).and_then(|p| p.our_index());
     let tid = nodes[l].transport_id;
-    match nodes[l].node.transports.get_mut(&tid) {
+    match nodes[l].node.runtime.transports.get_mut(&tid) {
         Some(TransportHandle::Loopback(t)) => t.typed(crate::transport::TransportType::TCP),
         _ => panic!("precondition: the larger node's transport is loopback"),
     }

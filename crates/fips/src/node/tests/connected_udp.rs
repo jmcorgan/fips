@@ -485,7 +485,8 @@ async fn datagrams_on_a_peers_connected_socket_are_counted_in_the_udp_transport_
     udp.start_async().await.unwrap();
     let local = udp.local_addr().unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -522,7 +523,7 @@ async fn datagrams_on_a_peers_connected_socket_are_counted_in_the_udp_transport_
         assert_eq!(packet.transport_id, transport_id);
     }
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -563,7 +564,8 @@ async fn a_peers_connected_socket_applies_its_udp_transports_classifier() {
     udp.start_async().await.unwrap();
     let local = udp.local_addr().unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -602,7 +604,7 @@ async fn a_peers_connected_socket_applies_its_udp_transports_classifier() {
     );
 
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -632,7 +634,8 @@ pub(super) async fn peer_behind_the_encrypt_workers() -> (
     let mut udp = UdpTransport::new(transport_id, None, udp_cfg, tx);
     udp.start_async().await.unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
     node.supervisor.encrypt_workers =
         Some(crate::node::encrypt_worker::EncryptWorkerPool::spawn(1));
@@ -726,7 +729,7 @@ async fn a_link_message_the_encrypt_worker_sends_counts_once_in_the_udp_transpor
     );
 
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -766,7 +769,7 @@ async fn session_data_the_encrypt_worker_sends_counts_once_in_the_udp_transport_
     assert_eq!(counted.bytes_sent, len as u64);
     assert_eq!(counted.send_errors, 0);
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -794,7 +797,8 @@ async fn a_node_connected_socket_on_an_interface_bound_udp_transport_reads_back_
     };
     let mut udp = UdpTransport::new(transport_id, None, udp_cfg, tx);
     udp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -820,7 +824,8 @@ async fn a_node_connected_socket_on_an_interface_bound_udp_transport_reads_back_
 /// boundary if the default changes.
 #[cfg(unix)]
 fn udp_mtu(node: &Node) -> u16 {
-    node.transports
+    node.runtime
+        .transports
         .get(&TransportId::new(1))
         .expect("the fixture's UDP transport")
         .mtu()
@@ -870,7 +875,7 @@ async fn a_link_message_over_the_udp_mtu_is_refused_on_the_encrypt_worker_path()
     assert_eq!(len, mtu as usize);
     assert_eq!(stats.snapshot().mtu_exceeded, 1);
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -924,7 +929,7 @@ async fn a_transit_forward_onto_the_encrypt_worker_path_over_the_udp_mtu_signals
         "nothing else may reach the peer"
     );
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -1099,7 +1104,8 @@ async fn udp_peer_with_mtu(
     udp.start_async().await.unwrap();
     let local = udp.local_addr().unwrap();
     let stats = udp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1120,7 +1126,7 @@ async fn udp_peer_with_mtu(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn stop_udp_peer(mut node: Node, node_addr: NodeAddr) {
     node.clear_connected_udp_for_peer(&node_addr);
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -1232,7 +1238,7 @@ async fn a_stopping_node_closes_the_connected_socket_of_every_path() {
     install_connected_udp(&mut node, &node_addr, transport_id);
     let (socket, drain) = connected_pair(transport_id);
     let standby = socket.watch();
-    node.supervisor.watch_socket(standby.clone());
+    node.runtime.transports.watch_socket(standby.clone());
     let peer = node.get_peer_mut(&node_addr).expect("the peer is held");
     peer.admit_path(transport_id, TransportAddr::from_string(ROAMED_ADDR));
     peer.seat_socket(1, socket, drain);

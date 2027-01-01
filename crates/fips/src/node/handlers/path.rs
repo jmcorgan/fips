@@ -24,6 +24,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, trace, warn};
 
 use crate::config::{NodeConfig, PathKind, TransportRole};
+use crate::node::runtime::Transports;
 use crate::node::settle::exec::{PathSteps, Run, pathed};
 use crate::node::{Node, TICK};
 use crate::peer::{PeerBundle, PeerInstant, UdpSlot, peer_now};
@@ -40,7 +41,7 @@ pub(in crate::node) const PATH_TICK: Duration = Duration::from_millis(50);
 /// allows the link's peer, as a link's path machine reads it (FRC-1203).
 pub(crate) struct NodeFacts<'a> {
     /// The node's transports.
-    pub(crate) transports: &'a HashMap<TransportId, TransportHandle>,
+    pub(crate) transports: &'a Transports,
     /// Whether the peer ACL now refuses the peer, on every transport and
     /// both ways: the ACL's answer does not depend on who initiates
     /// (`authorize_peer`), so the node would neither accept the peer's
@@ -505,7 +506,7 @@ impl Node {
             return Ran::default();
         };
         let facts = NodeFacts {
-            transports: &self.transports,
+            transports: &self.runtime.transports,
             denied,
         };
         let mut env = Env {
@@ -569,6 +570,7 @@ impl Node {
         self.resync();
         for (node_addr, to) in std::mem::take(&mut self.paths.connecting) {
             let state = self
+                .runtime
                 .transports
                 .get(&to.transport)
                 .map(|t| t.connection_state(&to.addr));
@@ -581,7 +583,7 @@ impl Node {
                 Some(ConnectionState::None | ConnectionState::Failed(_)) | None => false,
             };
             if ok && self.unwanted(&node_addr, &to) {
-                if let Some(transport) = self.transports.get(&to.transport) {
+                if let Some(transport) = self.runtime.transports.get(&to.transport) {
                     transport.close_connection(&to.addr).await;
                 }
                 debug!(
@@ -675,7 +677,7 @@ impl Node {
                     }
                 }
                 Output::Connect { to } => {
-                    if let Some(transport) = self.transports.get(&to.transport)
+                    if let Some(transport) = self.runtime.transports.get(&to.transport)
                         && let Err(e) = transport.connect(&to.addr).await
                     {
                         debug!(
@@ -766,10 +768,10 @@ impl Node {
     /// where the proven size does not bound the frames a path carries
     /// (`path::heeded`), a connection-oriented one, nothing changes.
     fn reseed(&mut self, node_addr: &NodeAddr, to: &PathRef) {
-        let heeded = self
-            .transports
-            .get(&to.transport)
-            .is_some_and(|t| crate::proto::path::heeded(t.transport_type().connection_oriented));
+        let heeded =
+            self.runtime.transports.get(&to.transport).is_some_and(|t| {
+                crate::proto::path::heeded(t.transport_type().connection_oriented)
+            });
         let Some(peer) = self.peers.get(node_addr).filter(|_| heeded) else {
             return;
         };
@@ -977,7 +979,7 @@ impl Node {
                 );
                 continue;
             }
-            let Some(transport) = self.transports.get(&job.transport) else {
+            let Some(transport) = self.runtime.transports.get(&job.transport) else {
                 continue;
             };
             transport.close_connection(&job.addr).await;
@@ -1030,7 +1032,7 @@ impl Node {
                 }
             }
         }
-        let transports = &self.transports;
+        let transports = &self.runtime.transports;
         self.paths.carrier.retain(|key, kept| {
             if keys.contains(key) {
                 return true;
@@ -1052,6 +1054,7 @@ impl Node {
             // With no socket yet the first probe of a released pair could not
             // be sent. The interface's return releases it once there is one.
             let bound = self
+                .runtime
                 .transports
                 .get(&transport)
                 .is_some_and(TransportHandle::is_bound);
@@ -1059,7 +1062,8 @@ impl Node {
                 continue;
             }
             let carrier = read.entry(transport).or_insert_with(|| {
-                self.transports
+                self.runtime
+                    .transports
                     .get(&transport)
                     .and_then(TransportHandle::interface_presence)
                     .map(|p| p.carrier)

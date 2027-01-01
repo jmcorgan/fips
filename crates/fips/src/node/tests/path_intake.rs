@@ -292,6 +292,7 @@ async fn a_linked_peers_mdns_advert_is_a_path_candidate_and_not_dialled() {
     udp.start_async().await.unwrap();
     nodes[0]
         .node
+        .runtime
         .transports
         .insert(udp_id, TransportHandle::Udp(udp));
     let at: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
@@ -874,7 +875,8 @@ async fn advertised_pair() -> (Vec<super::spanning_tree::TestNode>, NodeAddr) {
     let mut transport = UdpTransport::new(udp(), None, config, packet_tx);
     transport.start_async().await.unwrap();
     let node = &mut nodes[0].node;
-    node.transports
+    node.runtime
+        .transports
         .insert(udp(), TransportHandle::Udp(transport));
     let advert = advert_of(&nodes[1]);
     lan(&mut nodes, vec![advert]).await;

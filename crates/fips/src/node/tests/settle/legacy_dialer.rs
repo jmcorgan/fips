@@ -148,7 +148,10 @@ impl Device {
             tn.node.supervisor.state = crate::node::NodeState::Running;
             let a2 = alias(&tn.addr, t2);
             let lo = LoopbackTransport::with_mtu(t2, a2.clone(), 1280, LOOPBACK_REGISTRY.clone());
-            tn.node.transports.insert(t2, TransportHandle::Loopback(lo));
+            tn.node
+                .runtime
+                .transports
+                .insert(t2, TransportHandle::Loopback(lo));
             second.push(a2);
         }
         let mut d = Device {

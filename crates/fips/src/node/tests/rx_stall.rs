@@ -98,9 +98,11 @@ async fn node_with_udp_and_tcp(connect_timeout_ms: u64) -> (Node, PacketTx, Sock
     let mut tcp = TcpTransport::new(TransportId::new(TCP_ID), None, tcp_cfg, tx.clone());
     tcp.start_async().await.unwrap();
 
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(UDP_ID), TransportHandle::Udp(udp));
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(TCP_ID), TransportHandle::Tcp(tcp));
     node.packet_rx = Some(rx);
     node.supervisor.state = NodeState::Running;
@@ -109,7 +111,8 @@ async fn node_with_udp_and_tcp(connect_timeout_ms: u64) -> (Node, PacketTx, Sock
 
 /// The node's TCP transport.
 fn tcp(node: &Node) -> &TransportHandle {
-    node.transports
+    node.runtime
+        .transports
         .get(&TransportId::new(TCP_ID))
         .expect("no TCP transport")
 }
@@ -124,7 +127,7 @@ fn tcp_stats(node: &Node) -> TcpStatsSnapshot {
 
 /// Stop every transport the node holds.
 async fn stop_all(node: &mut Node) {
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -839,7 +842,7 @@ async fn tick_progress(poisoned: usize) -> TickProgress {
         TransportHandle::Tcp(t) => t.stats().clone(),
         _ => unreachable!(),
     };
-    let live_udp = match node.transports.get(&TransportId::new(UDP_ID)) {
+    let live_udp = match node.runtime.transports.get(&TransportId::new(UDP_ID)) {
         Some(TransportHandle::Udp(t)) => t.stats().clone(),
         _ => unreachable!(),
     };
@@ -1319,7 +1322,8 @@ async fn add_second_tcp(node: &mut Node) -> PacketRx {
     };
     let mut t = TcpTransport::new(TransportId::new(TCP2_ID), None, cfg, tx);
     t.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(TCP2_ID), TransportHandle::Tcp(t));
     rx
 }
@@ -1327,7 +1331,11 @@ async fn add_second_tcp(node: &mut Node) -> PacketRx {
 /// A real TCP client connected to the listener of transport `tid`, and its
 /// address as that transport's connection pool holds it.
 async fn client_on(node: &Node, tid: TransportId) -> (tokio::net::TcpStream, TransportAddr) {
-    let transport = node.transports.get(&tid).expect("no such transport");
+    let transport = node
+        .runtime
+        .transports
+        .get(&tid)
+        .expect("no such transport");
     let listen = transport.local_addr().expect("TCP listener bound");
     let client = tokio::net::TcpStream::connect(listen).await.unwrap();
     let from = TransportAddr::from_string(&client.local_addr().unwrap().to_string());

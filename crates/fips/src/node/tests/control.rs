@@ -1061,9 +1061,11 @@ async fn show_transports_off_loop_reports_counters_that_moved_since_the_last_tic
     let mut tcp = TcpTransport::new(TransportId::new(2), None, tcp_cfg, tx);
     tcp.start_async().await.unwrap();
     let tcp_stats = tcp.stats().clone();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(1), TransportHandle::Udp(udp));
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(2), TransportHandle::Tcp(tcp));
 
     // One tick publishes the transport rows.
@@ -1127,7 +1129,7 @@ async fn show_transports_off_loop_reports_counters_that_moved_since_the_last_tic
     assert_eq!(keys(&udp_row), keys(&row(&before, 1)));
     assert_eq!(keys(&tcp_row["stats"]), keys(&row(&before, 2)["stats"]));
 
-    for (_, t) in node.transports.iter_mut() {
+    for (_, t) in node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }

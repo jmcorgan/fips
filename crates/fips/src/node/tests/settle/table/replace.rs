@@ -602,6 +602,7 @@ async fn ble_restart(on: bool) {
     // `dirty` clears the mark at the peer's pair; a frame would mark it again.
     nodes[1]
         .node
+        .runtime
         .transports
         .get(&tid)
         .expect("precondition: node 1's BLE transport")

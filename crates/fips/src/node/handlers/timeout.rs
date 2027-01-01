@@ -154,16 +154,17 @@ impl Node {
             .link_dead_timeout_secs
             .saturating_mul(1000);
         let used: HashSet<TransportId> = self
+            .runtime
             .transports
             .keys()
             .filter(|id| self.transport_in_use(**id))
             .copied()
             .collect();
-        let unused = self.supervisor.nostr_rendezvous.unused_bootstraps(
-            Self::interval_ms(),
-            limit_ms,
-            |id| used.contains(&id),
-        );
+        let unused =
+            self.runtime
+                .transports
+                .adopted_mut()
+                .unused(Self::interval_ms(), limit_ms, |id| used.contains(&id));
         for id in unused {
             // A peer may still hold an address on the transport as a path
             // candidate, which could not be reached again.
@@ -182,7 +183,7 @@ impl Node {
     #[cfg(ble_available)]
     async fn close_unproven_ble_links(&mut self) {
         let timeout = Duration::from_secs(self.config().node.rate_limit.handshake_timeout_secs);
-        for (tid, transport) in &self.transports {
+        for (tid, transport) in &self.runtime.transports {
             let crate::transport::TransportHandle::Ble(ble) = transport else {
                 continue;
             };
@@ -396,7 +397,7 @@ impl Node {
             .filter(|_| self.has_pending_leg(&link))
             .map(|l| (l.transport_id(), l.remote_addr().clone()));
         let sent = match target {
-            Some((transport_id, remote_addr)) => match self.transports.get(&transport_id) {
+            Some((transport_id, remote_addr)) => match self.runtime.transports.get(&transport_id) {
                 Some(transport) => {
                     match self.send_nowait(transport, link, &remote_addr, bytes).await {
                         Ok(_) => true,
@@ -498,7 +499,7 @@ impl Node {
             .unwrap_or(None);
         self.remove_handshake(link);
         for pair in closes {
-            if let Some(transport) = self.transports.get(&pair.transport) {
+            if let Some(transport) = self.runtime.transports.get(&pair.transport) {
                 transport.close_connection(&pair.addr).await;
             }
         }
@@ -557,7 +558,7 @@ impl Node {
     ) {
         // `active_peer_link_is_live` answers true for a peer not held.
         if !self.config().node.path.enabled
-            || !self.transports.contains_key(&transport)
+            || !self.runtime.transports.contains_key(&transport)
             || !self.peers.contains_key(&peer)
             || !self.active_peer_link_is_live(&peer)
         {

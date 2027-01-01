@@ -293,7 +293,7 @@ async fn chartest_a_ble_peer_moved_by_its_frames_keeps_the_path_mtu_of_its_first
     fn ble(
         tn: &TestNode,
     ) -> &crate::transport::ble::BleTransport<crate::transport::ble::io::MockBleIo> {
-        match tn.node.transports.get(&tn.transport_id) {
+        match tn.node.runtime.transports.get(&tn.transport_id) {
             Some(crate::transport::TransportHandle::Ble(t)) => t,
             _ => panic!("precondition: the node's first transport is BLE"),
         }
@@ -354,6 +354,7 @@ async fn chartest_a_ble_peer_moved_by_its_frames_keeps_the_path_mtu_of_its_first
     let (seeded, l1_mtu, l2_mtu) = {
         let handle = nodes[1]
             .node
+            .runtime
             .transports
             .get(&tid1)
             .expect("precondition: node 1's transport");

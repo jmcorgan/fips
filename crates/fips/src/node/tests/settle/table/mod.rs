@@ -500,7 +500,7 @@ fn read(
             let seen: Vec<String> = pairs
                 .iter()
                 .map(|to| {
-                    let state = match node.transports.get(&to.transport) {
+                    let state = match node.runtime.transports.get(&to.transport) {
                         Some(TransportHandle::Loopback(t)) => format!(
                             "closes asked {}",
                             t.closed().iter().filter(|a| **a == to.addr).count()
@@ -531,8 +531,8 @@ fn read(
                 .map(|t| {
                     (
                         t.as_u32(),
-                        node.supervisor.nostr_rendezvous.is_bootstrap_transport(&t),
-                        node.transports.contains_key(&t),
+                        node.runtime.transports.adopted().contains(&t),
+                        node.runtime.transports.contains_key(&t),
                     )
                 })
                 .collect();
@@ -756,7 +756,7 @@ fn sockets(_held: Option<&ActivePeer>) -> Reading {
 async fn ble_mark(node: &Node, pairs: &[PathRef]) -> Reading {
     let mut marks = Vec::new();
     for to in pairs {
-        if let Some(TransportHandle::Ble(t)) = node.transports.get(&to.transport)
+        if let Some(TransportHandle::Ble(t)) = node.runtime.transports.get(&to.transport)
             && let Some(mark) = t.is_verified(&to.addr).await
         {
             marks.push(format!("{}: {mark}", named(to)));
@@ -932,7 +932,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             // connection the peering needs.
             if let Some(addr) = node.get_peer(peer).and_then(|p| p.current_addr().cloned())
                 && let Some(t @ TransportHandle::Loopback(_)) =
-                    node.transports.get(&spare.transport)
+                    node.runtime.transports.get(&spare.transport)
             {
                 t.close_connection(&addr).await;
             }
@@ -942,7 +942,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
                 .get_peer(peer)
                 .map(ActivePeer::npub)
                 .unwrap_or_default();
-            node.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+            node.runtime.transports.adopted_mut().insert(
                 spare.transport,
                 npub,
                 *peer,
@@ -1129,7 +1129,7 @@ async fn dirty_mark(node: &mut Node, peer: &NodeAddr) {
         return;
     };
     if let (Some(t), Some(addr)) = (p.transport_id(), p.current_addr())
-        && let Some(TransportHandle::Ble(ble)) = node.transports.get(&t)
+        && let Some(TransportHandle::Ble(ble)) = node.runtime.transports.get(&t)
     {
         ble.clear_verified(addr, peer, false).await;
     }
@@ -1513,7 +1513,7 @@ type BleOf = crate::transport::ble::BleTransport<crate::transport::ble::io::Mock
 /// The BLE transport of `tn`'s first transport.
 #[cfg(ble_available)]
 fn ble_of(tn: &TestNode) -> &BleOf {
-    match tn.node.transports.get(&tn.transport_id) {
+    match tn.node.runtime.transports.get(&tn.transport_id) {
         Some(TransportHandle::Ble(t)) => t,
         _ => panic!("precondition: the node's first transport is BLE"),
     }
@@ -1623,6 +1623,7 @@ pub(super) async fn ble_paths() -> BlePaths {
         let lo = LoopbackTransport::new(t2, addr, LOOPBACK_REGISTRY.clone());
         nodes[i]
             .node
+            .runtime
             .transports
             .insert(t2, TransportHandle::Loopback(lo));
     }

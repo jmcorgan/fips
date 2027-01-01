@@ -220,7 +220,7 @@ impl Node {
     /// core's close rule found no live link uses.
     pub(in crate::node) async fn close_each(&mut self, closes: Vec<Pair>) {
         for pair in closes {
-            if let Some(transport) = self.transports.get(&pair.transport) {
+            if let Some(transport) = self.runtime.transports.get(&pair.transport) {
                 transport.close_connection(&pair.addr).await;
             }
         }

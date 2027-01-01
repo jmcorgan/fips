@@ -141,7 +141,7 @@ impl Node {
             stats,
             classifier,
         ) = {
-            let Some(transport) = self.transports.get(&transport_id) else {
+            let Some(transport) = self.runtime.transports.get(&transport_id) else {
                 return Ok(());
             };
             let udp = match transport {
@@ -188,7 +188,7 @@ impl Node {
             peer_socket_addr,
             local_addr,
         ));
-        self.supervisor.watch_socket(socket.watch());
+        self.runtime.transports.watch_socket(socket.watch());
 
         // Spawn the drain thread. It feeds `packet_tx`, counts into the
         // transport's stats and applies the transport's datagram
@@ -252,13 +252,13 @@ impl Node {
     /// only after its own bind, so the next start could not bind the same
     /// port.
     ///
-    /// Letting go of a socket does not close it at once. An encrypt worker
-    /// may still have a send queued, which holds the listen socket and the
-    /// peer's connected socket, and a connected socket's drain thread is
-    /// detached. They end by themselves once the transports and the packet
-    /// channel are gone, so this is called after those, and gives up after
-    /// [`CLOSE_WAIT`]. The peer may be gone before its socket is, so the wait
-    /// is on the supervisor's list and not on the sockets cleared here.
+    /// Letting go of a socket does not close it at once. An encrypt worker may
+    /// still have a send queued, which holds the listen socket and the peer's
+    /// connected socket, and a connected socket's drain thread is detached.
+    /// They end by themselves once the transports and the packet channel are
+    /// gone, so this is called after those, and gives up after [`CLOSE_WAIT`].
+    /// The peer may be gone before its socket is, so the wait is on the list
+    /// kept beside the transports and not on the sockets cleared here.
     #[cfg(unix)]
     pub(in crate::node) async fn close_udp_sockets(&mut self) {
         mark!(Mark::CloseUdp);
@@ -267,7 +267,7 @@ impl Node {
         for peer in self.peers.values_mut() {
             peer.release_sockets();
         }
-        let mut open = std::mem::take(&mut self.supervisor.udp_sockets);
+        let mut open = self.runtime.transports.take_sockets();
         let deadline = tokio::time::Instant::now() + CLOSE_WAIT;
         loop {
             open.retain(|socket| socket.strong_count() > 0);

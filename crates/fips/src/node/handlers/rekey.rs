@@ -544,7 +544,7 @@ impl Node {
             return;
         };
         let link_id = peer.link_id();
-        let Some(transport) = self.transports.get(&transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&transport_id) else {
             return;
         };
         match self
@@ -618,7 +618,7 @@ impl Node {
             return;
         };
         let wire = build_encrypted(&header, &ciphertext);
-        let Some(transport) = self.transports.get(&transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&transport_id) else {
             self.unsent.push(unsent);
             return;
         };

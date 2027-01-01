@@ -138,6 +138,7 @@ impl Node {
     /// selects that transport, since no other text could.
     fn resolve_transport(&self, name: &str) -> Result<TransportId, String> {
         let mut named: Vec<(u32, &str)> = self
+            .runtime
             .transports
             .iter()
             .filter(|(_, t)| t.name() == Some(name))
@@ -165,7 +166,7 @@ impl Node {
         name.parse::<u32>()
             .ok()
             .map(TransportId::new)
-            .filter(|id| self.transports.contains_key(id))
+            .filter(|id| self.runtime.transports.contains_key(id))
             .ok_or_else(|| format!("transport not found: {name}"))
     }
 
@@ -213,6 +214,7 @@ impl Node {
         }
         #[cfg(ble_available)]
         if let Some(adapter) = self
+            .runtime
             .transports
             .get(&transport)
             .and_then(|t| t.ble_adapter())
@@ -237,7 +239,7 @@ impl Node {
             let transport = pin.pin.transport;
             json!({
                 "transport_id": transport.as_u32(),
-                "transport": self.transports.get(&transport).and_then(|t| t.name()),
+                "transport": self.runtime.transports.get(&transport).and_then(|t| t.name()),
                 "addr": pin.pin.addr.as_ref().map(ToString::to_string),
                 "in_force": pin.enforced,
             })
@@ -248,9 +250,9 @@ impl Node {
     /// name, type and role as the node holds them now.
     fn path_row(&self, path: &PathView) -> PeerPathRow {
         let transport = path.to.transport;
-        let handle = self.transports.get(&transport);
+        let handle = self.runtime.transports.get(&transport);
         let facts = NodeFacts {
-            transports: &self.transports,
+            transports: &self.runtime.transports,
             denied: false,
         };
         PeerPathRow {

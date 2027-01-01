@@ -109,6 +109,7 @@ async fn api_disconnect_over_ble_delivers_the_disconnect_before_closing() {
     assert_eq!(
         nodes[0]
             .node
+            .runtime
             .transports
             .get(&tid)
             .unwrap()

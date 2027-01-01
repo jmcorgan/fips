@@ -267,7 +267,7 @@ pub(super) fn install_connected_udp(
     transport_id: fips_core::transport::TransportId,
 ) {
     let (socket, drain) = connected_pair(transport_id);
-    node.supervisor.watch_socket(socket.watch());
+    node.runtime.transports.watch_socket(socket.watch());
     node.get_peer_mut(addr)
         .expect("peer present")
         .set_connected_udp(socket, drain);

@@ -1017,7 +1017,7 @@ async fn next_packet(tn: &mut TestNode) -> ReceivedPacket {
 /// is pooled there.
 #[cfg(ble_available)]
 async fn verified(tn: &TestNode, addr: &TransportAddr) -> Option<bool> {
-    match tn.node.transports.get(&tn.transport_id) {
+    match tn.node.runtime.transports.get(&tn.transport_id) {
         Some(crate::transport::TransportHandle::Ble(t)) => t.is_verified(addr).await,
         _ => panic!("precondition: the node's first transport is BLE"),
     }

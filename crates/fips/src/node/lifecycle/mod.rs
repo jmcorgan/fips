@@ -690,13 +690,14 @@ impl Node {
         remote_addr: SocketAddr,
         instance: Option<&str>,
     ) -> Option<(TransportId, SocketAddr)> {
-        self.transports
+        self.runtime
+            .transports
             .iter()
             .filter(|(id, handle)| {
                 handle.transport_type().name == "udp"
                     && instance.is_none_or(|want| handle.name() == Some(want))
                     && handle.is_operational()
-                    && !self.supervisor.nostr_rendezvous.is_bootstrap_transport(id)
+                    && !self.runtime.transports.adopted().contains(id)
             })
             .filter_map(|(id, handle)| Some((*id, handle.udp_dial_addr(remote_addr)?)))
             .min_by_key(|(id, dial)| (*dial != remote_addr, id.as_u32()))
@@ -748,6 +749,7 @@ impl Node {
         )?;
 
         let is_connection_oriented = self
+            .runtime
             .transports
             .get(&transport_id)
             .map(|t| t.transport_type().connection_oriented)
@@ -864,7 +866,7 @@ impl Node {
         remote_addr: TransportAddr,
         peer_identity: PeerIdentity,
     ) {
-        let Some(transport) = self.transports.get(&transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&transport_id) else {
             return;
         };
         match transport.connect(&remote_addr).await {
@@ -1095,7 +1097,7 @@ impl Node {
         // connection the dial resolved to has gone, the send fails at once
         // into the failure path below, after starting a background connect
         // to the dial address that the next attempt picks up.
-        if let Some(transport) = self.transports.get(&transport_id) {
+        if let Some(transport) = self.runtime.transports.get(&transport_id) {
             match self
                 .send_nowait(transport, link_id, remote_addr, &wire_msg1)
                 .await
@@ -1158,7 +1160,7 @@ impl Node {
         // dataplane maps are unmutated, so the core sees stable slot counts —
         // the same guarantee the old collect-then-dial had.
         let mut transport_neighbors: Vec<Candidate> = Vec::new();
-        for (transport_id, transport) in &self.transports {
+        for (transport_id, transport) in &self.runtime.transports {
             if !transport.is_operational() {
                 continue;
             }
@@ -1328,9 +1330,10 @@ impl Node {
         self.push_advert_protection();
         self.push_offer_peers();
         let peers = &self.peers;
-        self.supervisor
-            .nostr_rendezvous
-            .note_linked_bootstraps(|addr| peers.contains_key(addr));
+        self.runtime
+            .transports
+            .adopted_mut()
+            .note_linked(|addr| peers.contains_key(addr));
 
         if let Err(err) = self.refresh_overlay_advert(&bootstrap).await {
             debug!(error = %err, "Failed to refresh local Nostr overlay advert");
@@ -1890,6 +1893,7 @@ impl Node {
                 DialOrigin::MdnsAdvert
             };
             let local_addr = self
+                .runtime
                 .transports
                 .get(&candidate.transport_id)
                 .and_then(|transport| transport.local_addr());
@@ -1938,7 +1942,8 @@ impl Node {
         let mut completed = Vec::new();
 
         for (i, pending) in self.peering.pending_connects.iter().enumerate() {
-            let state = if let Some(transport) = self.transports.get(&pending.transport_id) {
+            let state = if let Some(transport) = self.runtime.transports.get(&pending.transport_id)
+            {
                 transport.connection_state(&pending.remote_addr)
             } else {
                 crate::transport::ConnectionState::Failed("transport removed".into())
@@ -2189,8 +2194,11 @@ impl Node {
             // Post-transport-loop seam: once, after all transport spawns and
             // before the first non-transport child.
             if !transports_info_emitted && !matches!(child, Child::Transport(_)) {
-                if !self.transports.is_empty() {
-                    info!(count = self.transports.len(), "Transports initialized");
+                if !self.runtime.transports.is_empty() {
+                    info!(
+                        count = self.runtime.transports.len(),
+                        "Transports initialized"
+                    );
                 }
                 transports_info_emitted = true;
             }
@@ -2235,7 +2243,7 @@ impl Node {
                                     fd,
                                 });
                             }
-                            self.transports.insert(id, handle);
+                            self.runtime.transports.insert(id, handle);
                             Event::SubstrateUp { child }
                         }
                         Err(e) => {
@@ -2343,12 +2351,13 @@ impl Node {
                     // binding mdns_lane gives. With no UDP up, the runtime
                     // refuses to start.
                     let mut udp: Vec<_> = self
+                        .runtime
                         .transports
                         .iter()
                         .filter(|(id, h)| {
                             h.transport_type().name == "udp"
                                 && h.is_operational()
-                                && !self.supervisor.nostr_rendezvous.is_bootstrap_transport(id)
+                                && !self.runtime.transports.adopted().contains(id)
                         })
                         .filter_map(|(id, h)| {
                             h.local_addr().map(|addr| {
@@ -2478,8 +2487,11 @@ impl Node {
         // initialized" info! when there was no non-transport child, and the
         // peer-connect when there was no Tun/Dns child (today it still runs,
         // after mDNS).
-        if !transports_info_emitted && !self.transports.is_empty() {
-            info!(count = self.transports.len(), "Transports initialized");
+        if !transports_info_emitted && !self.runtime.transports.is_empty() {
+            info!(
+                count = self.runtime.transports.len(),
+                "Transports initialized"
+            );
         }
         if !peer_connect_done {
             self.initiate_peer_connections().await;
@@ -2586,7 +2598,7 @@ impl Node {
 
         info!("Node started:");
         info!("       state: {}", self.supervisor.state);
-        info!("  transports: {}", self.transports.len());
+        info!("  transports: {}", self.runtime.transports.len());
         info!(" connections: {}", self.connection_count());
         Ok(())
     }
@@ -2701,7 +2713,7 @@ impl Node {
                 }
                 Child::Transport(id) => {
                     // Shutdown transport (they're packet producers)
-                    if let Some(mut handle) = self.transports.remove(&id) {
+                    if let Some(mut handle) = self.runtime.transports.remove(&id) {
                         let transport_type = handle.transport_type().name;
                         // A send queued on an encrypt worker holds the
                         // listen socket past the transport's stop.
@@ -2709,7 +2721,7 @@ impl Node {
                         if let crate::transport::TransportHandle::Udp(udp) = &handle
                             && let Some(socket) = udp.async_socket()
                         {
-                            self.supervisor.watch_socket(socket.watch());
+                            self.runtime.transports.watch_socket(socket.watch());
                         }
                         match ordered!(Mark::Stop(child), handle.stop().await) {
                             Ok(()) => {
@@ -2796,7 +2808,7 @@ impl Node {
     /// then on that arm owns the same translation.
     pub(in crate::node) fn drain_transport_presence(&mut self) -> Option<NodeState> {
         mark!(Mark::Presence {
-            transports: self.transports.len(),
+            transports: self.runtime.transports.len(),
         });
         let mut edges = Vec::new();
         if let Some(rx) = self.transport_presence_rx.as_mut() {
@@ -2852,7 +2864,7 @@ impl Node {
         if self.supervisor.lan_rendezvous.is_some() {
             up.push(Child::Mdns);
         }
-        for id in self.transports.keys() {
+        for id in self.runtime.transports.keys() {
             up.push(Child::Transport(*id));
         }
         if self.supervisor.ipv6tun.tun_up() {
@@ -2979,7 +2991,7 @@ impl Node {
     /// may already be degraded. This runs before transports are shut down.
     async fn send_disconnect_to_all_peers(&mut self, reason: DisconnectReason) {
         mark!(Mark::Disconnects {
-            transports: self.transports.len(),
+            transports: self.runtime.transports.len(),
         });
         // Collect node_addrs to avoid borrow conflict with send helper
         let peer_addrs: Vec<NodeAddr> = self
@@ -3633,9 +3645,9 @@ impl Node {
                 entry
                     .conn_expected_identity()
                     .is_some_and(|id| id.node_addr() == peer)
-                    && entry.conn_transport_id().is_some_and(|id| {
-                        self.supervisor.nostr_rendezvous.is_bootstrap_transport(&id)
-                    })
+                    && entry
+                        .conn_transport_id()
+                        .is_some_and(|id| self.runtime.transports.adopted().contains(&id))
             })
             .count();
         self.outbound_handshake_slots() > 0
@@ -3646,13 +3658,13 @@ impl Node {
     /// Capture the advertisable-endpoint inputs of every operational
     /// transport into a snapshot the rendezvous driver can turn into an
     /// `OverlayAdvert` without borrowing the transport table across the
-    /// STUN await. Iteration order matches `self.transports.values()`, and
+    /// STUN await. Iteration order matches `self.runtime.transports.values()`, and
     /// only transports whose type matched a configured listener are
     /// included, mirroring the original per-transport branch structure.
     fn advert_transport_snapshot(&self) -> Vec<crate::nostr::AdvertTransportSnapshot> {
         use crate::nostr::AdvertTransportSnapshot;
         let mut snapshot = Vec::new();
-        for handle in self.transports.values() {
+        for handle in self.runtime.transports.values() {
             if !handle.is_operational() {
                 continue;
             }
@@ -3979,7 +3991,7 @@ impl Node {
         };
         if peer
             .transport_id()
-            .map(|id| self.supervisor.nostr_rendezvous.is_bootstrap_transport(&id))
+            .map(|id| self.runtime.transports.adopted().contains(&id))
             .unwrap_or(false)
         {
             return false;
@@ -3987,7 +3999,7 @@ impl Node {
         let addr = self.path_addr(candidate);
         if peer
             .transport_id()
-            .is_none_or(|id| !self.transports.contains_key(&id))
+            .is_none_or(|id| !self.runtime.transports.contains_key(&id))
         {
             return addr == *current_addr;
         }
@@ -4001,7 +4013,8 @@ impl Node {
         // forever.
         let spec = candidate.spec();
         let numeric = candidate.addr.parse::<SocketAddr>().ok();
-        self.transports
+        self.runtime
+            .transports
             .iter()
             .filter(|(_, handle)| {
                 handle.transport_type().name == spec.kind
@@ -4401,11 +4414,11 @@ impl Node {
             NodeError::BootstrapHandoff("adopted UDP transport has no local address".into())
         })?;
 
-        self.transports.insert(
+        self.runtime.transports.insert(
             transport_id,
             crate::transport::TransportHandle::Udp(transport),
         );
-        self.supervisor.nostr_rendezvous.insert_bootstrap_transport(
+        self.runtime.transports.adopted_mut().insert(
             transport_id,
             traversal.peer_npub.clone(),
             peer_node_addr,
@@ -4422,9 +4435,7 @@ impl Node {
         {
             ordered!(
                 Mark::Part("record removed"),
-                self.supervisor
-                    .nostr_rendezvous
-                    .remove_bootstrap_transport(&transport_id)
+                self.runtime.transports.adopted_mut().remove(&transport_id)
             );
             // Every link's path machine discards its paths on the transport
             // before the transport goes.
@@ -4434,7 +4445,7 @@ impl Node {
             );
             if let Some(mut handle) = ordered!(
                 Mark::Part("transport removed"),
-                self.transports.remove(&transport_id)
+                self.runtime.transports.remove(&transport_id)
             ) {
                 let _ = ordered!(Mark::Part("transport stopped"), handle.stop().await);
             }

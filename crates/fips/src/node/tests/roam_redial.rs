@@ -535,7 +535,10 @@ impl Pair {
         }
         drop(registry);
         let lo = LoopbackTransport::with_mtu(tid, new.clone(), 1280, LOOPBACK_REGISTRY.clone());
-        a.node.transports.insert(tid, TransportHandle::Loopback(lo));
+        a.node
+            .runtime
+            .transports
+            .insert(tid, TransportHandle::Loopback(lo));
         a.addr = new;
         self.change = Some(self.t);
     }

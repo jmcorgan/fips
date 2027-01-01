@@ -32,6 +32,7 @@ mod peering;
 mod rate_limit;
 pub(crate) mod reject;
 mod reloadable;
+mod runtime;
 pub(crate) mod session;
 pub(crate) mod settle;
 pub(crate) use handlers::probe::ProbeJob;
@@ -223,14 +224,14 @@ impl Node {
     /// Test-only: place a transport into the node's map directly.
     ///
     /// The snapshot tests live in `crate::control` and so cannot reach the
-    /// private `transports` field, but the interface-presence block they need
+    /// private `runtime` field, but the interface-presence block they need
     /// to pin only exists on a real interface-bound transport. Mirrors
     /// `isolate_peer_acl_for_test`: a narrow hook, so the fixture stays honest
     /// rather than the snapshot being hand-authored JSON that nothing
     /// produces.
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn insert_transport_for_test(&mut self, id: TransportId, handle: TransportHandle) {
-        self.transports.insert(id, handle);
+        self.runtime.transports.insert(id, handle);
     }
 }
 
@@ -358,18 +359,6 @@ pub struct AppOwnedUdpSocket {
 
 /// Key for the link table's reverse lookup.
 type AddrKey = (TransportId, TransportAddr);
-
-/// Per-transport kernel drop tracking for congestion detection.
-///
-/// Sampled every tick (1s). The `dropping` flag indicates whether new
-/// kernel drops were observed since the previous sample.
-#[derive(Debug, Default)]
-struct TransportDropState {
-    /// Previous `recv_drops` sample (cumulative counter).
-    prev_drops: u64,
-    /// True if drops increased since the last sample.
-    dropping: bool,
-}
 
 /// State for a link waiting for transport-level connection establishment.
 ///
@@ -613,14 +602,14 @@ pub struct Node {
     /// allocated so the trigger works whenever it is fetched.
     netmon_trigger: netmon::NetmonTrigger,
 
-    // === Transports & Links ===
-    /// Active transports (owned by Node).
-    transports: HashMap<TransportId, TransportHandle>,
-    /// Per-transport kernel drop tracking for congestion detection.
-    transport_drops: HashMap<TransportId, TransportDropState>,
+    // === Links ===
     /// Active links, with the reverse lookup from (transport_id, remote_addr)
     /// to link_id.
     links: settle::LinkTable,
+
+    // === Runtime ===
+    /// The node's plumbing beside its protocol state: the transports.
+    runtime: runtime::Runtime,
 
     // === Packet Channel ===
     /// Packet receiver (for event loop).
@@ -731,8 +720,6 @@ pub struct Node {
     // === Counters ===
     /// Next link ID to allocate.
     next_link_id: u64,
-    /// Next transport ID to allocate.
-    next_transport_id: u32,
 
     // === Node Statistics ===
     /// Session, handshake, MMP and transport counters; the other families
@@ -1152,9 +1139,8 @@ impl Node {
             tree_state,
             bloom_state,
             coord_cache,
-            transports: HashMap::new(),
-            transport_drops: HashMap::new(),
             links: settle::LinkTable::default(),
+            runtime: runtime::Runtime::new(),
             packet_rx: None,
             child_exit_tx: None,
             child_exit_rx: None,
@@ -1176,7 +1162,6 @@ impl Node {
                 max_flows: config.node.native_api.max_flows,
             }),
             next_link_id: 1,
-            next_transport_id: 1,
             stats: stats::NodeStats::new(),
             metrics: std::sync::Arc::new(metrics::MetricsRegistry::new()),
             stats_history: stats_history::StatsHistory::new(),
@@ -1545,7 +1530,8 @@ impl Node {
 
     /// Find an operational transport that matches the given transport type name.
     fn find_transport_for_type(&self, transport_type: &str) -> Option<TransportId> {
-        self.transports
+        self.runtime
+            .transports
             .iter()
             .find(|(_, handle)| {
                 handle.transport_type().name == transport_type && handle.is_operational()
@@ -1574,6 +1560,7 @@ impl Node {
 
             // Find the Ethernet transport bound to this interface
             let transport_id = self
+                .runtime
                 .transports
                 .iter()
                 .find(|(_, handle)| {
@@ -1619,6 +1606,7 @@ impl Node {
             NodeError::NoTransportForType(format!("invalid BLE address '{}': {}", addr_str, e))
         })?;
         let radios: Vec<_> = self
+            .runtime
             .transports
             .iter()
             .filter_map(|(id, handle)| Some((*id, handle.ble_adapter()?, handle)))
@@ -1832,7 +1820,7 @@ impl Node {
     /// `transport_mtu`: an interface-bound transport whose interface is
     /// absent is operational but carries nothing.
     pub(crate) fn ipv6_shortfall(&self) -> Option<u16> {
-        if !self.transports.values().any(|h| h.is_bound()) {
+        if !self.runtime.transports.values().any(|h| h.is_bound()) {
             return None;
         }
         let short = crate::ipv6tun::tun::IPV6_MIN_MTU.saturating_sub(self.effective_ipv6_mtu());
@@ -1892,6 +1880,7 @@ impl Node {
         // binding a transport that could not bind was never inserted here at
         // all, so the distinction did not exist to get wrong.
         let min_operational = self
+            .runtime
             .transports
             .values()
             .filter(|h| h.is_bound())
@@ -2261,7 +2250,7 @@ impl Node {
             connection_count: self.connection_count(),
             peer_count: self.peers.len(),
             link_count: self.links.len(),
-            transport_count: self.transports.len(),
+            transport_count: self.runtime.transports.len(),
             session_count: self.sessions.len(),
             root: *tree.root(),
             is_root: tree.is_root(),
@@ -2735,7 +2724,7 @@ impl Node {
                     bound_source: None,
                     probe_bind: peer
                         .transport_id()
-                        .and_then(|id| self.transports.get(&id))
+                        .and_then(|id| self.runtime.transports.get(&id))
                         .and_then(|t| match t {
                             TransportHandle::Udp(u) => u.local_addr(),
                             _ => None,
@@ -3055,31 +3044,29 @@ impl Node {
 
     /// Number of active transports.
     pub fn transport_count(&self) -> usize {
-        self.transports.len()
+        self.runtime.transports.len()
     }
 
     // === Transport Management ===
 
     /// Allocate a new transport ID.
     pub fn allocate_transport_id(&mut self) -> TransportId {
-        let id = TransportId::new(self.next_transport_id);
-        self.next_transport_id += 1;
-        id
+        self.runtime.transports.next_id()
     }
 
     /// Get a transport by ID.
     pub fn get_transport(&self, id: &TransportId) -> Option<&TransportHandle> {
-        self.transports.get(id)
+        self.runtime.transports.get(id)
     }
 
     /// Get mutable transport by ID.
     pub fn get_transport_mut(&mut self, id: &TransportId) -> Option<&mut TransportHandle> {
-        self.transports.get_mut(id)
+        self.runtime.transports.get_mut(id)
     }
 
     /// Iterate over transport IDs.
     pub fn transport_ids(&self) -> impl Iterator<Item = &TransportId> {
-        self.transports.keys()
+        self.runtime.transports.keys()
     }
 
     /// Get the packet receiver for the event loop.
@@ -3181,7 +3168,7 @@ impl Node {
         if self.in_use(transport_id, addr, except) {
             return false;
         }
-        if let Some(transport) = self.transports.get(&transport_id) {
+        if let Some(transport) = self.runtime.transports.get(&transport_id) {
             transport.close_connection(addr).await;
         }
         true
@@ -3392,11 +3379,7 @@ impl Node {
     /// active or not, is on it. A transport some path uses is kept, so no
     /// path is ever left on a transport dropped here.
     pub(crate) fn cleanup_bootstrap_transport_if_unused(&mut self, transport_id: TransportId) {
-        if !self
-            .supervisor
-            .nostr_rendezvous
-            .is_bootstrap_transport(&transport_id)
-        {
+        if !self.runtime.transports.adopted().contains(&transport_id) {
             return;
         }
         if self.transport_in_use(transport_id) {
@@ -3408,11 +3391,9 @@ impl Node {
             "bootstrap transport has no remaining references; dropping"
         );
 
-        self.supervisor
-            .nostr_rendezvous
-            .remove_bootstrap_transport(&transport_id);
-        self.transport_drops.remove(&transport_id);
-        self.transports.remove(&transport_id);
+        self.runtime.transports.adopted_mut().remove(&transport_id);
+        self.runtime.transports.forget_drops(&transport_id);
+        self.runtime.transports.remove(&transport_id);
         self.refresh_tun_mss_ceiling();
     }
 
@@ -4844,7 +4825,7 @@ impl Node {
         #[cfg(unix)]
         {
             if let Some(workers) = self.supervisor.encrypt_workers.as_ref().cloned()
-                && let Some(transport) = self.transports.get(&transport_id)
+                && let Some(transport) = self.runtime.transports.get(&transport_id)
                 && let TransportHandle::Udp(udp) = transport
                 && let Some(socket) = udp.async_socket()
             {
@@ -5023,7 +5004,7 @@ impl Node {
         let wire_packet = build_encrypted(&header, &ciphertext);
 
         // Re-borrow peer for stats update after sending
-        let Some(transport) = self.transports.get(&transport_id) else {
+        let Some(transport) = self.runtime.transports.get(&transport_id) else {
             self.unsent.push(unsent);
             return Err(NodeError::TransportNotFound(transport_id));
         };

@@ -580,12 +580,13 @@ impl Node {
     /// The UDP transports an mDNS advert may be attributed to: operational and
     /// not carrying a NAT traversal, with their bound interfaces.
     pub(in crate::node) fn udp_lanes(&self) -> Vec<UdpLane> {
-        self.transports
+        self.runtime
+            .transports
             .iter()
             .filter(|(id, handle)| {
                 handle.transport_type().name == "udp"
                     && handle.is_operational()
-                    && !self.supervisor.nostr_rendezvous.is_bootstrap_transport(id)
+                    && !self.runtime.transports.adopted().contains(id)
             })
             .filter_map(|(id, handle)| {
                 Some(UdpLane {

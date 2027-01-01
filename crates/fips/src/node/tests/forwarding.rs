@@ -1130,7 +1130,7 @@ async fn test_forwarding_with_cache_warming_enables_routing() {
 // ============================================================================
 
 use crate::ipv6tun::inbound::mark_ce as mark_ipv6_ecn_ce;
-use crate::node::TransportDropState;
+use crate::node::runtime::TransportDropState;
 use fips_core::transport::TransportId;
 
 /// Build a minimal IPv6 header (40 bytes) with specified ECN bits.
@@ -1317,7 +1317,7 @@ async fn a_congestion_marked_datagram_to_a_native_port_is_counted() {
     );
 
     // Node 1 marks everything it forwards, as a transport that drops does.
-    nodes[1].node.transport_drops.insert(
+    nodes[1].node.runtime.transports.drops_mut().insert(
         TransportId::new(1),
         TransportDropState {
             prev_drops: 100,
@@ -1355,7 +1355,7 @@ fn test_detect_congestion_with_transport_drops() {
 
     // Simulate transport kernel drops
     let tid = TransportId::new(1);
-    node.transport_drops.insert(
+    node.runtime.transports.drops_mut().insert(
         tid,
         TransportDropState {
             prev_drops: 100,
@@ -1367,7 +1367,12 @@ fn test_detect_congestion_with_transport_drops() {
     assert!(node.detect_congestion(&fake_addr));
 
     // Clear the dropping flag — should return false again
-    node.transport_drops.get_mut(&tid).unwrap().dropping = false;
+    node.runtime
+        .transports
+        .drops_mut()
+        .get_mut(&tid)
+        .unwrap()
+        .dropping = false;
     assert!(!node.detect_congestion(&fake_addr));
 }
 
@@ -1379,7 +1384,7 @@ fn test_detect_congestion_disabled_ecn() {
 
     // Even with transport drops, disabled ECN should return false
     let tid = TransportId::new(1);
-    node.transport_drops.insert(
+    node.runtime.transports.drops_mut().insert(
         tid,
         TransportDropState {
             prev_drops: 50,
@@ -1397,7 +1402,7 @@ fn test_sample_transport_congestion() {
 
     // Insert a transport drop state with a baseline
     let tid = TransportId::new(1);
-    node.transport_drops.insert(
+    node.runtime.transports.drops_mut().insert(
         tid,
         TransportDropState {
             prev_drops: 0,
@@ -1406,9 +1411,9 @@ fn test_sample_transport_congestion() {
     );
 
     // No transports registered — sample_transport_congestion is a no-op
-    // (transport_drops entry stays unchanged)
+    // (the drop sample stays unchanged)
     node.sample_transport_congestion();
-    assert!(!node.transport_drops[&tid].dropping);
+    assert!(!node.runtime.transports.drops_mut()[&tid].dropping);
 }
 
 /// Acceptance: an inner FSP payload of 4 to 11 bytes with phase 0x0 and the

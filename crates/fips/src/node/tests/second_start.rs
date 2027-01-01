@@ -378,6 +378,7 @@ async fn a_stop_waits_for_a_send_still_holding_the_listen_socket() {
     let mut node = Node::new(fixed_port_config()).expect("precondition: the node is built");
     let _app = start_with_app(&mut node).await;
     let socket = node
+        .runtime
         .transports
         .values()
         .find_map(|transport| match transport {

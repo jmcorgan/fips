@@ -23,7 +23,9 @@ async fn node_with(config: Config, adapters: &[&str]) -> Node {
         let (tx, _rx) = packet_channel(8);
         let mut radio = BleTransport::new(id, None, base_config(), io, tx);
         radio.start_async().await.unwrap();
-        node.transports.insert(id, TransportHandle::Ble(radio));
+        node.runtime
+            .transports
+            .insert(id, TransportHandle::Ble(radio));
     }
     node
 }

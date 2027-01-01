@@ -227,7 +227,8 @@ pub(super) fn restarted_node(old: &TestNode, config: crate::config::Config) -> T
         old.addr.clone(),
         LOOPBACK_REGISTRY.clone(),
     );
-    node.transports
+    node.runtime
+        .transports
         .insert(old.transport_id, TransportHandle::Loopback(loopback));
     TestNode {
         node,
@@ -254,6 +255,7 @@ pub(super) fn set_loopback_mtu(nodes: &mut [TestNode], i: usize, mtu: u16) {
         LoopbackTransport::with_mtu(tid, nodes[i].addr.clone(), mtu, LOOPBACK_REGISTRY.clone());
     nodes[i]
         .node
+        .runtime
         .transports
         .insert(tid, TransportHandle::Loopback(transport));
 }
@@ -309,7 +311,8 @@ pub(super) async fn node_as(
 
     let loopback =
         LoopbackTransport::with_mtu(transport_id, addr.clone(), mtu, LOOPBACK_REGISTRY.clone());
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Loopback(loopback));
 
     TestNode {
@@ -409,7 +412,12 @@ pub(super) async fn dial_at(
         .node
         .plant_dial_at((transport_id, our_index.as_u32()), link_id, None);
 
-    let transport = initiator.node.transports.get(&transport_id).unwrap();
+    let transport = initiator
+        .node
+        .runtime
+        .transports
+        .get(&transport_id)
+        .unwrap();
     transport
         .send(&responder_addr, &wire_msg1)
         .await
@@ -584,6 +592,7 @@ fn drain_steps(nodes: &[TestNode]) -> bool {
     Handle::current().runtime_flavor() == RuntimeFlavor::CurrentThread
         && nodes.iter().all(|tn| {
             tn.node
+                .runtime
                 .transports
                 .values()
                 .all(|t| matches!(t, TransportHandle::Loopback(_)))
@@ -1187,7 +1196,7 @@ pub(super) fn populate_all_coord_caches(nodes: &mut [TestNode]) {
 /// Clean up transports for all test nodes.
 pub(super) async fn cleanup_nodes(nodes: &mut [TestNode]) {
     for tn in nodes.iter_mut() {
-        for (_, t) in tn.node.transports.iter_mut() {
+        for (_, t) in tn.node.runtime.transports.iter_mut() {
             t.stop().await.ok();
         }
     }

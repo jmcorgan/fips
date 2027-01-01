@@ -748,7 +748,7 @@ impl Node {
             return false;
         };
         let frame = build_encrypted(&header, &sealed);
-        let Some(transport) = self.transports.get(&tid) else {
+        let Some(transport) = self.runtime.transports.get(&tid) else {
             return false;
         };
         transport.send_existing(&addr, &frame).await.is_ok()
@@ -838,7 +838,7 @@ impl Node {
         let path_params = crate::node::handlers::path::path_params(&self.config().node);
         let workers = self.link_workers();
         let facts = NodeFacts {
-            transports: &self.transports,
+            transports: &self.runtime.transports,
             denied: false,
         };
         let Some(p) = self.peers.get_mut(&peer) else {

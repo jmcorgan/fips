@@ -22,3 +22,22 @@ have it return `DatagramClass::Discard` where `fips::is_punch_packet` is true.
 
 **Recorded in** the CHANGELOG's Unreleased section: the Library surface
 entry on `classify_datagram`.
+
+## `RendezvousDriver` no longer tracks adopted sockets
+
+**What changed.** The node keeps the record of the UDP sockets it takes over
+from NAT traversals privately now. `fips::nostr::BootstrapPeer` and
+`fips::nostr::MismatchEvidence` are gone, and so are these methods of
+`fips::nostr::RendezvousDriver`:
+
+- `is_bootstrap_transport`, `bootstrap_transport_npub` and `bootstrap_peer`;
+- `insert_bootstrap_transport` and `remove_bootstrap_transport`;
+- `mismatch_evidence`, `note_linked_bootstraps` and `unused_bootstraps`.
+
+**What to do.** Nothing replaces them. A program that hands a traversed socket
+to a node with `Node::adopt_established_traversal` needs no change. One that
+drives a `RendezvousDriver` without a `Node` keeps its own record of the
+transports it made from such sockets.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Library surface
+entry on the record of the UDP sockets taken over from NAT traversals.

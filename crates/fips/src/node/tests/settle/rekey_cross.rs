@@ -150,6 +150,7 @@ impl Rig {
             let lo =
                 LoopbackTransport::with_mtu(tid, addr.clone(), 1280, LOOPBACK_REGISTRY.clone());
             tn.node
+                .runtime
                 .transports
                 .insert(tid, TransportHandle::Loopback(lo));
             ends.push((tid, addr));
@@ -1207,6 +1208,7 @@ async fn dial_from_second_address(rig: &mut Rig) -> LinkId {
     let lo = LoopbackTransport::with_mtu(tid, addr.clone(), 1280, LOOPBACK_REGISTRY.clone());
     rig.nodes[1]
         .node
+        .runtime
         .transports
         .insert(tid, TransportHandle::Loopback(lo));
     let id = PeerIdentity::from_pubkey_full(rig.nodes[0].node.identity().pubkey_full());

@@ -5,8 +5,8 @@ use crate::node::diag;
 #[cfg(test)]
 use crate::node::order::{Arm, Lent, Mark};
 use crate::node::reject::{RejectReason, TransportReject};
+use crate::node::runtime::MismatchEvidence;
 use crate::node::{Node, NodeError};
-use crate::nostr::MismatchEvidence;
 use crate::proto::fmp::wire::{
     COMMON_PREFIX_SIZE, CommonPrefix, FMP_VERSION, PHASE_ESTABLISHED, PHASE_MSG1, PHASE_MSG2,
     expected_payload_len,
@@ -964,11 +964,13 @@ impl Node {
                 .as_str()
                 .and_then(|text| text.parse::<SocketAddr>().ok());
             let peers = &self.peers;
-            let evidence = self.supervisor.nostr_rendezvous.mismatch_evidence(
-                &packet.transport_id,
-                source,
-                |addr| peers.contains_key(addr),
-            );
+            let evidence =
+                self.runtime
+                    .transports
+                    .adopted()
+                    .evidence(&packet.transport_id, source, |addr| {
+                        peers.contains_key(addr)
+                    });
             // The sender is not authenticated, so the line is limited by one
             // node-wide budget rather than per source.
             if tracing::enabled!(tracing::Level::DEBUG)

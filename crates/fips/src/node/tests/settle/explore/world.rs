@@ -198,6 +198,7 @@ impl World {
             let lo =
                 LoopbackTransport::with_mtu(tid, addr.clone(), 1280, LOOPBACK_REGISTRY.clone());
             tn.node
+                .runtime
                 .transports
                 .insert(tid, TransportHandle::Loopback(lo));
             ends.push((tid, addr));
@@ -506,7 +507,7 @@ impl World {
         for _ in 0..100 {
             let open = self.nodes.iter().enumerate().any(|(i, tn)| {
                 i != at
-                    && tn.node.transports.values().any(|t| {
+                    && tn.node.runtime.transports.values().any(|t| {
                         matches!(
                             t.connection_state(addr),
                             crate::transport::ConnectionState::Connected
@@ -586,7 +587,7 @@ fn rerun(tn: &TestNode, config: Config) -> Node {
 
 /// Stop every transport `tn` runs, closing its listeners and connections.
 async fn stop(tn: &mut TestNode) {
-    for (_, t) in tn.node.transports.iter_mut() {
+    for (_, t) in tn.node.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }
@@ -606,6 +607,7 @@ fn rebind(tn: &mut TestNode, tid: TransportId, addr: &TransportAddr) {
         .insert(addr.clone(), (tid, tx));
     let lo = LoopbackTransport::with_mtu(tid, addr.clone(), 1280, LOOPBACK_REGISTRY.clone());
     tn.node
+        .runtime
         .transports
         .insert(tid, TransportHandle::Loopback(lo));
 }
@@ -632,7 +634,9 @@ async fn tcp_end(mut node: Node, bind: &str) -> TestNode {
             .expect("precondition: the TCP transport is bound")
             .to_string(),
     );
-    node.transports.insert(tid, TransportHandle::Tcp(transport));
+    node.runtime
+        .transports
+        .insert(tid, TransportHandle::Tcp(transport));
     TestNode {
         node,
         transport_id: tid,
@@ -680,6 +684,7 @@ async fn mixed_end(on: bool) -> (TestNode, (TransportId, TransportAddr)) {
             .to_string(),
     );
     tn.node
+        .runtime
         .transports
         .insert(tid, TransportHandle::Tcp(transport));
     (tn, (tid, addr))
@@ -750,7 +755,9 @@ mod ble {
             .lock()
             .unwrap()
             .insert(ta.to_string(), Arc::clone(transport.io()));
-        node.transports.insert(tid, TransportHandle::Ble(transport));
+        node.runtime
+            .transports
+            .insert(tid, TransportHandle::Ble(transport));
         TestNode {
             node,
             transport_id: tid,

@@ -87,7 +87,8 @@ async fn node_with_peer(addresses: Vec<PeerAddress>, auto_reconnect: bool) -> (N
         tx,
     );
     transport.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(TransportId::new(1), TransportHandle::Udp(transport));
     node.supervisor.state = NodeState::Running;
     (node, addr)
@@ -164,7 +165,7 @@ async fn dial_rounds(node: &mut Node, peer: &NodeAddr, cycles: usize) -> Vec<Rou
         node.process_pending_retries(now).await;
         legs = legs_toward(node, peer);
     }
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
     rounds
@@ -293,7 +294,7 @@ async fn failed_legs_reaped_by_the_stale_sweep_count_once_per_round() {
         "the sweep reaps both failed legs and counts the round once; \
          (legs left, retry count scheduled)"
     );
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }

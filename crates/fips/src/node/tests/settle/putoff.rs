@@ -130,6 +130,7 @@ impl Rig {
                 let (addr, _rx) = tap(other);
                 let lo = LoopbackTransport::new(other, addr, LOOPBACK_REGISTRY.clone());
                 tn.node
+                    .runtime
                     .transports
                     .insert(other, TransportHandle::Loopback(lo));
             }
@@ -315,6 +316,7 @@ impl Rig {
         for path in self.paths.iter().filter(|p| p.tid != tid) {
             let lo = LoopbackTransport::new(path.tid, path.from.clone(), LOOPBACK_REGISTRY.clone());
             node.node
+                .runtime
                 .transports
                 .insert(path.tid, TransportHandle::Loopback(lo));
         }

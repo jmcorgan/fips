@@ -78,7 +78,7 @@ async fn with_udp(node: &mut Node, mtu: u16) {
         tx,
     );
     udp.start_async().await.unwrap();
-    node.transports.insert(
+    node.runtime.transports.insert(
         fips_core::transport::TransportId::new(1),
         crate::transport::TransportHandle::Udp(udp),
     );
@@ -86,7 +86,7 @@ async fn with_udp(node: &mut Node, mtu: u16) {
 
 /// Stop every transport the test registered.
 async fn stop_transports(node: &mut Node) {
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }
@@ -446,6 +446,7 @@ async fn a_restart_applies_no_node_limit_the_previous_start_left_queued_on_its_l
     node.publish_mtu();
     node.detach_host().await;
     let udp = node
+        .runtime
         .transports
         .remove(&fips_core::transport::TransportId::new(1))
         .unwrap();
@@ -461,7 +462,8 @@ async fn a_restart_applies_no_node_limit_the_previous_start_left_queued_on_its_l
         expected,
         "the adapter holds the limit the second attach carried"
     );
-    node.transports
+    node.runtime
+        .transports
         .insert(fips_core::transport::TransportId::new(1), udp);
     stop_transports(&mut node).await;
 }
@@ -1280,9 +1282,9 @@ async fn chain_with_session(n: usize) -> Vec<TestNode> {
 /// that drops does.
 async fn congested_chain() -> Vec<TestNode> {
     let mut nodes = chain_with_session(3).await;
-    nodes[1].node.transport_drops.insert(
+    nodes[1].node.runtime.transports.drops_mut().insert(
         fips_core::transport::TransportId::new(1),
-        crate::node::TransportDropState {
+        crate::node::runtime::TransportDropState {
             prev_drops: 100,
             dropping: true,
         },

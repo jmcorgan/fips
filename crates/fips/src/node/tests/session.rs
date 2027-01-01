@@ -4881,7 +4881,8 @@ async fn node_with_link_seed(
         transport_packet_tx,
     );
     udp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     let remote = Identity::generate();
@@ -4947,7 +4948,7 @@ async fn test_expired_path_mtu_keeps_the_link_peer_seed() {
          destination with no entry at all"
     );
 
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }
@@ -4983,7 +4984,7 @@ async fn test_local_path_mtu_seed_never_expires() {
          so no amount of elapsed time may expire it"
     );
 
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }
@@ -5667,7 +5668,8 @@ async fn test_idle_session_purge_keeps_link_peer_path_mtu_seed() {
         transport_packet_tx,
     );
     udp.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(udp));
 
     // A directly connected peer, seeded from its link MTU the way FMP
@@ -5708,7 +5710,7 @@ async fn test_idle_session_purge_keeps_link_peer_path_mtu_seed() {
         "idle expiry must leave the locally derived link MTU in place"
     );
 
-    for transport in node.transports.values_mut() {
+    for transport in node.runtime.transports.values_mut() {
         transport.stop().await.ok();
     }
 }
@@ -6134,7 +6136,8 @@ pub(super) async fn make_test_node_udp(mtu: u16) -> TestNode {
         crate::transport::udp::UdpTransport::new(transport_id, None, config, packet_tx);
     transport.start_async().await.unwrap();
     let addr = TransportAddr::from_string(&transport.local_addr().unwrap().to_string());
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(transport));
     TestNode {
         node,

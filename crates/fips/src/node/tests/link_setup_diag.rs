@@ -83,7 +83,8 @@ pub(super) async fn drain(sock: &tokio::net::UdpSocket) {
 
 /// Stop the node's transport `tid`, so a send on it fails with `NotStarted`.
 pub(super) async fn stop_transport(node: &mut Node, tid: TransportId) {
-    node.transports
+    node.runtime
+        .transports
         .get_mut(&tid)
         .expect("transport registered")
         .stop()
@@ -669,7 +670,9 @@ async fn two_nodes() -> (Side, Side) {
         let mut transport = UdpTransport::new(tid, None, cfg, tx);
         transport.start_async().await.unwrap();
         let addr = TransportAddr::from_string(&transport.local_addr().unwrap().to_string());
-        node.transports.insert(tid, TransportHandle::Udp(transport));
+        node.runtime
+            .transports
+            .insert(tid, TransportHandle::Udp(transport));
         sides.push(Side { node, rx, addr });
     }
     let b = sides.pop().unwrap();
@@ -720,6 +723,7 @@ async fn dial(from: &mut Side, to: &Side) -> (Vec<u8>, SessionIndex) {
     from.node
         .plant_dial_at((tid, our_index.as_u32()), link_id, None);
     from.node
+        .runtime
         .transports
         .get(&tid)
         .unwrap()
@@ -750,7 +754,7 @@ fn held_tag(side: &Side, other: &Side) -> String {
 
 async fn stop_sides(sides: [&mut Side; 2]) {
     for side in sides {
-        for (_, t) in side.node.transports.iter_mut() {
+        for (_, t) in side.node.runtime.transports.iter_mut() {
             t.stop().await.ok();
         }
     }

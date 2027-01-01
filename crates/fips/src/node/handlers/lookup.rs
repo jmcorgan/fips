@@ -990,7 +990,7 @@ impl Node {
         transport_id: TransportId,
         addr: &TransportAddr,
     ) -> Option<u16> {
-        let transport = self.transports.get(&transport_id)?;
+        let transport = self.runtime.transports.get(&transport_id)?;
         let link_mtu = transport.link_mtu(addr);
         let oriented = transport.transport_type().connection_oriented;
         let proven = self.peers.get(peer).and_then(|p| {
@@ -1010,7 +1010,7 @@ impl Node {
         let tid = p.transport_id()?;
         match p.current_addr() {
             Some(addr) => self.effective_mtu(peer, tid, addr),
-            None => self.transports.get(&tid).map(|t| t.mtu()),
+            None => self.runtime.transports.get(&tid).map(|t| t.mtu()),
         }
     }
 

@@ -87,7 +87,8 @@ pub(super) async fn register_udp_with_peer_socket(
     let (tx, _rx) = packet_channel(64);
     let mut transport = UdpTransport::new(transport_id, None, cfg, tx);
     transport.start_async().await.unwrap();
-    node.transports
+    node.runtime
+        .transports
         .insert(transport_id, TransportHandle::Udp(transport));
     (peer_sock, peer_addr)
 }
@@ -693,9 +694,11 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
     let remote_addr_a = TransportAddr::from_string(&addr_a.to_string());
 
     node_a
+        .runtime
         .transports
         .insert(transport_id_a, TransportHandle::Udp(transport_a));
     node_b
+        .runtime
         .transports
         .insert(transport_id_b, TransportHandle::Udp(transport_b));
 
@@ -780,6 +783,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
 
     // Both put msg1 on the wire.
     node_a
+        .runtime
         .transports
         .get(&transport_id_a)
         .unwrap()
@@ -787,6 +791,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
         .await
         .unwrap();
     node_b
+        .runtime
         .transports
         .get(&transport_id_b)
         .unwrap()
@@ -852,10 +857,10 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
     assert_eq!(node_a.peer_count(), 1);
     assert_eq!(node_b.peer_count(), 1);
 
-    for (_, t) in node_a.transports.iter_mut() {
+    for (_, t) in node_a.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
-    for (_, t) in node_b.transports.iter_mut() {
+    for (_, t) in node_b.runtime.transports.iter_mut() {
         t.stop().await.ok();
     }
 }

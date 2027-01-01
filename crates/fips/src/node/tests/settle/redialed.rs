@@ -97,6 +97,7 @@ async fn lone(nodes: &mut [TestNode], d: usize, k: usize) {
     );
     nodes[d]
         .node
+        .runtime
         .transports
         .get(&tid)
         .expect("precondition: the dropper's transport is held")

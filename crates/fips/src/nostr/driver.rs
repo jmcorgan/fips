@@ -2,84 +2,23 @@
 //!
 //! [`RendezvousDriver`] consolidates the rendezvous-subsystem state that
 //! previously lived as loose fields on the `Node` struct: the engine handle,
-//! its startup timestamp, the one-shot startup-sweep latch, and the
-//! per-peer bootstrap-transport bookkeeping adopted from NAT-traversal
-//! handoffs. Keeping it in the `nostr` module gives the subsystem a single
-//! home while leaving the transport/connection-table mutations that consume
-//! this state on `Node`.
+//! its startup timestamp, the one-shot startup-sweep latch, and what was
+//! last sent to the engine. Keeping it in the `nostr` module gives the
+//! subsystem a single home while leaving the transport/connection-table
+//! mutations that consume this state on `Node`. The transports adopted from
+//! NAT-traversal handoffs are recorded with the node's transports.
 
-use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use tracing::{debug, info};
 
 use crate::config::{NostrRendezvousConfig, NostrRendezvousPolicy, PeerAddress, PeerConfig};
-use fips_core::identity::NodeAddr;
-use fips_core::transport::TransportId;
 
 use super::{BootstrapError, NostrRendezvous, OverlayEndpointAdvert, OverlayTransportKind};
 
 pub use super::machine::adverts::assemble::AdvertTransportSnapshot;
 
-/// The peer a bootstrap transport was adopted for: who it is and the address
-/// the traversal reached it at.
-#[derive(Debug, Clone)]
-pub struct BootstrapPeer {
-    /// The peer's npub (bech32).
-    pub npub: String,
-    /// The peer's node address, derived from `npub`.
-    pub node_addr: NodeAddr,
-    /// The remote address the traversal punched through to.
-    pub remote_addr: SocketAddr,
-    /// Set once a link to this peer has been seen on any transport.
-    linked: bool,
-    /// Monotonic ms ([`crate::time::mono_ms`]) when the transport was first
-    /// seen with nothing on it, `None` while something is.
-    unused_since: Option<u64>,
-}
-
-/// Whether an unknown-version datagram may set the protocol-mismatch
-/// cooldown for the peer a bootstrap transport was adopted for.
-///
-/// The datagram is unauthenticated. The evidence it can carry is only that
-/// it came from the address the traversal reached and arrived before any
-/// link to that peer existed; after a link, the peer has already completed a
-/// handshake in our version. This is not proof of origin: an off-path sender
-/// who can spoof that address and port can still set the cooldown once,
-/// before the first link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MismatchEvidence<'a> {
-    /// The transport is not an adopted bootstrap transport.
-    NotBootstrap,
-    /// The datagram did not come from the traversed address.
-    ForeignSource,
-    /// A link to the traversed peer exists or has existed.
-    AfterLink,
-    /// From the traversed address before any link: the cooldown applies to
-    /// this npub.
-    Traversed(&'a str),
-}
-
-impl MismatchEvidence<'_> {
-    /// The stable field value naming this case in a log record.
-    pub fn label(&self) -> &'static str {
-        match self {
-            MismatchEvidence::NotBootstrap => "not-bootstrap",
-            MismatchEvidence::ForeignSource => "foreign-source",
-            MismatchEvidence::AfterLink => "after-link",
-            MismatchEvidence::Traversed(_) => "traversed",
-        }
-    }
-}
-
-/// A socket address with an IPv4-mapped IPv6 address taken as IPv4, so a
-/// dual-stack socket's view of a source matches the traversal's.
-fn canonical_socket(addr: SocketAddr) -> SocketAddr {
-    SocketAddr::new(addr.ip().to_canonical(), addr.port())
-}
-
-/// Node-side rendezvous-subsystem state and bootstrap-transport bookkeeping.
+/// Node-side rendezvous-subsystem state.
 #[derive(Default)]
 pub struct RendezvousDriver {
     /// Optional Nostr/STUN overlay discovery coordinator for `udp:nat` peers.
@@ -95,15 +34,6 @@ pub struct RendezvousDriver {
     /// after the first sweep fires (under `policy: open`); thereafter
     /// only the per-tick `queue_open_discovery_retries` continues.
     startup_sweep_done: bool,
-    /// Per-peer UDP transports adopted from NAT traversal handoff.
-    bootstrap_transports: HashSet<TransportId>,
-    /// The originating peer of each adopted bootstrap transport, captured
-    /// when the node adopts its traversal. Populated alongside
-    /// `bootstrap_transports`; cleared in
-    /// `cleanup_bootstrap_transport_if_unused`. Used by the rx loop to
-    /// route fatal-protocol-mismatch observations back to the
-    /// Nostr-discovery `failure_state` for long cooldown application.
-    bootstrap_peers: HashMap<TransportId, BootstrapPeer>,
     /// The transports last handed to the engine, so the tick sends them
     /// again only when they change.
     sent_transports: Option<Vec<AdvertTransportSnapshot>>,
@@ -157,106 +87,6 @@ impl RendezvousDriver {
     /// Latch the one-shot startup sweep as done.
     pub fn set_startup_sweep_done(&mut self) {
         self.startup_sweep_done = true;
-    }
-
-    /// Whether `transport_id` is an adopted bootstrap transport.
-    pub fn is_bootstrap_transport(&self, transport_id: &TransportId) -> bool {
-        self.bootstrap_transports.contains(transport_id)
-    }
-
-    /// Originating peer npub for an adopted bootstrap transport, if any.
-    pub fn bootstrap_transport_npub(&self, transport_id: &TransportId) -> Option<&String> {
-        self.bootstrap_peers
-            .get(transport_id)
-            .map(|peer| &peer.npub)
-    }
-
-    /// The originating peer of an adopted bootstrap transport, if any.
-    pub fn bootstrap_peer(&self, transport_id: &TransportId) -> Option<&BootstrapPeer> {
-        self.bootstrap_peers.get(transport_id)
-    }
-
-    /// Register an adopted bootstrap transport, its originating peer and the
-    /// address the traversal reached that peer at.
-    pub fn insert_bootstrap_transport(
-        &mut self,
-        transport_id: TransportId,
-        npub: String,
-        node_addr: NodeAddr,
-        remote_addr: SocketAddr,
-    ) {
-        self.bootstrap_transports.insert(transport_id);
-        self.bootstrap_peers.insert(
-            transport_id,
-            BootstrapPeer {
-                npub,
-                node_addr,
-                remote_addr,
-                linked: false,
-                unused_since: None,
-            },
-        );
-    }
-
-    /// Judge whether an unknown-version datagram on `transport_id` from
-    /// `source` may set the protocol-mismatch cooldown. `peer_linked` says
-    /// whether a node currently has an established link.
-    pub fn mismatch_evidence(
-        &self,
-        transport_id: &TransportId,
-        source: Option<SocketAddr>,
-        peer_linked: impl Fn(&NodeAddr) -> bool,
-    ) -> MismatchEvidence<'_> {
-        let Some(peer) = self.bootstrap_peers.get(transport_id) else {
-            return MismatchEvidence::NotBootstrap;
-        };
-        if source.map(canonical_socket) != Some(canonical_socket(peer.remote_addr)) {
-            return MismatchEvidence::ForeignSource;
-        }
-        if peer.linked || peer_linked(&peer.node_addr) {
-            return MismatchEvidence::AfterLink;
-        }
-        MismatchEvidence::Traversed(&peer.npub)
-    }
-
-    /// Latch every bootstrap peer that now has an established link, so a
-    /// mismatch from its address stays refused after the link drops.
-    pub fn note_linked_bootstraps(&mut self, peer_linked: impl Fn(&NodeAddr) -> bool) {
-        for peer in self.bootstrap_peers.values_mut() {
-            if peer_linked(&peer.node_addr) {
-                peer.linked = true;
-            }
-        }
-    }
-
-    /// The adopted bootstrap transports that nothing has been on for
-    /// `limit_ms` at `now_ms`, a reading of [`crate::time::mono_ms`].
-    /// `used` says whether something is on a transport now; one it says so of
-    /// starts its time over.
-    pub fn unused_bootstraps(
-        &mut self,
-        now_ms: u64,
-        limit_ms: u64,
-        used: impl Fn(TransportId) -> bool,
-    ) -> Vec<TransportId> {
-        let mut unused = Vec::new();
-        for (id, peer) in &mut self.bootstrap_peers {
-            if used(*id) {
-                peer.unused_since = None;
-                continue;
-            }
-            let since = *peer.unused_since.get_or_insert(now_ms);
-            if now_ms.saturating_sub(since) >= limit_ms {
-                unused.push(*id);
-            }
-        }
-        unused
-    }
-
-    /// Drop an adopted bootstrap transport from both bookkeeping maps.
-    pub fn remove_bootstrap_transport(&mut self, transport_id: &TransportId) {
-        self.bootstrap_transports.remove(transport_id);
-        self.bootstrap_peers.remove(transport_id);
     }
 
     /// Convert an advertised overlay endpoint into a `PeerAddress` candidate.
