@@ -39,10 +39,15 @@ const BATCH: usize = 256;
 const UDP_PART: usize = 128;
 
 /// The cases, in the order they run.
-const CASES: [&str; 6] = [
+const CASES: [&str; 11] = [
     "send/inline",
     "send/worker",
+    "originate/inline",
     "originate/worker",
+    "native/worker",
+    "host/inline",
+    "host/worker",
+    "deliver/inline",
     "recv/inline",
     "recv/worker",
     "forward",
@@ -489,11 +494,135 @@ async fn forward(meter: &Meter, size: usize, batches: usize) -> Vec<Cost> {
     costs
 }
 
+/// Which door a session's data comes in by.
+#[derive(Clone, Copy)]
+enum Door {
+    /// The send itself, as the node's own code calls it.
+    Session,
+    /// A native application's datagram.
+    Native,
+    /// The IPv6 adapter's datagram.
+    Host,
+}
+
+/// Loopback nodes with a session from nodes[0] to nodes[1] and no workers.
+async fn session_pair() -> Vec<TestNode> {
+    let mut nodes = inline_pair().await;
+    populate_all_coord_caches(&mut nodes);
+    establish_pair_session(&mut nodes).await;
+    drain_all_packets(&mut nodes, false).await;
+    nodes
+}
+
+/// Send session data that came in by `door`, sealed on the loop or, with
+/// `worker`, by an encrypt worker, which must have taken every frame. Each
+/// door's datagrams are made before the marks, since who sends one hands it
+/// over.
+async fn originate(
+    meter: &Meter,
+    size: usize,
+    batches: usize,
+    door: Door,
+    worker: bool,
+) -> Vec<Cost> {
+    let mut nodes = if worker {
+        encrypt_pair().await
+    } else {
+        session_pair().await
+    };
+    let to = *nodes[1].node.node_addr();
+    let key = nodes[1].node.identity().pubkey();
+    let peer = crate::ipv6tun::link::PeerKey::from_xonly(&key);
+    let flow = crate::native::registry::FlowKey {
+        peer: to,
+        remote: 7,
+        local: 9,
+    };
+    let message = message(size);
+    let part = if worker { UDP_PART } else { BATCH };
+    let mut costs = Vec::with_capacity(batches);
+    for _ in 0..batches {
+        let mut cost = Cost::default();
+        let before = nodes[0].node.frames_to_encrypt();
+        for _ in 0..BATCH / part {
+            let datagrams = vec![message.clone(); part];
+            let mark = meter.begin();
+            for payload in datagrams {
+                let node = &mut nodes[0].node;
+                match door {
+                    Door::Session => {
+                        let sent = node.send_session_data(&to, 0, 0, &payload).await;
+                        sent.expect("send session data");
+                    }
+                    Door::Native => node.handle_native_outbound(flow, key, payload).await,
+                    Door::Host => {
+                        let datagram = crate::ipv6tun::link::Datagram { peer, payload };
+                        node.handle_datagram(datagram).await;
+                    }
+                }
+            }
+            meter.end(mark, &mut cost);
+            let taken = if worker {
+                take_arrivals(&mut nodes[1]).await
+            } else {
+                take_queued(&mut nodes[1])
+            };
+            assert_eq!(taken, part, "frames delivered");
+        }
+        assert_eq!(
+            nodes[0].node.frames_to_encrypt() - before,
+            if worker { BATCH as u64 } else { 0 },
+            "frames the encrypt worker took"
+        );
+        costs.push(cost);
+    }
+    costs
+}
+
+/// Receive session data addressed to this node: the receive of
+/// `recv/inline`, then the session's open, its accounting and its delivery
+/// to the IPv6 adapter's port.
+async fn deliver_inline(meter: &Meter, size: usize, batches: usize) -> Vec<Cost> {
+    use crate::proto::fsp::wire::FSP_PORT_IPV6_SHIM;
+    let mut nodes = session_pair().await;
+    let to = *nodes[1].node.node_addr();
+    let from = *nodes[0].node.node_addr();
+    let message = message(size);
+    let received = |nodes: &[TestNode]| {
+        let entry = nodes[1].node.get_session(&from).expect("the session");
+        entry.traffic_counters().1
+    };
+    let port = FSP_PORT_IPV6_SHIM;
+    let mut costs = Vec::with_capacity(batches);
+    for _ in 0..batches {
+        let mut batch = Vec::with_capacity(BATCH);
+        for _ in 0..BATCH {
+            let sent = nodes[0].node.send_session_data(&to, port, port, &message);
+            sent.await.expect("send session data");
+            batch.push(nodes[1].packet_rx.try_recv().expect("the frame sent"));
+        }
+        let before = received(&nodes);
+        let mut cost = Cost::default();
+        let mark = meter.begin();
+        for packet in batch {
+            nodes[1].node.process_packet(packet).await;
+        }
+        meter.end(mark, &mut cost);
+        assert_eq!(
+            received(&nodes) - before,
+            BATCH as u64,
+            "frames accounted to the session"
+        );
+        costs.push(cost);
+    }
+    costs
+}
+
 /// Measure `case` for frames of 64 and of 1200 bytes.
 async fn measure(case: &str) {
     let batches = number("FIPS_LINKBENCH_BATCHES", 2000);
     let measured = match case {
-        "send/worker" | "originate/worker" => batches.div_ceil(4),
+        "send/worker" | "originate/worker" | "native/worker" | "host/worker" => batches.div_ceil(4),
         _ => batches,
     };
     // A fifth more, run first and thrown away: the first frames of a session
@@ -505,7 +634,12 @@ async fn measure(case: &str) {
         let costs = match case {
             "send/inline" => send_inline(&meter, size, run).await,
             "send/worker" => send_worker(&meter, size, run, false).await,
+            "originate/inline" => originate(&meter, size, run, Door::Session, false).await,
             "originate/worker" => send_worker(&meter, size, run, true).await,
+            "native/worker" => originate(&meter, size, run, Door::Native, true).await,
+            "host/inline" => originate(&meter, size, run, Door::Host, false).await,
+            "host/worker" => originate(&meter, size, run, Door::Host, true).await,
+            "deliver/inline" => deliver_inline(&meter, size, run).await,
             "recv/inline" => recv_inline(&meter, size, run).await,
             "recv/worker" => recv_worker(&meter, size, run).await,
             "forward" => forward(&meter, size, run).await,
