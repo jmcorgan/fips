@@ -6,7 +6,7 @@ use crate::node::session::effect::{
     Ask, Frame, Message, RekeyNote, Sent, SessionEffect, SessionNote, SessionStep, SessionView,
     Unmade, WarmupFor, What,
 };
-use crate::node::session::{PromptFrame, SealFailure, SealedFrame, SessionEntry, SessionInstant};
+use crate::node::session::{PromptFrame, SealFailure, SealedFrame, SessionInstant};
 use crate::proto::fsp::wire::{FSP_FLAG_CP, FSP_HEADER_SIZE};
 use crate::proto::fsp::{SessionAck, SessionMessageType, SessionMsg3, SessionSetup};
 use crate::proto::stp::{TreeCoordinate, coords_wire_size, encode_coords};
@@ -106,6 +106,7 @@ impl Sessions {
                 dest,
                 what: What::Prompt,
                 frame: Some(frame),
+                wire: 0,
             },
         })
     }
@@ -115,14 +116,9 @@ impl Sessions {
     #[must_use]
     pub(super) fn sent(&mut self, sent: Sent, verdict: Verdict) -> Vec<SessionEffect> {
         if verdict == Verdict::Accepted
-            && let Some(frame) = sent.frame.filter(|frame| frame.measured)
-            && let Some(mmp) = self
-                .table
-                .get_mut(&sent.dest)
-                .and_then(SessionEntry::mmp_mut)
+            && let Some(entry) = self.table.get_mut(&sent.dest)
         {
-            mmp.sender
-                .record_sent(frame.counter, frame.timestamp, frame.len);
+            entry.left(sent.frame.as_ref(), sent.wire);
         }
         match sent.what {
             What::Report(of) => self.report_sent(sent.dest, of, verdict),
@@ -201,6 +197,7 @@ fn handshake(
         dest,
         what: What::Handshake { kind, first },
         frame: None,
+        wire: 0,
     };
     Ok(Message { payload, sent })
 }
@@ -218,25 +215,20 @@ fn sealed(
         dest,
         what,
         frame: None,
+        wire: 0,
     };
     let frame = match frame {
         Ok(frame) => frame,
         Err(why) => return Err(Unmade::Unsealed(sent, why)),
     };
-    sent.frame = Some(Frame {
-        tag: frame.tag,
-        counter: frame.counter,
-        timestamp: frame.timestamp,
-        len: frame.ciphertext.len(),
-        measured: true,
-    });
+    sent.frame = Some(frame.counted());
     let payload = payload(&frame.header, coords, &frame.ciphertext);
     Ok(Message { payload, sent })
 }
 
 /// A sealed message as its datagram carries it: the header, the places in the
 /// tree if it has them, and what was sealed.
-fn payload(
+pub(super) fn payload(
     header: &[u8; FSP_HEADER_SIZE],
     coords: Option<(&TreeCoordinate, &TreeCoordinate)>,
     ciphertext: &[u8],

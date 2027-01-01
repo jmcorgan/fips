@@ -256,7 +256,7 @@ it holds the node to. In outline:
   the hold; an ignored test run by hand in a release build, whose module doc
   gives the command and the environment variables). The node calls its
   `added_clones` in `send_frame`, `process_packet` and
-  `try_send_session_data_pipelined`, in test builds only, so a run can add
+  `send_by_worker`, in test builds only, so a run can add
   clones to each frame and show what the measurement notices. It calls the
   node's methods and names no field of `Node`, so that one copy of the file
   can measure two builds whose fields differ.

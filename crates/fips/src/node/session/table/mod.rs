@@ -6,16 +6,17 @@
 
 mod event;
 mod handshake;
+mod packets;
 mod reports;
 mod send;
 mod signals;
 
 pub(in crate::node) use event::SessionEvent;
+pub(in crate::node) use packets::{Arrival, Booked, Opened, Unreadable};
 pub(in crate::node) use reports::{Notified, Unheard};
 pub(in crate::node) use signals::{Estimate, Exceeded};
 
 use super::{MAX_CANDIDATES, SessionEntry, SessionInstant};
-use crate::identity::OsEntropy;
 use crate::node::rate_limit::SessionSetupRateLimiter;
 use crate::node::reject::SessionReject;
 use crate::node::stats::SessionStats;
@@ -23,8 +24,7 @@ use crate::proto::mmp::MmpSessionState;
 use crate::proto::routing::RoutingErrorRateLimiter;
 use fips_core::identity::{NodeAddr, NodePrefix};
 use fips_core::node::rate_limit::Msg1Class;
-use fips_core::proto::fsp::rekey::FspProfile;
-use fips_core::proto::rekey::{EpochTag, Framed, NodeKeys};
+use fips_core::proto::rekey::EpochTag;
 use fips_core::time::Instant;
 use fips_core::utils::verdict::Cause;
 use secp256k1::XOnlyPublicKey;
@@ -313,27 +313,6 @@ impl Sessions {
         Err(Refused::HalfOpenFull { half_open, share })
     }
 
-    // === Their frames ===
-
-    /// Have the session to `src` open `frame` where it lies, see
-    /// [`SessionEntry::step_frame`]. `None` if there is no session.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::node) fn open_frame(
-        &mut self,
-        src: &NodeAddr,
-        frame: &mut [u8],
-        body: usize,
-        counter: u64,
-        k: bool,
-        now: SessionInstant,
-        local: &NodeKeys,
-    ) -> Option<Framed<FspProfile<OsEntropy>>> {
-        // The entry is stepped where it is in the table: it is large, and
-        // moving it out and back would copy it twice.
-        let entry = self.table.get_mut(src)?;
-        Some(entry.step_frame(frame, body, counter, k, now, local, &mut self.open_buf))
-    }
-
     // === What happened outside them ===
 
     /// The next hop to `dest` carries frames of up to `mtu`: the session's own
@@ -393,22 +372,19 @@ impl Sessions {
     }
 }
 
-/// What the session handlers still do to an entry in place.
+/// The map's own ways in, for a test that plants or reads what no event gives.
+#[cfg(test)]
 impl Sessions {
     /// The one to `dest`, to be changed.
     pub(in crate::node) fn get_mut(&mut self, dest: &NodeAddr) -> Option<&mut SessionEntry> {
         self.table.get_mut(dest)
     }
 
-    /// The counts, for a handler that counts what it decides.
+    /// The counts, to be changed.
     pub(in crate::node) fn stats_mut(&mut self) -> &mut SessionStats {
         &mut self.stats
     }
-}
 
-/// The map's own ways in, for a test that plants or reads what no event gives.
-#[cfg(test)]
-impl Sessions {
     /// Hold `entry` as the session to `dest`, in place of one there was.
     pub(in crate::node) fn insert(&mut self, dest: NodeAddr, entry: SessionEntry) {
         self.table.insert(dest, entry);

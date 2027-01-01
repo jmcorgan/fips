@@ -19,6 +19,7 @@ use crate::proto::fsp::wire::{
 };
 use crate::proto::mmp::MmpSessionState;
 use crate::proto::stp::TreeCoordinate;
+use effect::Frame;
 use fips_core::identity::NodeAddr;
 use fips_core::noise::aead::AeadKey;
 use fips_core::noise::{MAX_MESSAGE_SIZE, NoiseError, TAG_SIZE};
@@ -38,7 +39,8 @@ use host::{millis, with_env, with_scratch};
 #[cfg(test)]
 pub(crate) use host::{session_after, session_at};
 pub(in crate::node) use table::{
-    Estimate, Exceeded, Notified, Refused, SessionEvent, Sessions, Toward, Unheard,
+    Arrival, Booked, Estimate, Exceeded, Notified, Opened, Refused, SessionEvent, Sessions, Toward,
+    Unheard, Unreadable,
 };
 
 /// The rekey machine of one session: its first handshake (this node's own
@@ -210,6 +212,33 @@ pub(crate) struct ReservedFrame {
     pub(crate) header: [u8; FSP_HEADER_SIZE],
     /// The inner header and body to seal.
     pub(crate) plaintext: Vec<u8>,
+}
+
+impl SealedFrame {
+    /// What of it is counted.
+    pub(in crate::node) fn counted(&self) -> Frame {
+        Frame {
+            tag: self.tag,
+            counter: self.counter,
+            timestamp: self.timestamp,
+            len: self.ciphertext.len(),
+            measured: true,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl ReservedFrame {
+    /// What of it is counted, as if it were sealed: the seal adds its tag.
+    pub(in crate::node) fn counted(&self) -> Frame {
+        Frame {
+            tag: self.tag,
+            counter: self.counter,
+            timestamp: self.timestamp,
+            len: self.plaintext.len() + TAG_SIZE,
+            measured: true,
+        }
+    }
 }
 
 /// Most candidates one session's machine holds: setups naming its address
@@ -524,6 +553,19 @@ impl SessionEntry {
         self.max_sent_wire_len = self.max_sent_wire_len.max(wire_len);
     }
 
+    /// Count a message that left in a frame of `wire` bytes on the first link,
+    /// sealed as `frame` if it was. The size is the evidence for the reactive
+    /// path-MTU carrier: a transit re-encapsulates what it forwards, so the
+    /// frame that overflows a link further on has the size it has here.
+    pub(in crate::node) fn left(&mut self, frame: Option<&Frame>, wire: usize) {
+        self.record_sent_wire_len(wire);
+        let frame = frame.filter(|frame| frame.measured);
+        if let (Some(frame), Some(mmp)) = (frame, self.mmp_mut()) {
+            mmp.sender
+                .record_sent(frame.counter, frame.timestamp, frame.len);
+        }
+    }
+
     /// Forget what has been sent, so the next reactive report needs fresh
     /// evidence of its own.
     pub(crate) fn clear_sent_wire_len(&mut self) {
@@ -738,11 +780,11 @@ impl SessionEntry {
     ) -> Result<Option<ReservedFrame>, SealFailure> {
         let keys = self.keys_mut().ok_or(SealFailure::NotEstablished)?;
         let sealed = keys.seal(now).map_err(seal_refusal)?;
-        let Some(key) = sealed.key.key().cloned() else {
+        if sealed.key.key().is_none() {
             return Ok(None);
-        };
+        }
         let (timestamp, header, plaintext) = self.frame(&sealed, flags, msg_type, body);
-        Ok(Some(ReservedFrame {
+        Ok(sealed.key.into_key().map(|key| ReservedFrame {
             tag: sealed.tag,
             counter: sealed.counter,
             key,

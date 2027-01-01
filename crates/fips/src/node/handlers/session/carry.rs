@@ -134,7 +134,7 @@ impl Node {
     async fn send_asked(&mut self, ask: Ask) -> SessionAnswer {
         let now = Self::session_now();
         let (sessions, view, _) = self.session_parts();
-        let (sent, came) = match sessions.build(ask, now, &view) {
+        let (mut sent, came) = match sessions.build(ask, now, &view) {
             Ok(message) => {
                 let dest = message.sent.dest;
                 let unsent = message.sent.frame.map(|frame| unsent(dest, frame));
@@ -155,6 +155,7 @@ impl Node {
                 (sent, Err(error))
             }
         };
+        let came = came.map(|wire| sent.wire = wire);
         self.log_sent(&sent, &came);
         let verdict = match came {
             Ok(()) => Verdict::Accepted,
@@ -163,15 +164,16 @@ impl Node {
         SessionAnswer::Sent(sent, verdict)
     }
 
-    /// Send `payload` to `dest` in a datagram of this node's. If that fails
-    /// and it was sealed on a counter, `unsent` records that the counter was
-    /// used for a message that never left.
-    async fn originate(
+    /// Send `payload` to `dest` in a datagram of this node's, and return the
+    /// size of its frame on the first link. If that fails and it was sealed on a
+    /// counter, `unsent` records that the counter was used for a message that
+    /// never left.
+    pub(super) async fn originate(
         &mut self,
         dest: &NodeAddr,
         payload: Vec<u8>,
         unsent: Option<Unsent>,
-    ) -> Result<(), NodeError> {
+    ) -> Result<usize, NodeError> {
         let ttl = self.config().node.session.default_ttl;
         let mut datagram = SessionDatagram::new(*self.node_addr(), *dest, payload).with_ttl(ttl);
         let came = self.send_session_datagram(&mut datagram).await;
@@ -327,7 +329,7 @@ impl Node {
 
 /// What is recorded of a message to `dest`, sealed as `frame`, that never left:
 /// its counter, so that the peer's report of it is not read as loss.
-fn unsent(dest: NodeAddr, frame: Frame) -> Unsent {
+pub(super) fn unsent(dest: NodeAddr, frame: Frame) -> Unsent {
     Unsent::Session {
         dest,
         tag: frame.tag,

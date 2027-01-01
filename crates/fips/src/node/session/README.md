@@ -74,7 +74,8 @@ kept. The entry keeps no handshake or rekey state of its own.
   and receive paths use, the machine's poll, whether a poll is due
   (`wake_due`) and the prompt seal, and the query the half-open share of the
   session table is charged by (`grows`). Test builds add constructors of an
-  established, an opened and an answering session. `key()` gives the peer's
+  established, an opened and an answering session. `left` counts a message that
+  went out, by the size of its frame and by its seal. `key()` gives the peer's
   key as far as this node knows it: proven by a completion, or else the key it
   opened the session toward.
   What the machine's outputs ask for is in `table/`, and the handlers that

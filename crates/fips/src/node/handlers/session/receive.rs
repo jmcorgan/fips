@@ -5,15 +5,14 @@ use crate::ipv6tun::inbound;
 use crate::ipv6tun::lifecycle::Delivery;
 use crate::ipv6tun::link::Deliver;
 use crate::node::Node;
-use crate::node::reject::SessionReject;
-use crate::node::session::proven_key;
+use crate::node::session::{Arrival, Opened, Unreadable};
 use crate::proto::fsp::wire::{
-    FSP_FLAG_K, FSP_HEADER_SIZE, FSP_PORT_HEADER_SIZE, FSP_PORT_IPV6_SHIM, FspEncryptedHeader,
-    check_header, check_inner, check_sealed, fsp_strip_inner_header, parse_encrypted_coords,
+    FSP_HEADER_SIZE, FSP_PORT_HEADER_SIZE, FSP_PORT_IPV6_SHIM, FspEncryptedHeader, check_header,
+    check_inner, check_sealed, fsp_strip_inner_header, parse_encrypted_coords,
 };
 use crate::proto::fsp::{FspInnerFlags, SessionMessageType};
 use fips_core::identity::NodeAddr;
-use fips_core::proto::rekey::{Framed, Output, Reason};
+use fips_core::proto::rekey::Reason;
 
 impl Node {
     /// Handle an encrypted session message (phase 0x0, U flag clear).
@@ -95,109 +94,47 @@ impl Node {
             return;
         }
 
-        // Look up session entry — must be Established to decrypt
-        {
-            let entry = match self.sessions.get(src_addr) {
-                Some(e) => e,
-                None => {
-                    debug!(src = %self.peer_display_name(src_addr), "Encrypted session message for unknown session");
-                    self.sessions
-                        .stats_mut()
-                        .record_reject(SessionReject::UnknownSession);
-                    self.note_session(src_addr, link_peer, false);
-                    return;
-                }
-            };
-            // Drop encrypted data if session is not yet established.
-            // With XK, the responder must wait for msg3 before it can decrypt.
-            if !entry.is_established() {
-                debug!(
-                    src = %self.peer_display_name(src_addr),
-                    "Encrypted message but session not established (awaiting handshake completion)"
-                );
-                self.sessions
-                    .stats_mut()
-                    .record_reject(SessionReject::BadState);
-                if !node_fault!(SplitSkipsUnestablished) {
+        // Which epoch reads it, and what that changes, is decided by the
+        // session. The node's keys are lent, so a frame copies none.
+        let opened = self.sessions.open_frame(
+            src_addr,
+            &header,
+            payload,
+            ciphertext_offset,
+            Self::session_now(),
+            &self.context.keys,
+        );
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(why) => {
+                self.log_unreadable(src_addr, why);
+                if why == Unreadable::NoSession || !node_fault!(SplitSkipsUnestablished) {
                     self.note_session(src_addr, link_peer, false);
                 }
                 return;
             }
-        }
-
-        // The received K-bit is only an ordering hint for the
-        // trial-decrypt cascade — it picks which key epoch to try first.
-        // Correctness never depends on it: the epoch is the one whose key
-        // authenticates the frame.
-        let received_k_bit = header.flags & FSP_FLAG_K != 0;
-
-        let now = Self::session_now();
-        // The session's rekey machine tries every key it holds on the
-        // unmodified frame, runs the row of the epoch that authenticated it
-        // (a frame under the pending epoch is the cutover; one under the
-        // current epoch is the peer heard there; one under the previous
-        // epoch counts for nothing but itself), and writes the plaintext
-        // into the frame's own buffer for delivery. A frame under the
-        // current epoch in steady state comes back as its delivery alone,
-        // with no outputs to carry out. The node's cached keys are lent, so
-        // the frame copies no keypair.
-        let mut frame = payload.to_vec();
-        let framed = self.sessions.open_frame(
-            src_addr,
-            &mut frame,
-            ciphertext_offset,
-            header.counter,
-            received_k_bit,
-            now,
-            &self.context.keys,
-        );
-        let Some(framed) = framed else {
-            return;
         };
-        let mut delivered = None;
-        let mut unreadable = false;
-        let rest_out = match framed {
-            Framed::Delivered { range, tag } => {
-                delivered = Some((range, tag));
-                None
-            }
-            Framed::Outputs(out) => {
-                let mut rest_out = Vec::with_capacity(out.len());
-                for output in out {
-                    match output {
-                        Output::Deliver { range, tag, .. } => delivered = Some((range, tag)),
-                        Output::Reject(
-                            reason @ (Reason::FrameUnauthenticated | Reason::Replay),
-                        ) => {
-                            // A replay is a copy of a frame that was readable
-                            // once.
-                            unreadable = matches!(reason, Reason::FrameUnauthenticated);
-                            // Every held epoch refused it — a genuine drop.
-                            // The upper layer retransmits.
-                            // Named as when the entry was out of the
-                            // table during the step: without the session
-                            // table's key.
-                            debug!(
-                                src = %self.display_name(src_addr, false),
-                                counter = header.counter,
-                                ?reason,
-                                "Session AEAD decryption failed (all epochs)"
-                            );
-                        }
-                        other => rest_out.push(other),
-                    }
-                }
-                Some(rest_out)
-            }
-        };
-
-        if let Some(rest_out) = rest_out {
-            let effects = self.sessions.outputs(*src_addr, rest_out, false, None);
-            self.run_sessions(effects).await;
+        let Opened {
+            frame,
+            delivered,
+            refused,
+            effects,
+        } = opened;
+        if let Some(reason) = refused {
+            // The upper layer retransmits. The name is the one without the
+            // session's key.
+            debug!(
+                src = %self.display_name(src_addr, false),
+                counter = header.counter,
+                ?reason,
+                "Session AEAD decryption failed (all epochs)"
+            );
         }
+        self.run_sessions(effects).await;
+        // A replay is a copy of a frame that was readable once.
         if delivered.is_some() {
             self.note_session(src_addr, link_peer, true);
-        } else if unreadable {
+        } else if refused == Some(Reason::FrameUnauthenticated) {
             self.note_session(src_addr, link_peer, false);
         }
 
@@ -233,48 +170,20 @@ impl Node {
             self.write_stated(src_addr, coords);
         }
 
-        // One lookup serves the MMP bookkeeping below and, for a data
-        // message, who sent it: nothing between here and the dispatch
-        // touches the session table.
         let data = matches!(
             SessionMessageType::from_byte(msg_type),
             Some(SessionMessageType::DataPacket)
         );
-        let identity = self.sessions.get_mut(src_addr).and_then(|entry| {
-            // MMP per-message recording on RX path, for the epoch MMP
-            // measures only: a frame the peer sealed under the epoch a
-            // cutover retired carries that epoch's counter and timestamp, and
-            // recording it would count every later frame of the new epoch as
-            // reordered.
-            if let Some(mmp) = entry.epoch_mmp(tag) {
-                let now_ms = crate::time::mono_ms();
-                mmp.receiver.record_recv(
-                    header.counter,
-                    timestamp,
-                    plaintext.len(),
-                    ce_flag,
-                    now_ms,
-                );
-                // Spin bit: advance state machine for correct TX reflection.
-                // RTT samples not fed into SRTT — timestamp-echo provides
-                // accurate RTT; spin bit includes variable inter-frame delays.
-                let inner_flags = FspInnerFlags::from_byte(inner_flags_byte);
-                let _spin_rtt =
-                    mmp.spin_bit
-                        .rx_observe(inner_flags.spin_bit, header.counter, now_ms);
-            }
-
-            // Feed path_mtu from datagram envelope to MMP path MTU tracking.
-            // Done for ALL session messages, not just DataPackets, so the
-            // destination learns the path MTU even when only reports flow.
-            if let Some(mmp) = entry.mmp_mut() {
-                mmp.path_mtu.observe_incoming_mtu(path_mtu);
-            }
-
-            // Only a data message is delivered, so only its sender is read,
-            // whether or not MMP recorded the frame above.
-            data.then(|| entry.identity())
-        });
+        let arrival = Arrival {
+            counter: header.counter,
+            timestamp,
+            len: plaintext.len(),
+            ce: ce_flag,
+            spin: FspInnerFlags::from_byte(inner_flags_byte).spin_bit,
+            path_mtu,
+            now: Self::session_now(),
+        };
+        let sender = self.sessions.arrived(src_addr, tag, arrival, data);
 
         // Dispatch by msg_type
         match SessionMessageType::from_byte(msg_type) {
@@ -301,7 +210,7 @@ impl Node {
                         // the native dispatch below, only the delivery is
                         // skipped without one; this message's bookkeeping after
                         // the dispatch is still owed.
-                        if let Some(peer) = identity.and_then(proven_key) {
+                        if let Some(peer) = sender {
                             let len = service_payload.len();
                             let delivery = self.runtime.adapter.ipv6tun_mut().deliver(Deliver {
                                 peer,
@@ -353,21 +262,14 @@ impl Node {
                         // Established entry holds the key its handshake
                         // attested. Nothing has to invert the node address.
                         let payload = service_payload.to_vec();
-                        // The key was read from the entry in the lookup after
-                        // decryption. The entry was stepped where it lies in
-                        // the table above, and this arm is reached only for an
-                        // Established session, so that lookup finds one. It is
-                        // written as a lookup rather than an unwrap because a
-                        // future path that removed the entry before that lookup
-                        // would otherwise panic on a peer's datagram. Skipping
-                        // is scoped to the native dispatch alone: the idle
-                        // timer and the pending-outbound flush at the end of
-                        // this function are this message's bookkeeping and are
-                        // owed whether or not it had anywhere to go.
-                        if let Some(peer_key) = identity
-                            .and_then(proven_key)
-                            .and_then(|key| key.to_xonly().ok())
-                        {
+                        // The key was read from the entry after decryption, and
+                        // this arm is reached only for an Established session,
+                        // so there is one. Without it only the dispatch is
+                        // skipped: the idle timer and the pending-outbound
+                        // flush at the end of this function are this message's
+                        // bookkeeping and are owed whether or not it had
+                        // anywhere to go.
+                        if let Some(peer_key) = sender.and_then(|key| key.to_xonly().ok()) {
                             let outcome = self
                                 .native_deliver(*src_addr, peer_key, src_port, dst_port, payload);
                             if let crate::native::link::Outcome::Dropped(why) = outcome {
@@ -403,16 +305,27 @@ impl Node {
 
         // Only application data resets the idle timer and traffic counters —
         // MMP reports (SenderReport, ReceiverReport, PathMtuNotification) do not.
-        if msg_type == SessionMessageType::DataPacket.to_byte()
-            && let Some(entry) = self.sessions.get_mut(src_addr)
-        {
-            entry.record_recv(rest.len());
-            entry.touch(Self::session_now());
+        if data {
+            let now = Self::session_now();
+            self.sessions.took_data(src_addr, rest.len(), now);
         }
 
         // Flush any pending outbound packets (e.g., simultaneous initiation
         // where responder also had queued outbound packets)
         self.flush_pending_packets(src_addr).await;
         self.flush_pending_native(src_addr).await;
+    }
+
+    /// Log why a frame of `src` was not read.
+    fn log_unreadable(&self, src: &NodeAddr, why: Unreadable) {
+        match why {
+            Unreadable::NoSession => {
+                debug!(src = %self.peer_display_name(src), "Encrypted session message for unknown session");
+            }
+            Unreadable::NotUp => debug!(
+                src = %self.peer_display_name(src),
+                "Encrypted message but session not established (awaiting handshake completion)"
+            ),
+        }
     }
 }

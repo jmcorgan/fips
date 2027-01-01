@@ -31,7 +31,8 @@ session opens. The module is `node::handlers::session`.
   `settle_now`, `leg_stamp`), the machines' parameters and keys; and the log
   macros the other files use.
 - `receive.rs`: `handle_encrypted_session_msg`, from a frame's header through
-  its decryption to the handler of its message type.
+  its decryption to the handler of its message type. What `Sessions` asks for on
+  a frame is carried out before what the frame holds is delivered.
 - `handshake.rs`: SessionSetup, SessionAck and SessionMsg3 as they arrive, down
   to the size of their handshake message.
 - `carry.rs`: the sessions told of an event (`tell_sessions`), what they ask for
@@ -49,7 +50,10 @@ session opens. The module is `node::handlers::session`.
   once a lookup has found the route.
 - `send.rs`: application data, piggybacked coordinates and warmups, on a worker
   or in line; the shim port (256) the IPv6 adapter uses; session messages; and
-  the datagram each goes out in.
+  the datagram each goes out in. For a worker, the next hop is read first (`hop`),
+  so that one with no address costs no counter; then the session's counter and
+  the link's are taken, and each is recorded as unsent if the frame does not
+  leave.
 - `hold.rs`: the adapter's outbound packets: sent, held while their destination
   is looked up or its session opens, flushed in order, or answered, as the core's
   `TunHold` (`fips_core::node::hold::tun`) decides. A flush is on the path of

@@ -356,6 +356,8 @@ pub(in crate::node) struct Sent {
     pub(in crate::node) what: What,
     /// What it was sealed as, if it was.
     pub(in crate::node) frame: Option<Frame>,
+    /// The size of its frame on the first link, once it is sent.
+    pub(in crate::node) wire: usize,
 }
 
 /// What a message was, for the owner to go on by and for the line of one that

@@ -1,32 +1,49 @@
 //! Sending: a session's data on the worker path and in line, its messages and
 //! warmups, and the datagram each goes out in.
 
-use crate::node::session::SealFailure;
+use super::carry::unsent;
+#[cfg(unix)]
+use crate::node::encrypt_worker::{FmpSendJob, FspSealJob};
 #[cfg(unix)]
 use crate::node::session::SessionInstant;
 use crate::node::session::effect::{Ask, SessionEffect, WarmupFor};
-use crate::node::unsent::Unsent;
+use crate::node::session::{Booked, SealFailure};
 #[cfg(unix)]
-use crate::node::unsent::UnsentNote;
+use crate::node::unsent::{Unsent, UnsentNote};
 use crate::node::{Node, NodeError};
 #[cfg(unix)]
 use crate::proto::fmp::wire::{
     ESTABLISHED_HEADER_SIZE, FLAG_KEY_EPOCH, FLAG_SP, build_established_header,
 };
 use crate::proto::framing::FIPS_OVERHEAD;
-use crate::proto::fsp::SessionMessageType;
-use crate::proto::fsp::wire::{
-    FSP_FLAG_CP, FSP_HEADER_SIZE, FSP_PORT_HEADER_SIZE, FSP_PORT_IPV6_SHIM,
-};
+#[cfg(unix)]
+use crate::proto::fsp::wire::FSP_HEADER_SIZE;
+use crate::proto::fsp::wire::{FSP_PORT_HEADER_SIZE, FSP_PORT_IPV6_SHIM};
 #[cfg(unix)]
 use crate::proto::link::LinkMessageType;
 #[cfg(unix)]
 use crate::proto::link::SESSION_DATAGRAM_HEADER_SIZE;
 use crate::proto::link::SessionDatagram;
-use crate::proto::stp::{coords_wire_size, encode_coords};
+#[cfg(unix)]
+use crate::proto::stp::TreeCoordinate;
+use crate::proto::stp::coords_wire_size;
+#[cfg(unix)]
+use crate::proto::stp::encode_coords;
 #[cfg(unix)]
 use crate::transport::TransportHandle;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::transport::udp::ConnectedPeerSocket;
 use fips_core::identity::NodeAddr;
+#[cfg(unix)]
+use fips_core::noise::TAG_SIZE;
+#[cfg(unix)]
+use fips_core::proto::rekey::{Sealed, SendCopy};
+#[cfg(unix)]
+use fips_core::transport::{TransportAddr, TransportId};
+#[cfg(unix)]
+use fips_core::utils::index::SessionIndex;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::sync::Arc;
 
 /// Wire size of an encoded `SessionDatagram` of `encoded_len` bytes: the
 /// datagram is a link message, so the link layer adds the established frame's
@@ -40,20 +57,38 @@ fn link_wire_len(encoded_len: usize) -> usize {
     encoded_len + crate::proto::fmp::wire::FRAME_OVERHEAD
 }
 
-/// Inputs to `try_send_session_data_pipelined` — the FSP+FMP pipelined
-/// fast path that hands both AEAD operations to the encrypt worker
-/// in a single dispatch.
+/// A data message on its way to a worker.
 #[cfg(unix)]
-struct PipelinedSend<'a> {
-    dest_addr: &'a NodeAddr,
-    /// The size of the application's data, without the port header.
+struct Data<'a> {
+    /// Whom it goes to.
+    dest: &'a NodeAddr,
+    /// The bytes of the application's in it.
     bytes: usize,
-    now: SessionInstant,
-    fsp_flags: u8,
-    /// The DataPacket body, port header included, before the inner header.
+    /// Its body, port header included, before the inner header.
     body: &'a [u8],
-    my_coords: Option<&'a crate::proto::stp::TreeCoordinate>,
-    dest_coords: Option<&'a crate::proto::stp::TreeCoordinate>,
+    /// The coordinates of both ends, if it carries them.
+    coords: Option<&'a (TreeCoordinate, TreeCoordinate)>,
+    /// When it is sent.
+    now: SessionInstant,
+}
+
+/// The next hop of a frame that a worker seals, as read before a counter is taken
+/// on either session.
+#[cfg(unix)]
+struct Hop {
+    peer: NodeAddr,
+    /// What its link carries, or the smaller size its active path is proven to.
+    mtu: u16,
+    /// Its index for this link.
+    index: SessionIndex,
+    /// The time of the link's session, in milliseconds.
+    timestamp: u32,
+    /// The flags of the link's frame.
+    flags: u8,
+    transport: TransportId,
+    addr: TransportAddr,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    connected: Option<Arc<ConnectedPeerSocket>>,
 }
 
 impl Node {
@@ -87,157 +122,91 @@ impl Node {
         let now = Self::session_now();
         let bytes = body.len() - FSP_PORT_HEADER_SIZE;
 
-        // First borrow: read session metadata (NLL releases before coord decision)
-        let entry = self
-            .sessions
-            .get(dest_addr)
-            .ok_or_else(|| NodeError::SendFailed {
-                node_addr: *dest_addr,
-                reason: "no session".into(),
-            })?;
-        let wants_coords = entry.coords_warmup_remaining() > 0;
-        if !entry.is_established() {
-            return Err(NodeError::SendFailed {
-                node_addr: *dest_addr,
-                reason: "session not established".into(),
-            });
-        }
-
-        let msg_type = SessionMessageType::DataPacket.to_byte(); // 0x10
+        let refused = |why| seal_error(*dest_addr, why);
+        let wants_coords = self.sessions.outgoing(dest_addr).map_err(refused)?;
 
         // With no coordinates cached for the destination, send without CP
         // and leave the warmup budget unspent: our own coordinates in the
         // destination's slot would be filed under its address by every
         // receiver, and the budget is better spent on the first frames after
         // discovery refills the cache.
-        let cached_dst = if wants_coords {
+        let place = if wants_coords {
             self.cached_dest_coords(dest_addr)
         } else {
             None
         };
-        let warming = cached_dst.is_some();
-
-        // Determine whether coords fit within transport MTU.
-        // If not, send standalone CoordsWarmup before the data packet.
-        let (include_coords, my_coords, dest_coords) = if let Some(dst) = cached_dst {
-            let src = self.tree_state.my_coords().clone();
-            let coords_size = coords_wire_size(&src) + coords_wire_size(&dst);
-            let total_wire = FIPS_OVERHEAD as usize + body.len() + coords_size;
-            if total_wire <= self.transport_mtu() as usize {
-                (true, Some(src), Some(dst))
+        let mut coords = None;
+        if let Some(theirs) = place {
+            let ours = self.tree_state.my_coords().clone();
+            let size = coords_wire_size(&ours) + coords_wire_size(&theirs);
+            let total = FIPS_OVERHEAD as usize + body.len() + size;
+            if total <= self.transport_mtu() as usize {
+                coords = Some((ours, theirs));
             } else {
-                // Coords don't fit piggybacked — send standalone CoordsWarmup first
+                // They do not fit beside the data, and go ahead of it.
                 self.send_warmup(*dest_addr, WarmupFor::Data).await;
-                (false, None, None)
             }
-        } else {
-            (false, None, None)
-        };
-
-        // Decrement warmup counter if we sent coords (piggybacked or standalone)
-        if warming && let Some(entry) = self.sessions.get_mut(dest_addr) {
-            entry.set_coords_warmup_remaining(entry.coords_warmup_remaining() - 1);
+            self.sessions.spend_warmup(dest_addr);
         }
 
-        // FSP flags: CP if coords ride along. The key-epoch bit, like the
-        // timestamp and the spin bit, comes from the epoch the frame is
-        // sealed under.
-        let flags = if include_coords { FSP_FLAG_CP } else { 0 };
-
-        // ── Pipelined FSP+FMP fast path (unix + UDP) ──
-        // Both AEAD layers + the sendmmsg syscall run on the encrypt
-        // worker. The rx_loop only builds the wire buffer + reserves
-        // counters on both sessions. Falls through to the legacy
-        // sync FSP encrypt + send_session_datagram path on any
-        // prereq miss (non-UDP, no worker, no cipher, …).
+        // With encrypt workers and a next hop over UDP, a worker seals both
+        // layers and sends, and this task only takes the counters and builds
+        // the frame. Anything that way needs and does not find leaves it to
+        // the seal and send below.
         #[cfg(unix)]
         if self
-            .try_send_session_data_pipelined(PipelinedSend {
-                dest_addr,
+            .send_by_worker(Data {
+                dest: dest_addr,
                 bytes,
-                now,
-                fsp_flags: flags,
                 body: &body,
-                my_coords: my_coords.as_ref(),
-                dest_coords: dest_coords.as_ref(),
+                coords: coords.as_ref(),
+                now,
             })
             .await?
         {
             return Ok(());
         }
 
-        // Borrow session for counter + encryption (after potential standalone send)
-        let local = self.session_node_keys();
-        let entry = self
+        let keys = &self.context.keys;
+        let sealed = self
             .sessions
-            .get_mut(dest_addr)
-            .ok_or_else(|| NodeError::SendFailed {
-                node_addr: *dest_addr,
-                reason: "no session".into(),
-            })?;
-        // Seal under the current epoch, with the 12-byte FSP header built on
-        // the reserved counter as the AAD.
-        let frame = entry
-            .seal_frame(now, flags, msg_type, &body)
-            .map_err(|e| seal_error(*dest_addr, e))?;
-        entry.data_sent(now, &local);
-        let unsent = Unsent::Session {
-            dest: *dest_addr,
-            tag: frame.tag,
-            counter: frame.counter,
-        };
-
-        // Assemble: header(12) + [coords] + ciphertext
-        let mut fsp_payload = Vec::with_capacity(FSP_HEADER_SIZE + frame.ciphertext.len() + 200);
-        fsp_payload.extend_from_slice(&frame.header);
-        if let (Some(src), Some(dst)) = (&my_coords, &dest_coords) {
-            encode_coords(src, &mut fsp_payload);
-            encode_coords(dst, &mut fsp_payload);
-        }
-        fsp_payload.extend_from_slice(&frame.ciphertext);
-
-        let my_addr = *self.node_addr();
-        let mut datagram = SessionDatagram::new(my_addr, *dest_addr, fsp_payload)
-            .with_ttl(self.config().node.session.default_ttl);
-
-        self.send_session_datagram_or_record(&mut datagram, unsent)
+            .seal_data(dest_addr, coords.as_ref(), &body, now, keys);
+        let (message, frame) = sealed.map_err(refused)?;
+        let wire = self
+            .originate(dest_addr, message, Some(unsent(*dest_addr, frame)))
             .await?;
-
-        // Re-borrow after send (which borrowed &mut self)
-        if let Some(entry) = self.sessions.get_mut(dest_addr) {
-            entry.record_sent(bytes);
-            if let Some(mmp) = entry.mmp_mut() {
-                mmp.sender
-                    .record_sent(frame.counter, frame.timestamp, frame.ciphertext.len());
-            }
-            entry.touch(now);
-        }
-
+        self.sessions.sent_data(
+            dest_addr,
+            Booked {
+                frame,
+                bytes,
+                wire,
+                now,
+            },
+        );
         Ok(())
     }
 
-    /// Pipelined send: FSP+FMP AEAD + sendmsg on the encrypt worker.
+    /// Send `data` by an encrypt worker, which seals both layers and sends the
+    /// frame off this task.
     ///
     /// Returns `Ok(true)` when the worker accepted the job (caller is
-    /// done), `Ok(false)` on prereq miss (non-UDP, no worker, no
-    /// cipher) so the caller falls back to the legacy synchronous
-    /// path. `Err` on routing / state errors that prevent any send.
+    /// done), and `Ok(false)` for the caller to seal and send on this task: with
+    /// no workers, a next hop that is not reached over UDP or whose address is
+    /// not known yet, or a key that is not handed out. `Err` on routing / state
+    /// errors that prevent any send.
     ///
-    /// Wire layout built directly (no intermediate `inner_plaintext`
-    /// or `fsp_payload` Vecs):
+    /// The frame is built once, and sealed where it lies:
     /// ```text
-    ///   [16 FMP header][8 link-ts][1 SessionDatagram][1 ttl][2 mtu]
+    ///   [16 FMP header][4 link-ts][1 SessionDatagram][1 ttl][2 mtu]
     ///   [16 src_addr][16 dest_addr][12 FSP header][coords?]
     ///   [FSP plaintext]    <- worker seals here, appends FSP tag,
     ///                         then seals the full FMP plaintext and
     ///                         appends the FMP tag.
     /// ```
     #[cfg(unix)]
-    async fn try_send_session_data_pipelined(
-        &mut self,
-        send: PipelinedSend<'_>,
-    ) -> Result<bool, NodeError> {
-        let dest_addr = send.dest_addr;
+    async fn send_by_worker(&mut self, data: Data<'_>) -> Result<bool, NodeError> {
+        let dest = data.dest;
         let Some(workers) = self.runtime.pools.encrypt().cloned() else {
             return Ok(false);
         };
@@ -245,254 +214,138 @@ impl Node {
         #[cfg(test)]
         crate::node::tests::link_bench::added_clones(&self.context);
 
-        let Some(next_hop_addr) = self.find_next_hop(dest_addr).map(|peer| *peer.node_addr())
-        else {
-            return Err(NodeError::SendFailed {
-                node_addr: *dest_addr,
-                reason: "no route to destination".into(),
-            });
-        };
-
-        // Read the next hop's link MTU, or the smaller size its active path
-        // is proven to carry, for the SessionDatagram's path_mtu field. Saves a path_mtu round-
-        // trip vs the legacy path where we'd seed in
-        // send_session_datagram.
-        let path_mtu = self.next_mtu(&next_hop_addr).unwrap_or(u16::MAX);
-
-        // Extract next-hop info in one peers/sessions borrow scope.
-        let (their_index, transport_id, remote_addr, timestamp_ms, fmp_flags) = {
-            let peer = self
-                .peers
-                .get_mut(&next_hop_addr)
-                .ok_or(NodeError::PeerNotFound(next_hop_addr))?;
-            let their_index = peer.their_index().ok_or_else(|| NodeError::SendFailed {
-                node_addr: next_hop_addr,
-                reason: "no their_index".into(),
-            })?;
-            let transport_id = peer.transport_id().ok_or_else(|| NodeError::SendFailed {
-                node_addr: next_hop_addr,
-                reason: "no transport_id".into(),
-            })?;
-            let remote_addr =
-                peer.current_addr()
-                    .cloned()
-                    .ok_or_else(|| NodeError::SendFailed {
-                        node_addr: next_hop_addr,
-                        reason: "no current_addr".into(),
-                    })?;
-            let timestamp_ms = peer.session_elapsed_ms();
-            let sp_flag = peer.mmp().map(|m| m.spin_bit.tx_bit()).unwrap_or(false);
-            let mut fmp_flags = if sp_flag { FLAG_SP } else { 0 };
-            if peer.current_k_bit() {
-                fmp_flags |= FLAG_KEY_EPOCH;
-            }
-            if !peer.has_session() {
-                return Err(NodeError::SendFailed {
-                    node_addr: next_hop_addr,
-                    reason: "no noise session".into(),
-                });
-            }
-            (
-                their_index,
-                transport_id,
-                remote_addr,
-                timestamp_ms,
-                fmp_flags,
-            )
-        };
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let connected_socket = self
-            .peers
-            .get(&next_hop_addr)
-            .and_then(|peer| peer.connected_udp());
-
+        // Where it goes comes first: a next hop with no address costs no
+        // counter.
+        let hop = self.hop(dest)?;
+        let transport = self.runtime.transports.get(&hop.transport);
+        let transport = transport.ok_or(NodeError::TransportNotFound(hop.transport))?;
         // Need a UDP transport (this whole path is sendmsg-on-raw-fd).
-        let transport = self
-            .runtime
-            .transports
-            .get(&transport_id)
-            .ok_or(NodeError::TransportNotFound(transport_id))?;
         let TransportHandle::Udp(udp) = transport else {
             return Ok(false);
         };
-        let socket_addr_opt = {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            {
-                match connected_socket.as_ref() {
-                    Some(s) => Some(s.peer_addr()),
-                    None => udp.resolve_for_off_task(&remote_addr).await.ok(),
-                }
-            }
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-            {
-                udp.resolve_for_off_task(&remote_addr).await.ok()
-            }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let to = match hop.connected.as_ref() {
+            Some(socket) => Some(socket.peer_addr()),
+            None => udp.resolve_for_off_task(&hop.addr).await.ok(),
         };
-        let Some(socket_addr) = socket_addr_opt else {
-            return Ok(false);
-        };
-        let Some(socket) = udp.async_socket() else {
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let to = udp.resolve_for_off_task(&hop.addr).await.ok();
+        let (Some(to), Some(socket)) = (to, udp.async_socket()) else {
             return Ok(false);
         };
         let stats = udp.stats().clone();
 
-        // The FSP message, counter and cipher, each fixed by the current
-        // epoch — a separate session from the next-hop FMP session.
-        let local = self.session_node_keys();
-        let fsp = {
-            let entry = self
-                .sessions
-                .get_mut(dest_addr)
-                .ok_or_else(|| NodeError::SendFailed {
-                    node_addr: *dest_addr,
-                    reason: "no session".into(),
-                })?;
-            if let Some(mmp) = entry.mmp_mut() {
-                mmp.path_mtu.seed_source_mtu(path_mtu);
-            }
-            match entry.reserve_send(
-                send.now,
-                send.fsp_flags,
-                SessionMessageType::DataPacket.to_byte(),
-                send.body,
-            ) {
-                Ok(Some(reserved)) => {
-                    entry.data_sent(send.now, &local);
-                    reserved
-                }
-                Ok(None) => return Ok(false),
-                Err(SealFailure::Noise(e)) => {
-                    return Err(NodeError::SendFailed {
-                        node_addr: *dest_addr,
-                        reason: format!("session counter reservation failed: {}", e),
-                    });
-                }
-                Err(e) => return Err(seal_error(*dest_addr, e)),
-            }
+        // The session's half: message, counter and key, each fixed by its
+        // current epoch.
+        let (coords, keys) = (data.coords.is_some(), &self.context.keys);
+        let reserved = self
+            .sessions
+            .reserve(dest, coords, data.body, hop.mtu, data.now, keys);
+        let fsp = match reserved {
+            Ok(Some(fsp)) => fsp,
+            Ok(None) => return Ok(false),
+            Err(why) => return Err(reserve_error(*dest, why)),
         };
-
-        let coords_size = match (send.my_coords, send.dest_coords) {
-            (Some(src), Some(dst)) => coords_wire_size(src) + coords_wire_size(dst),
-            _ => 0,
-        };
-        // FMP inner = [link-ts u64][SessionDatagram-encoded after msg_type] + [FSP-encrypted blob]
-        // SessionDatagram-encoded includes: [0x00 type][ttl][mtu][src][dest][fsp_payload]
-        // fsp_payload = [fsp_header][coords][fsp_plaintext][16-byte FSP tag]
-        let link_plaintext_len =
-            SESSION_DATAGRAM_HEADER_SIZE + FSP_HEADER_SIZE + coords_size + fsp.plaintext.len();
-        let fmp_inner_len = 4 + link_plaintext_len + fips_core::noise::TAG_SIZE;
-
         // The session counter is used from here on: a message that does not
         // leave records it, so the destination's report does not read it as
         // path loss.
-        let fsp_unsent = Unsent::Session {
-            dest: *dest_addr,
-            tag: fsp.tag,
-            counter: fsp.counter,
+        let frame = fsp.counted();
+        let fsp_unsent = unsent(*dest, frame);
+
+        // The link's half: counter and key, fixed by its rekey machine for the
+        // session that the hop's index, K-bit and timestamp were read from.
+        let sealed = match self.seal_link(&hop.peer) {
+            Ok(sealed) => sealed,
+            Err(error) => {
+                self.runtime.unsent.push(fsp_unsent);
+                return Err(error);
+            }
+        };
+        let fmp_counter = sealed.counter;
+        let fmp_unsent = Unsent::Link {
+            peer: hop.peer,
+            tag: sealed.tag,
+            counter: fmp_counter,
+        };
+        let Some(fmp_cipher) = sealed.key.into_key() else {
+            // The send on this task takes counters of its own.
+            self.runtime.unsent.push(fsp_unsent);
+            self.runtime.unsent.push(fmp_unsent);
+            return Ok(false);
         };
 
-        // FMP counter + header (the AAD for the outer AEAD seal), with the
-        // send key, from the link's rekey machine, which fixes them for the
-        // session `their_index`, the K-bit and the timestamp were read from.
-        let (fmp_counter, fmp_cipher, fmp_unsent) = {
-            let Some(peer) = self.peers.get_mut(&next_hop_addr) else {
-                self.runtime.unsent.push(fsp_unsent);
-                return Err(NodeError::PeerNotFound(next_hop_addr));
-            };
-            let sealed = match peer.seal(crate::peer::peer_now()) {
-                Ok(sealed) => sealed,
-                Err(e) => {
-                    self.runtime.unsent.push(fsp_unsent);
-                    return Err(NodeError::SendFailed {
-                        node_addr: next_hop_addr,
-                        reason: format!(
-                            "counter reservation failed: {}",
-                            crate::node::link_seal_error(e)
-                        ),
-                    });
-                }
-            };
-            let fmp_unsent = Unsent::Link {
-                peer: next_hop_addr,
-                tag: sealed.tag,
-                counter: sealed.counter,
-            };
-            let Some(fmp_cipher) = sealed.key.key().cloned() else {
-                // The fallback reserves counters of its own.
-                self.runtime.unsent.push(fsp_unsent);
-                self.runtime.unsent.push(fmp_unsent);
-                return Ok(false);
-            };
-            (sealed.counter, fmp_cipher, fmp_unsent)
-        };
+        // FMP inner = [link-ts u32][SessionDatagram-encoded] + [FSP-encrypted blob]
+        // SessionDatagram-encoded includes: [0x00 type][ttl][mtu][src][dest][fsp_payload]
+        // fsp_payload = [fsp_header][coords][fsp_plaintext][16-byte FSP tag]
+        let coords_size = data.coords.map_or(0, |(ours, theirs)| {
+            coords_wire_size(ours) + coords_wire_size(theirs)
+        });
+        let link_plaintext_len =
+            SESSION_DATAGRAM_HEADER_SIZE + FSP_HEADER_SIZE + coords_size + fsp.plaintext.len();
+        let fmp_inner_len = 4 + link_plaintext_len + TAG_SIZE;
         let fmp_header =
-            build_established_header(their_index, fmp_counter, fmp_flags, fmp_inner_len as u16);
+            build_established_header(hop.index, fmp_counter, hop.flags, fmp_inner_len as u16);
 
         // Build the wire buffer once, in place. The two FSP/FMP tags
         // are appended by the worker after the seals — reserve their
         // capacity here so the worker doesn't have to re-grow.
-        let wire_capacity = ESTABLISHED_HEADER_SIZE + fmp_inner_len + fips_core::noise::TAG_SIZE;
-        let mut wire_buf = Vec::with_capacity(wire_capacity);
+        let wire = ESTABLISHED_HEADER_SIZE + fmp_inner_len + TAG_SIZE;
+        let mut wire_buf = Vec::with_capacity(wire);
         wire_buf.extend_from_slice(&fmp_header);
-        wire_buf.extend_from_slice(&timestamp_ms.to_le_bytes());
+        wire_buf.extend_from_slice(&hop.timestamp.to_le_bytes());
         // SessionDatagram-encoded layout (matches `SessionDatagram::encode`):
         wire_buf.push(LinkMessageType::SessionDatagram.to_byte());
         wire_buf.push(self.config().node.session.default_ttl);
-        wire_buf.extend_from_slice(&path_mtu.to_le_bytes());
+        wire_buf.extend_from_slice(&hop.mtu.to_le_bytes());
         wire_buf.extend_from_slice(self.node_addr().as_bytes());
-        wire_buf.extend_from_slice(dest_addr.as_bytes());
-        // FSP layer (worker seals on `inner_plaintext` portion):
+        wire_buf.extend_from_slice(dest.as_bytes());
+        // FSP layer (the worker seals from its plaintext on):
         let fsp_aad_offset = wire_buf.len();
         wire_buf.extend_from_slice(&fsp.header);
-        if let (Some(src), Some(dst)) = (send.my_coords, send.dest_coords) {
-            encode_coords(src, &mut wire_buf);
-            encode_coords(dst, &mut wire_buf);
+        if let Some((ours, theirs)) = data.coords {
+            encode_coords(ours, &mut wire_buf);
+            encode_coords(theirs, &mut wire_buf);
         }
         let fsp_plaintext_offset = wire_buf.len();
         wire_buf.extend_from_slice(&fsp.plaintext);
 
-        // Stats update — predict size exactly (ChaCha20-Poly1305 tag
-        // is constant 16 bytes).
-        let predicted_bytes = wire_capacity;
-        if let Some(peer) = self.peers.get_mut(&next_hop_addr) {
-            peer.link_stats_mut().record_sent(predicted_bytes);
+        // Counted as sent before the worker has it: the sizes are known
+        // (each tag is 16 bytes), and nothing says later how it went but
+        // for a counter that was used for nothing.
+        if let Some(peer) = self.peers.get_mut(&hop.peer) {
+            peer.link_stats_mut().record_sent(wire);
             if let Some(mmp) = peer.mmp_mut() {
-                mmp.sender
-                    .record_sent(fmp_counter, timestamp_ms, predicted_bytes);
+                mmp.sender.record_sent(fmp_counter, hop.timestamp, wire);
             }
         }
         self.metrics()
             .forwarding
-            .record_originated(link_plaintext_len + fips_core::noise::TAG_SIZE);
+            .record_originated(link_plaintext_len + TAG_SIZE);
+        self.sessions.sent_data(
+            dest,
+            Booked {
+                frame,
+                bytes: data.bytes,
+                wire,
+                now: data.now,
+            },
+        );
 
-        if let Some(entry) = self.sessions.get_mut(dest_addr) {
-            entry.record_sent(send.bytes);
-            entry.record_sent_wire_len(wire_capacity);
-            if let Some(mmp) = entry.mmp_mut() {
-                mmp.sender.record_sent(
-                    fsp.counter,
-                    fsp.timestamp,
-                    fsp.plaintext.len() + fips_core::noise::TAG_SIZE,
-                );
-            }
-            entry.touch(send.now);
-        }
-
-        let dispatched = workers.dispatch(crate::node::encrypt_worker::FmpSendJob {
+        let dispatched = workers.dispatch(FmpSendJob {
             cipher: fmp_cipher,
             counter: fmp_counter,
             wire_buf,
-            fsp_seal: Some(crate::node::encrypt_worker::FspSealJob {
+            fsp_seal: Some(FspSealJob {
                 cipher: fsp.key,
                 counter: fsp.counter,
                 aad_offset: fsp_aad_offset,
                 plaintext_offset: fsp_plaintext_offset,
             }),
             socket,
-            dest_addr: socket_addr,
-            transport: transport_id,
+            dest_addr: to,
+            transport: hop.transport,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            connected_socket,
+            connected_socket: hop.connected,
             stats,
             // Bulk endpoint data: drop on UDP backpressure so the
             // worker queue keeps moving instead of stranding under
@@ -506,10 +359,69 @@ impl Node {
             )),
         });
         if let Err(job) = dispatched {
-            self.send_refused_job_inline(*job, transport_id, &remote_addr, next_hop_addr)
+            self.send_refused_job_inline(*job, hop.transport, &hop.addr, hop.peer)
                 .await;
         }
         Ok(true)
+    }
+
+    /// The next hop toward `dest`, or why nothing can be sent there.
+    #[cfg(unix)]
+    fn hop(&mut self, dest: &NodeAddr) -> Result<Hop, NodeError> {
+        let refused = |node_addr: NodeAddr, reason: &str| NodeError::SendFailed {
+            node_addr,
+            reason: reason.into(),
+        };
+        let next_hop = self.find_next_hop(dest).map(|peer| *peer.node_addr());
+        let next_hop = next_hop.ok_or_else(|| refused(*dest, "no route to destination"))?;
+        // It goes in the SessionDatagram's path_mtu field.
+        let mtu = self.next_mtu(&next_hop).unwrap_or(u16::MAX);
+
+        let peer = self
+            .peers
+            .get(&next_hop)
+            .ok_or(NodeError::PeerNotFound(next_hop))?;
+        let index = peer.their_index();
+        let index = index.ok_or_else(|| refused(next_hop, "no their_index"))?;
+        let transport = peer.transport_id();
+        let transport = transport.ok_or_else(|| refused(next_hop, "no transport_id"))?;
+        let addr = peer.current_addr().cloned();
+        let addr = addr.ok_or_else(|| refused(next_hop, "no current_addr"))?;
+        let timestamp = peer.session_elapsed_ms();
+        let spin = peer.mmp().is_some_and(|m| m.spin_bit.tx_bit());
+        let mut flags = if spin { FLAG_SP } else { 0 };
+        if peer.current_k_bit() {
+            flags |= FLAG_KEY_EPOCH;
+        }
+        if !peer.has_session() {
+            return Err(refused(next_hop, "no noise session"));
+        }
+        Ok(Hop {
+            peer: next_hop,
+            mtu,
+            index,
+            timestamp,
+            flags,
+            transport,
+            addr,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            connected: peer.connected_udp(),
+        })
+    }
+
+    /// Take a counter of the link to `next_hop`, with a copy of its send key.
+    #[cfg(unix)]
+    fn seal_link(&mut self, next_hop: &NodeAddr) -> Result<Sealed<SendCopy>, NodeError> {
+        let Some(peer) = self.peers.get_mut(next_hop) else {
+            return Err(NodeError::PeerNotFound(*next_hop));
+        };
+        peer.seal(crate::peer::peer_now()).map_err(|refusal| {
+            let why = crate::node::link_seal_error(refusal);
+            NodeError::SendFailed {
+                node_addr: *next_hop,
+                reason: format!("counter reservation failed: {why}"),
+            }
+        })
     }
 
     /// Seal and send a job the encrypt worker for its next hop refused
@@ -589,29 +501,15 @@ impl Node {
         self.run_sessions(vec![SessionEffect::Send(ask)]).await;
     }
 
-    /// [`Self::send_session_datagram`] for a datagram carrying a session
-    /// message sealed on the counter `unsent` names: a send that fails
-    /// records the counter as used for a message that never left.
-    pub(in crate::node) async fn send_session_datagram_or_record(
-        &mut self,
-        datagram: &mut SessionDatagram,
-        unsent: Unsent,
-    ) -> Result<(), NodeError> {
-        let sent = self.send_session_datagram(datagram).await;
-        if sent.is_err() {
-            self.runtime.unsent.push(unsent);
-        }
-        sent
-    }
-
     /// Route and send a SessionDatagram through the mesh.
     ///
     /// Finds the next hop for the destination, seeds path_mtu from the
-    /// first-hop transport MTU, and sends as an encrypted link message.
+    /// first-hop transport MTU, and sends as an encrypted link message. Returns
+    /// the size of its frame on that first link.
     pub(in crate::node) async fn send_session_datagram(
         &mut self,
         datagram: &mut SessionDatagram,
-    ) -> Result<(), NodeError> {
+    ) -> Result<usize, NodeError> {
         let next_hop_addr = match self.find_next_hop(&datagram.dest_addr) {
             Some(peer) => *peer.node_addr(),
             None => {
@@ -630,24 +528,13 @@ impl Node {
         // Source-side: seed our PathMtuState.current_mtu from the outbound
         // transport MTU so it doesn't stay at u16::MAX until the destination
         // sends a PathMtuNotification back.
-        if let Some(entry) = self.sessions.get_mut(&datagram.dest_addr)
-            && let Some(mmp) = entry.mmp_mut()
-        {
-            mmp.path_mtu.seed_source_mtu(datagram.path_mtu);
-        }
+        self.sessions.routed(&datagram.dest_addr, datagram.path_mtu);
 
         let encoded = datagram.encode();
         self.send_encrypted_link_message(&next_hop_addr, &encoded)
             .await?;
         self.metrics().forwarding.record_originated(encoded.len());
-
-        // Evidence for the reactive path-MTU carrier. A transit hop
-        // re-encapsulates what it forwards, so the frame that overflows a
-        // downstream link is the size this frame is here.
-        if let Some(entry) = self.sessions.get_mut(&datagram.dest_addr) {
-            entry.record_sent_wire_len(link_wire_len(encoded.len()));
-        }
-        Ok(())
+        Ok(link_wire_len(encoded.len()))
     }
 
     /// Look up destination coordinates in the coordinate cache, with no
@@ -687,4 +574,17 @@ pub(super) fn seal_error(node_addr: NodeAddr, failure: SealFailure) -> NodeError
         SealFailure::Noise(e) => format!("session encrypt failed: {}", e),
     };
     NodeError::SendFailed { node_addr, reason }
+}
+
+/// The send failure a counter that the session does not give for a worker's
+/// message is reported as. The words for the keys' refusal are its own.
+#[cfg(unix)]
+fn reserve_error(node_addr: NodeAddr, failure: SealFailure) -> NodeError {
+    match failure {
+        SealFailure::Noise(e) => NodeError::SendFailed {
+            node_addr,
+            reason: format!("session counter reservation failed: {e}"),
+        },
+        failure => seal_error(node_addr, failure),
+    }
 }

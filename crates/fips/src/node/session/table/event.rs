@@ -2,10 +2,10 @@
 //!
 //! An event is what leads to effects: each comes to [`Sessions::handle`], and so
 //! does the answer to each effect. Three kinds of call are not events. The
-//! application's packets do not come here, as every packet would pay for the way
-//! through. A question that is answered at once, such as whether a signal is
-//! believed, is a method that says so. So is what ends a session from outside,
-//! since code that cannot wait does that.
+//! application's packets have calls of their own (`packets.rs`), as every packet
+//! would pay for the way through here. A question that is answered at once,
+//! such as whether a signal is believed, is a method that says so. So is what
+//! ends a session from outside, since code that cannot wait does that.
 
 use super::Sessions;
 use crate::node::session::SessionInstant;

@@ -9,6 +9,8 @@ private items. What the node does with its sessions is tested in
 - `handshake.rs`: a first handshake and a rekey between two tables, told of each
   message as the node tells them (`handle`), by what place in the tree each
   message goes, and what one counts once it is sent.
+- `packets.rs`: what a data message counts each way, which frames are read, and
+  what is measured of one from an epoch that a cutover retired.
 - `reports.rs`: which reports a tick sends and in what order, and what a tick
   whose reports fail comes to.
 - `signals.rs`: about whom a signal is believed, how often one is answered, and

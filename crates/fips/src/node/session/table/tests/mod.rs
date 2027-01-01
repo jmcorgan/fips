@@ -2,6 +2,7 @@
 //! setup meets the bounds, is tested on nodes in `node/tests/`.
 
 mod handshake;
+mod packets;
 mod reports;
 mod signals;
 

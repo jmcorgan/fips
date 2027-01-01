@@ -348,7 +348,7 @@ impl Sessions {
     /// A send that is refused is loss: the machine is never told, and its
     /// resends and deadlines bound what the loss costs.
     #[must_use]
-    pub(in crate::node) fn outputs(
+    pub(super) fn outputs(
         &mut self,
         dest: NodeAddr,
         out: SessionOutputs,
@@ -418,6 +418,9 @@ impl Sessions {
                     self.stats.record_reject(SessionReject::AddrMismatch);
                     RekeyNote::AddrMismatch
                 }
+                // A frame that no key reads, or that was read before, is dropped
+                // where it came in, with a line of its own.
+                Output::Reject(Reason::FrameUnauthenticated | Reason::Replay) => continue,
                 Output::Reject(why) => {
                     if let Some(counted) = refusal(why, opening) {
                         self.stats.record_reject(counted);

@@ -142,6 +142,7 @@ fn tick(s: &mut Sessions, came: &[(NodeAddr, bool)]) -> Vec<SessionEffect> {
             dest: *dest,
             what: What::Report(0x11),
             frame: None,
+            wire: 0,
         };
         let verdict = match good {
             true => Verdict::Accepted,
@@ -223,6 +224,7 @@ fn what_a_dropped_tick_left_is_not_counted_with_the_next_one() {
         dest: dest(1),
         what: What::Report(0x11),
         frame: None,
+        wire: 0,
     };
     assert_eq!(s.sent(sent, Verdict::Accepted), []);
     let _dropped = s.reports(NOW);
