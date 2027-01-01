@@ -1,7 +1,7 @@
 # TCP transport tests
 
-Unit tests for files in `crates/fips/src/transport/tcp/`, kept out of the source files.
-Each file here is declared from its source file one level up with
+Unit tests for files in `crates/fips/src/transport/tcp/` and its `backend/`, kept
+out of the source files. Each file here is declared from `../mod.rs` with
 `#[path = "tests/<file>.rs"]`, so it stays a child module of that file and
 can reach its private items.
 

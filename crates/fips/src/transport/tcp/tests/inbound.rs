@@ -7,6 +7,7 @@ use super::*;
 use crate::testutil::wait_until;
 use crate::transport::framing::{build_established_frame, build_msg1_frame};
 use crate::transport::packet_channel;
+use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 fn capped_config(max_inbound: usize) -> TcpConfig {

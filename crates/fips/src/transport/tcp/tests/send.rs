@@ -5,6 +5,7 @@ use super::test_common::{make_config, make_outbound_config, msg1_frame, msg2_fra
 use super::*;
 use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
+use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 #[tokio::test]

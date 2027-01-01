@@ -4,7 +4,7 @@
 use super::test_common::{make_config, make_outbound_config, msg1_frame, wait_connect_finished};
 use super::*;
 use crate::testutil::{Blackhole, wait_until};
-use crate::transport::framing::build_msg1_frame;
+use crate::transport::framing::{build_msg1_frame, read_fmp_packet};
 use crate::transport::packet_channel;
 use tokio::time::timeout;
 

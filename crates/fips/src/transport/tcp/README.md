@@ -20,7 +20,7 @@ depths set here.
 
 ## Files
 
-- `mod.rs`: `TcpTransport` and everything that runs per connection.
+- `mod.rs`: `TcpTransport`, what the node calls.
   - Lifecycle: `start_async` binds the listener when `bind_addr` is
     configured and spawns the accept loop; `stop_async` aborts it, tears
     down every pooled connection and stops writers still draining after a
@@ -31,31 +31,13 @@ depths set here.
     finished background connect produced. All of them only queue the frame
     for the connection's writer. `connect_async` and
     `connection_state_sync` run and poll a background connect.
-    `connect_to_any_addr` tries a peer's resolved addresses in resolver
-    order within one connect timeout.
-  - The accept loop (`accept_loop`): reads the accepted socket's local
-    address first (the pool key needs it), applies the inbound cap and the
-    per-source cap, configures the socket, and spawns the receive task
-    behind a readiness barrier so its cleanup cannot run before the pool
-    insert and counter increment. When the insert replaces an entry, a
-    closed connection from the same address and port whose receive loop had
-    not cleaned up yet, it stops that one's tasks, and the new connection
-    keeps its inbound slot. The count is raised under the pool lock, and only
-    when nothing was replaced. It accepts through
-    `crate::utils::accept::next`, which waits a second after an error a
-    retry would meet again.
-  - Per-connection loops: `tcp_send_loop`, the only place a TCP write is
-    awaited, and `tcp_receive_loop`, which reads whole frames up to
-    `RECV_CEILING` and delivers them to the node. Each loop logs one close
-    line through `CloseNote`, from `Drop`, because an aborted loop runs
-    nothing after its await point.
-  - Socket setup: `configure_socket` and `configure_accepted_socket` set
-    `TCP_NODELAY`, a keepalive and buffer sizes. `read_mss_mtu` reads
-    `TCP_MAXSEG` on Linux for the logs only; it bounds nothing.
   - `stuck_writer` (test only) pools a connection whose writer never
     finishes, for the conformance suite's stop rule.
   - It declares every test module in `tests/`. `mss_tests` and `again_tests`
     are Linux only and `accept_tests` is Unix only.
+- `backend/`: the socket code: the accept loop, the connect itself, the settings of
+  a socket, and the writer and the receive loop of each connection. Its README
+  describes it.
 - `pool.rs`: the pool types. `TcpConnection` holds a data queue
   (`SEND_QUEUE_DEPTH`, 64) and a path-message queue (`PATH_QUEUE_DEPTH`,
   8), the two task handles, the logged MTU, when it was established, its

@@ -6,6 +6,7 @@ use crate::testutil::wait_until;
 use crate::transport::framing::build_msg1_frame;
 use crate::transport::packet_channel;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
 async fn an_accept_loop_that_ended_by_itself_is_reported_until_the_stop() {

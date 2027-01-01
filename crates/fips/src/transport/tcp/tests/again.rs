@@ -13,6 +13,7 @@ use crate::testutil::{capture_logs_scoped, log_field, wait_until};
 use crate::transport::framing::{build_established_frame, build_msg1_frame};
 use crate::transport::{PacketRx, packet_channel};
 use socket2::{Domain, SockRef, Socket, Type};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpSocket;
 
 const LIMIT: Duration = Duration::from_secs(5);
