@@ -11,6 +11,10 @@ module of that file, sees its private items and keeps its test names.
   for the process. An unknown name panics; empty entries name nothing; every
   switch is found by its own name.
 
+- `scan.rs`: tests for `scan.rs` (`scan::tests::...`): a struct made up for
+  the test whose fields are listed passes, and one with a field no list
+  names fails.
+
 - `testutil.rs`: tests for `testutil.rs` (`testutil::tests::...`): the
   bounded runner the rekey explorer uses runs its most jobs at once and
   never more, returns their results in order, raises a job's panic once

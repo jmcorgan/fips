@@ -11,37 +11,8 @@
 //! on an exempt list, each with its reason.
 
 use crate::node::tests::survivors::{label, sources};
+use fips_core::scan::{Token, tokens};
 use std::path::Path;
-
-/// One token of a source's code: an identifier or one character of
-/// punctuation, with its line.
-type Token = (usize, String);
-
-/// The code of `source` as tokens, leaving out comments and literals as
-/// `code_text` does, so prose and strings may name what the code may not.
-fn tokens(source: &str) -> Vec<Token> {
-    let code = fips_core::proto::rekey::code_text(source);
-    let mut out = Vec::new();
-    for (n, line) in code.lines().enumerate() {
-        let mut word = String::new();
-        for c in line.chars() {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                word.push(c);
-                continue;
-            }
-            if !word.is_empty() {
-                out.push((n + 1, std::mem::take(&mut word)));
-            }
-            if !c.is_whitespace() {
-                out.push((n + 1, c.to_string()));
-            }
-        }
-        if !word.is_empty() {
-            out.push((n + 1, word));
-        }
-    }
-    out
-}
 
 /// For each token of [`tokens`]' list of `source`, whether whitespace or a
 /// line's start comes right before it, so a comparison's spaced operator

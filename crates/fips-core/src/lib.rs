@@ -79,6 +79,9 @@ pub mod identity;
 pub mod node;
 pub mod noise;
 pub mod proto;
+#[doc(hidden)]
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod scan;
 pub mod time;
 pub mod transport;
 pub mod utils;

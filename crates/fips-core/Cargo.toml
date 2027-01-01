@@ -81,8 +81,9 @@ ring = { workspace = true, optional = true }
 # Hosted builds turn it on; bare-metal builds must leave it off.
 ring = ["dep:ring"]
 # Test hooks in `proto`, `cache`, `noise` and `node`: methods and re-exports that
-# only unit tests use to set up or inspect state. This crate's tests see them
-# through `cfg(test)`; fips-mesh's tests see them because fips-mesh
+# only unit tests use to set up or inspect state, and `scan`, by which the
+# tests read source. This crate's tests see them through `cfg(test)`;
+# fips-mesh's tests see them because fips-mesh
 # enables this feature from its `[dev-dependencies]`. fips-mesh's own
 # `test-hooks` feature enables it too, for the chaos break image alone. No
 # package build may enable it.

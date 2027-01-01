@@ -1,20 +1,13 @@
 //! Crate-wide generic test helpers.
 
 use fips_core::identity::NodeAddr;
+pub(crate) use fips_core::scan::with_lf;
 
 /// Build a `NodeAddr` from a single discriminating byte in position 0.
 pub(crate) fn make_node_addr(val: u8) -> NodeAddr {
     let mut bytes = [0u8; 16];
     bytes[0] = val;
     NodeAddr::from_bytes(bytes)
-}
-
-/// `text` with each CRLF line ending made LF. `include_str!` gives a file as it
-/// is checked out, and a checkout on Windows can end its lines with CRLF; a
-/// test that finds or plants text across a line end reads its source through
-/// this, so it sees LF either way.
-pub(crate) fn with_lf(text: &str) -> String {
-    text.replace("\r\n", "\n")
 }
 
 /// Collects emitted tracing events so a test can assert on a log line.

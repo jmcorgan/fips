@@ -36,6 +36,11 @@ changing anything here.
 - `proto/`: the protocol: wire codecs and sans-IO state machines for
   every layer. The fips-mesh crate reaches it as `crate::proto`. Its own
   README describes it.
+- `scan.rs`: the reading of Rust source that both crates' tests hold code
+  by: its tokens, and a struct's fields against a list of them
+  (`assert_listed`). Each crate scans its own sources, since a packaged
+  crate has no other's beside it. Compiled for tests and under the
+  `test-hooks` feature only, and hidden from the documentation.
 - `time/`: the `Clock` and `Instant` traits, through which the host
   supplies the time. The core takes instants as arguments and never
   reads a clock. Its own README describes it.

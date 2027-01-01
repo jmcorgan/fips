@@ -13,15 +13,15 @@
 //! is a field put on the exempt list wrongly; the reason beside it is what a
 //! reader checks.
 //!
-//! The scans read the source as rustfmt leaves it: a struct's fields and an
-//! impl's methods one indent in, and a top-level item closed by a `}` alone on
-//! its line. Each source is read with its line endings made LF, so a checkout
-//! that ends lines with CRLF reads the same.
+//! `fips_core::scan` reads the source, as rustfmt leaves it. Each source is read
+//! with its line endings made LF, so a checkout that ends lines with CRLF reads
+//! the same.
 
 use std::sync::LazyLock;
 
 use crate::node::settle::table::Facet;
 use crate::testutil::with_lf;
+use fips_core::scan::{assert_listed, fields, gaps, item, member, plant, without};
 
 /// What holds a field.
 #[derive(Clone, Copy, Debug)]
@@ -354,72 +354,6 @@ static ACTIVE_SOURCE: LazyLock<String> =
 static DATA_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../../peer/data.rs")));
 
-/// The lines of the top-level item whose opening line ends with `header`, up
-/// to the `}` that closes it, or `None` if `source` has no such item.
-fn item<'a>(source: &'a str, header: &str) -> Option<Vec<&'a str>> {
-    let mut lines = source.lines();
-    lines.find(|line| !line.starts_with(' ') && line.ends_with(header))?;
-    Some(lines.take_while(|line| *line != "}").collect())
-}
-
-/// A line one indent in, past its visibility: the visibility and the rest,
-/// or `None` for a line at another depth, a comment or an attribute.
-fn member(line: &str) -> Option<(&str, &str)> {
-    let rest = line.strip_prefix("    ")?;
-    if rest.starts_with([' ', '/', '#']) {
-        return None;
-    }
-    let after = if rest.starts_with("pub(") {
-        rest.find(") ").map(|end| end + 2)
-    } else if rest.starts_with("pub ") {
-        Some(4)
-    } else {
-        Some(0)
-    }?;
-    Some((rest[..after].trim_end(), &rest[after..]))
-}
-
-/// Each field of `name`'s struct in `source`, with its visibility (empty for
-/// a private field) and its type as far as the line holds it.
-fn fields<'a>(source: &'a str, name: &str) -> Vec<(&'a str, &'a str, &'a str)> {
-    let lines = item(source, &format!("struct {name} {{"))
-        .unwrap_or_else(|| panic!("precondition: no struct {name} in the source"));
-    lines
-        .into_iter()
-        .filter_map(member)
-        .filter_map(|(vis, rest)| {
-            let (field, ty) = rest.split_once(':')?;
-            let named = !field.is_empty()
-                && field.starts_with(|c: char| c.is_ascii_lowercase())
-                && field
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-            (named && !ty.starts_with(':')).then(|| (vis, field, ty.trim().trim_end_matches(',')))
-        })
-        .collect()
-}
-
-/// What the census gets wrong for `name`'s struct: each field with no line,
-/// each line with no field, and each name with more than one line.
-fn gaps(source: &str, name: &str, census: &[(&str, Held)]) -> Vec<String> {
-    let found: Vec<&str> = fields(source, name).iter().map(|(_, f, _)| *f).collect();
-    let mut wrong = Vec::new();
-    for field in &found {
-        if !census.iter().any(|(listed, _)| listed == field) {
-            wrong.push(format!("{name}.{field} has no line"));
-        }
-    }
-    for (index, (listed, _)) in census.iter().enumerate() {
-        if !found.contains(listed) {
-            wrong.push(format!("{name}.{listed} is listed and is not a field"));
-        }
-        if census[..index].iter().any(|(earlier, _)| earlier == listed) {
-            wrong.push(format!("{name}.{listed} is listed twice"));
-        }
-    }
-    wrong
-}
-
 /// Where the facets of a struct's list differ from those of the field that
 /// holds the struct, each list given with its struct's name: each facet only
 /// one of the two names. A field that is not listed by facets holds none.
@@ -454,32 +388,6 @@ fn split(outer: (&str, List), field: &str, inner: (&str, List)) -> Vec<String> {
         }
     }
     wrong
-}
-
-/// `source` with `line` added as the first field of `name`'s struct.
-fn plant(source: &str, name: &str, line: &str) -> String {
-    let header = format!("struct {name} {{\n");
-    assert!(
-        source.contains(&header),
-        "precondition: the struct {name} to plant in"
-    );
-    source.replacen(&header, &format!("{header}{line}\n"), 1)
-}
-
-/// `source` without its line declaring `field`.
-fn without(source: &str, field: &str) -> String {
-    let lines: Vec<&str> = source.lines().collect();
-    let gone: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| member(line).is_none_or(|(_, rest)| !rest.starts_with(&format!("{field}:"))))
-        .collect();
-    assert_eq!(
-        gone.len() + 1,
-        lines.len(),
-        "precondition: one line declares {field}"
-    );
-    gone.join("\n")
 }
 
 #[test]
@@ -595,23 +503,7 @@ fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_plante
         (&PUBLISHED_SOURCE, "Published", PUBLISHED),
     ];
     for (source, name, census) in parts {
-        assert_eq!(
-            gaps(source, name, census),
-            Vec::<String>::new(),
-            "defect: the census of {name}"
-        );
-        let planted = plant(source, name, "    by_peer: HashMap<NodeAddr, u64>,");
-        assert_eq!(
-            gaps(&planted, name, census),
-            [format!("{name}.by_peer has no line")],
-            "defect: a planted per-peer map is not found in {name}"
-        );
-        let (gone, _) = census[0];
-        assert_eq!(
-            gaps(&without(source, gone), name, census),
-            [format!("{name}.{gone} is listed and is not a field")],
-            "defect: a removed field of {name} still listed is not found"
-        );
+        assert_listed(source, name, census);
     }
 }
 
