@@ -468,7 +468,7 @@ fn test_peer_maps_coherent_after_seeding_a_handshake() {
         .unwrap();
 
     assert!(
-        node.handshakes.contains_key(&link_id),
+        node.peers.handshakes().contains_key(&link_id),
         "seeding a handshake creates its entry"
     );
     node.debug_assert_peer_maps_coherent();
@@ -502,7 +502,7 @@ fn test_peer_maps_coherence_detects_orphaned_machine() {
     // has no live carrier; the check must panic on it.
     let link_id = LinkId::new(7);
     let machine = crate::peer::handshake::Handshake::new_inbound(LegStamp::at(1000));
-    node.handshakes.raw().insert(link_id, machine);
+    node.peers.raw_handshakes().raw().insert(link_id, machine);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         node.debug_assert_peer_maps_coherent();
@@ -539,7 +539,8 @@ fn test_install_handshake_error_order_and_leg_detach() {
             other => panic!("expected PromotionFailed, got {other:?}"),
         }
         assert!(
-            node.handshakes
+            node.peers
+                .handshakes()
                 .get(&link_id)
                 .expect("the handshake entry survives a failed promotion")
                 .leg()
@@ -582,7 +583,8 @@ fn test_install_handshake_error_order_and_leg_detach() {
     ));
 
     let link_id = LinkId::new(2);
-    node.handshakes
+    node.peers
+        .raw_handshakes()
         .raw()
         .insert(link_id, Handshake::new_inbound(LegStamp::at(1000)));
     assert!(matches!(
@@ -601,7 +603,8 @@ fn test_install_handshake_error_order_and_leg_detach() {
         Err(NodeError::HandshakeIncomplete(_))
     ));
     assert!(
-        node.handshakes
+        node.peers
+            .handshakes()
             .get(&link_id)
             .expect("the handshake entry survives a failed promotion")
             .leg()
@@ -928,20 +931,22 @@ fn test_rate_limiter_initialized() {
 
     // Rate limiter should allow handshakes initially
     assert!(
-        node.msg1_rate_limiter
+        node.peers
+            .raw_limiter()
             .can_start_handshake(Msg1Class::Stranger, crate::time::HostClock.now())
     );
 
     // Start a handshake
     let slot = node
-        .msg1_rate_limiter
+        .peers
+        .raw_limiter()
         .start_handshake(Msg1Class::Stranger, crate::time::HostClock.now())
         .expect("fresh limiter admits");
-    assert_eq!(node.msg1_rate_limiter.pending_count(), 1);
+    assert_eq!(node.peers.limiter().pending_count(), 1);
 
     // Complete it
     drop(slot);
-    assert_eq!(node.msg1_rate_limiter.pending_count(), 0);
+    assert_eq!(node.peers.limiter().pending_count(), 0);
 }
 
 // === Promotion / Retry Tests ===
@@ -980,8 +985,8 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let _msg1 = node
-        .handshakes
-        .get_mut(&pending_link_id)
+        .peers
+        .handshake_mut(&pending_link_id)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(pending_time_ms))
         .unwrap();
@@ -1031,8 +1036,8 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let msg1 = node
-        .handshakes
-        .get_mut(&completing_link_id)
+        .peers
+        .handshake_mut(&completing_link_id)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(completing_time_ms))
         .unwrap();
@@ -1051,8 +1056,8 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
         )
         .unwrap();
 
-    node.handshakes
-        .get_mut(&completing_link_id)
+    node.peers
+        .handshake_mut(&completing_link_id)
         .unwrap()
         .complete_handshake(&msg2, LegStamp::at(completing_time_ms))
         .unwrap();
@@ -3545,7 +3550,7 @@ async fn handle_msg1_silent_drops_at_cap_for_new_peer() {
         .expect("bind sender socket");
 
     let before_peers = node.peer_count();
-    let before_pending = node.msg1_rate_limiter.pending_count();
+    let before_pending = node.peers.limiter().pending_count();
 
     // Fresh sender identity — never seen by `node`.
     let sender = Identity::generate();
@@ -3573,7 +3578,7 @@ async fn handle_msg1_silent_drops_at_cap_for_new_peer() {
         "new sender must not appear in peers map"
     );
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         before_pending,
         "rate limiter must rebalance: the pending slot start_handshake() \
          took is released by its guard before the silent-drop return"
@@ -3646,7 +3651,7 @@ async fn handle_msg1_admits_existing_peer_at_cap() {
         .await
         .expect("bind sender socket");
 
-    let before_pending = node.msg1_rate_limiter.pending_count();
+    let before_pending = node.peers.limiter().pending_count();
 
     let sender_node_addr =
         craft_and_send_msg1_at(&node, &existing_sender, &socket_a, addr_b, 2000, epoch).await;
@@ -3666,7 +3671,7 @@ async fn handle_msg1_admits_existing_peer_at_cap() {
         "existing peer must still be present after bypass-admitted msg1"
     );
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         before_pending,
         "rate limiter must rebalance after the (bypass-admitted) handler returns"
     );
@@ -3728,11 +3733,12 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
 
     // A foreign in-flight handshake's slot, held for the whole test.
     let seed = node
-        .msg1_rate_limiter
+        .peers
+        .raw_limiter()
         .start_handshake(Msg1Class::Stranger, crate::time::HostClock.now())
         .expect("fresh limiter admits the seed");
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         1,
         "baseline: exactly one foreign slot outstanding"
     );
@@ -3769,7 +3775,7 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
         "arm 1 must reach the invalid-header reject"
     );
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         1,
         "invalid-header arm must not release the foreign slot"
     );
@@ -3783,7 +3789,7 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
         "arm 2 must reach the receive_handshake_init reject"
     );
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         1,
         "handshake-init-failure arm must not release the foreign slot"
     );
@@ -3807,7 +3813,7 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
         "arm 3 must reach the duplicate-msg1-no-stored-msg2 reject"
     );
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         1,
         "duplicate-msg1 arm must not release the foreign slot"
     );
@@ -3833,14 +3839,14 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
         "arm 4 must not admit the new identity"
     );
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         1,
         "max_peers-cap arm must not release the foreign slot"
     );
 
     // The foreign slot was still ours to release all along.
     drop(seed);
-    assert_eq!(node.msg1_rate_limiter.pending_count(), 0);
+    assert_eq!(node.peers.limiter().pending_count(), 0);
 }
 
 /// The msg1 handler keeps its pending slot for as long as it is running.
@@ -3879,7 +3885,7 @@ async fn msg1_handler_holds_its_pending_slot_while_the_handler_runs() {
     };
 
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         0,
         "baseline: no handshake in flight"
     );
@@ -3908,7 +3914,7 @@ async fn msg1_handler_holds_its_pending_slot_while_the_handler_runs() {
     );
 
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         0,
         "each handler released its own slot exactly once on the way out"
     );
@@ -3923,7 +3929,7 @@ fn node_established_bucket_is_derived_then_overridable() {
     config.node.limits.max_peers = 300;
     let node = make_node_with(config);
     assert_eq!(
-        node.msg1_rate_limiter.established_bucket().capacity(),
+        node.peers.limiter().established_bucket().capacity(),
         300,
         "derived burst tracks max_peers"
     );
@@ -3933,7 +3939,7 @@ fn node_established_bucket_is_derived_then_overridable() {
     config.node.rate_limit.established_handshake_burst = Some(7);
     let node = make_node_with(config);
     assert_eq!(
-        node.msg1_rate_limiter.established_bucket().capacity(),
+        node.peers.limiter().established_bucket().capacity(),
         7,
         "an explicit key wins over the derivation"
     );
@@ -4005,7 +4011,8 @@ async fn established_link_msg1_admitted_when_stranger_bucket_drained() {
     // Spend the one stranger token, so any msg1 classed as a stranger is
     // refused from here on.
     drop(
-        node.msg1_rate_limiter
+        node.peers
+            .raw_limiter()
             .start_handshake(Msg1Class::Stranger, crate::time::HostClock.now())
             .expect("the single stranger token is available at t=0"),
     );
@@ -5140,19 +5147,25 @@ fn test_failed_connection_is_retained_and_reaped() {
         .unwrap();
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
-    node.handshakes
-        .get_mut(&link_id)
+    node.peers
+        .handshake_mut(&link_id)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(1000))
         .unwrap();
 
     // The send of that stored initiation fails.
-    let machine = node.handshakes.get_mut(&link_id).unwrap();
+    let machine = node.peers.handshake_mut(&link_id).unwrap();
     machine.fail();
 
     // Both handles are now empty — the initiation handle was dropped and no
     // session was ever reached — yet the connection is deliberately retained.
-    let leg = node.handshakes.get(&link_id).unwrap().leg().unwrap();
+    let leg = node
+        .peers
+        .handshakes()
+        .get(&link_id)
+        .unwrap()
+        .leg()
+        .unwrap();
     assert!(
         leg.noise_handshake.is_none() && leg.noise_session.is_none(),
         "a failed connection holds neither handle"
@@ -5210,7 +5223,13 @@ fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
     .unwrap();
 
     // A freshly seeded carrier holds neither handle — the construction window.
-    let leg = node.handshakes.get(&link_id).unwrap().leg().unwrap();
+    let leg = node
+        .peers
+        .handshakes()
+        .get(&link_id)
+        .unwrap()
+        .leg()
+        .unwrap();
     assert!(
         leg.noise_handshake.is_none() && leg.noise_session.is_none(),
         "the seeded carrier must start with both handles empty"
@@ -5235,7 +5254,7 @@ fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
         // pinned here, but a mutation at the production site would not fail
         // this test. Both sites read `machine.leg().is_some()` verbatim.
         assert!(
-            node.handshakes.values().any(|machine| {
+            node.peers.handshakes().values().any(|machine| {
                 machine.leg().is_some() && machine.conn_transport_id() == Some(transport_id)
             }),
             "transport-in-use: {when}"
@@ -5244,7 +5263,8 @@ fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
         // a pending handshake marks a fresh establish, so `handle_msg2` must
         // NOT take its rekey-completion branch.
         assert!(
-            node.handshakes
+            node.peers
+                .handshakes()
                 .get(&link_id)
                 .is_some_and(|machine| machine.leg().is_some()),
             "rekey-msg2 discriminator: {when}"
@@ -5263,7 +5283,7 @@ fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
     // carrier is deliberately retained for the sweep.
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
-    let machine = node.handshakes.get_mut(&link_id).unwrap();
+    let machine = node.peers.handshake_mut(&link_id).unwrap();
     machine
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(1000))
         .unwrap();
@@ -5273,7 +5293,13 @@ fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
     );
     machine.fail();
 
-    let leg = node.handshakes.get(&link_id).unwrap().leg().unwrap();
+    let leg = node
+        .peers
+        .handshakes()
+        .get(&link_id)
+        .unwrap()
+        .leg()
+        .unwrap();
     assert!(
         leg.noise_handshake.is_none() && leg.noise_session.is_none(),
         "a failed handshake holds neither handle"
@@ -5281,7 +5307,7 @@ fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
     assert_present(&node, "failed, both handles empty");
 
     // Detaching the carrier — and only that — ends handshake-phase membership.
-    node.handshakes.get_mut(&link_id).unwrap().take_leg();
+    node.peers.handshake_mut(&link_id).unwrap().take_leg();
     assert_eq!(node.connection_count(), 0, "connection_count after detach");
     assert_eq!(node.connections().count(), 0, "connections() after detach");
     assert!(
@@ -5324,7 +5350,7 @@ fn inbound_msg1_records_the_learned_identity_on_the_carrier() {
         .unwrap();
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
-    let machine = node.handshakes.get_mut(&link_id).unwrap();
+    let machine = node.peers.handshake_mut(&link_id).unwrap();
     machine
         .receive_handshake_init(our_keypair, startup_epoch, &noise_msg1, LegStamp::at(1000))
         .unwrap();
@@ -5375,7 +5401,7 @@ async fn test_rejected_msg1_leaves_no_registry_trace() {
     node.handle_msg1(packet).await;
 
     assert!(
-        node.handshakes.is_empty(),
+        node.peers.handshakes().is_empty(),
         "a rejected msg1 must leave no handshake entry behind"
     );
     assert_eq!(node.connection_count(), 0);
@@ -5404,7 +5430,7 @@ async fn test_failed_msg1_preparation_unwinds_the_dial_machine() {
     let peer_identity = make_peer_identity();
 
     // Stand in for the dial: the machine exists before msg1 is prepared.
-    node.handshakes.raw().insert(
+    node.peers.raw_handshakes().raw().insert(
         link_id,
         Handshake::new_outbound(peer_identity, LegStamp::at(1000)),
     );
@@ -5415,7 +5441,7 @@ async fn test_failed_msg1_preparation_unwinds_the_dial_machine() {
 
     assert!(matches!(result, Err(NodeError::IndexAllocationFailed(_))));
     assert!(
-        !node.handshakes.contains_key(&link_id),
+        !node.peers.handshakes().contains_key(&link_id),
         "a failed msg1 preparation must unwind the dial-time entry"
     );
     assert_eq!(node.connection_count(), 0);
@@ -5439,7 +5465,7 @@ async fn test_machine_carries_link_direction_and_address_on_dial_and_inbound() {
     let transport_id = TransportId::new(1);
     let remote_addr = TransportAddr::from_string("127.0.0.1:5000");
     let peer_identity = make_peer_identity();
-    node.handshakes.raw().insert(
+    node.peers.raw_handshakes().raw().insert(
         link_id,
         Handshake::new_outbound(peer_identity, LegStamp::at(1000)),
     );
@@ -5453,7 +5479,7 @@ async fn test_machine_carries_link_direction_and_address_on_dial_and_inbound() {
     node.prepare_outbound_msg1(link_id, transport_id, &remote_addr, peer_identity)
         .unwrap();
 
-    let machine = node.handshakes.get(&link_id).unwrap();
+    let machine = node.peers.handshakes().get(&link_id).unwrap();
     assert!(machine.conn_is_outbound(), "a dial is outbound");
     assert!(!machine.conn_is_inbound());
     assert_eq!(machine.conn_direction(), LinkDirection::Outbound);
@@ -5488,7 +5514,7 @@ async fn test_machine_carries_link_direction_and_address_on_dial_and_inbound() {
     // the entry once its work has read it: what the entry carried is the
     // promoted peer's, on an inbound link at the sender's address.
     assert!(
-        responder.handshakes.is_empty(),
+        responder.peers.handshakes().is_empty(),
         "the promotion drops the handshake's entry"
     );
     let peer = responder

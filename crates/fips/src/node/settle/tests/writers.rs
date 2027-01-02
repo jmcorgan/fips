@@ -35,6 +35,15 @@ const OPEN: &[&str] = &["get_mut", "values_mut", "iter_mut"];
 /// functions outside the table that call it, each with its file.
 const WRITERS: &[(&str, &[(&str, &str)])] = &[
     (
+        "add_handshake",
+        &[
+            ("node/handlers/handshake.rs", "msg1_body"),
+            ("node/handlers/redial.rs", "arm_redial"),
+            ("node/lifecycle/mod.rs", "initiate_connection_from"),
+        ],
+    ),
+    ("admit_msg1", &[("node/handlers/handshake.rs", "msg1_body")]),
+    (
         "adopt_dial",
         &[
             ("node/handlers/handshake.rs", "msg2_body"),
@@ -55,15 +64,35 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
         "count_refused",
         &[("node/handlers/handshake.rs", "refuse_silent")],
     ),
+    ("drop_entry", &[("node/mod.rs", "remove_handshake")]),
+    (
+        "drop_handshake",
+        &[("node/settle/exec/end.rs", "drop_handshake")],
+    ),
+    (
+        "ensure_handshake",
+        &[("node/lifecycle/mod.rs", "prepare_outbound_msg1")],
+    ),
+    ("file_record", &[("node/settle/exec/remove.rs", "remove")]),
     (
         "follow_link",
         &[("node/settle/exec/paths.rs", "link_follow")],
     ),
-    (
-        "forget_link",
-        &[("node/settle/exec/end.rs", "drop_handshake")],
-    ),
     ("free_lease", &[("node/settle/decide.rs", "free_lease")]),
+    (
+        "handshake_mut",
+        &[
+            ("node/handlers/handshake.rs", "install_handshake"),
+            ("node/handlers/handshake.rs", "msg2_body"),
+            ("node/handlers/handshake.rs", "promote"),
+            ("node/handlers/redial.rs", "adopt_redial"),
+            ("node/handlers/redial.rs", "send_on_leg"),
+            ("node/handlers/timeout.rs", "cleanup_stale_connection"),
+            ("node/lifecycle/mod.rs", "prepare_outbound_msg1"),
+            ("node/lifecycle/mod.rs", "send_stored_msg1"),
+            ("node/settle/exec/install.rs", "setup_note"),
+        ],
+    ),
     (
         "hold_link",
         &[
@@ -78,6 +107,16 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             ("node/handlers/handshake.rs", "msg1_body"),
             ("node/handlers/redial.rs", "arm_redial"),
             ("node/lifecycle/mod.rs", "prepare_outbound_msg1"),
+        ],
+    ),
+    (
+        "lease_handshake",
+        &[
+            ("node/handlers/handshake.rs", "install_handshake"),
+            ("node/handlers/handshake.rs", "installed"),
+            ("node/handlers/handshake.rs", "msg2_body"),
+            ("node/handlers/redial.rs", "adopt_redial"),
+            ("node/handlers/redial.rs", "swap_redial"),
         ],
     ),
     (
@@ -97,6 +136,10 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     ("take_leg", &[("node/mod.rs", "take_leg")]),
+    (
+        "take_record",
+        &[("node/settle/exec/install.rs", "keyed_peer")],
+    ),
     (
         "take_refused",
         &[
@@ -146,6 +189,15 @@ const WRAPPERS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "drop_handshake",
+        &[
+            ("node/handlers/handshake.rs", "installed"),
+            ("node/handlers/handshake.rs", "promote"),
+            ("node/settle/exec/end.rs", "drop_unsent_dial"),
+            ("node/settle/exec/end.rs", "end_handshake"),
+        ],
+    ),
+    (
         "free_lease",
         &[
             ("node/handlers/handshake.rs", "install_handshake"),
@@ -171,12 +223,21 @@ const WRAPPERS: &[(&str, &[(&str, &str)])] = &[
     ),
     ("get_link_mut", &[]),
     (
+        "remove_handshake",
+        &[
+            ("node/handlers/handshake.rs", "msg2_body"),
+            ("node/handlers/handshake.rs", "promote"),
+            ("node/lifecycle/mod.rs", "connects_body"),
+            ("node/lifecycle/mod.rs", "prepare_outbound_msg1"),
+            ("node/settle/exec/remove.rs", "remove"),
+        ],
+    ),
+    (
         "remove_link",
         &[
             ("node/handlers/handshake.rs", "msg2_body"),
             ("node/lifecycle/mod.rs", "connects_body"),
             ("node/settle/exec/cross.rs", "loser_removed"),
-            ("node/settle/exec/end.rs", "drop_handshake"),
             ("node/settle/exec/remove.rs", "remove"),
         ],
     ),

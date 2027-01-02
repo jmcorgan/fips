@@ -65,7 +65,9 @@ pub(crate) mod table;
 mod tests;
 
 pub(in crate::node) use params::leg_params;
-pub(in crate::node) use peers::{BindMap, HandshakeMap, Lent, PeerMap, PeerTable, Redial};
+#[cfg(test)]
+pub(in crate::node) use peers::HandshakeMap;
+pub(in crate::node) use peers::{BindMap, Lent, PeerMap, PeerTable, Redial};
 #[cfg(test)]
 pub(in crate::node) use peers::{LinkTable, recorded};
 
@@ -128,6 +130,6 @@ impl crate::node::Node {
         self.peers.links().planted()
             || self.peers.planted()
             || self.peers_by_index.planted()
-            || self.handshakes.planted()
+            || self.peers.handshakes().planted()
     }
 }

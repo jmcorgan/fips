@@ -269,7 +269,8 @@ async fn failed_legs_reaped_by_the_stale_sweep_count_once_per_round() {
     let (mut node, peer) = node_with_peer(addresses, false).await;
     node.initiate_peer_connections().await;
     let failed = node
-        .handshakes
+        .peers
+        .handshakes()
         .values()
         .filter(|entry| {
             entry.is_failed()

@@ -56,7 +56,7 @@ fn counted(node: &Node, peer: &NodeAddr) -> Option<u32> {
 fn held(node: &Node) -> [usize; 4] {
     [
         node.peers.links().len(),
-        node.handshakes.len(),
+        node.peers.handshakes().len(),
         node.peering.pending_connects.len(),
         node.legs().iter().count(),
     ]
@@ -185,7 +185,12 @@ async fn two_failed_dials_of_one_peer_are_swept_as_one_round() {
         ([2, 2, 0, 2], None),
         "precondition: two dials failed, and nothing is counted"
     );
-    assert!(node.handshakes.values().all(|entry| entry.is_failed()));
+    assert!(
+        node.peers
+            .handshakes()
+            .values()
+            .all(|entry| entry.is_failed())
+    );
 
     node.check_timeouts().await;
 
@@ -212,7 +217,7 @@ async fn a_failed_answer_is_swept_and_not_counted() {
     node.seed_handshake(HandshakeSeed::inbound(link, 1000).with_our_index(index))
         .unwrap();
     let (keys, epoch) = (node.identity().keypair(), node.startup_epoch());
-    let entry = node.handshakes.get_mut(&link).unwrap();
+    let entry = node.peers.handshake_mut(&link).unwrap();
     let noise = &msg1[header.noise_msg1_offset..];
     entry
         .receive_handshake_init(keys, epoch, noise, LegStamp::at(1000))
@@ -229,7 +234,7 @@ async fn a_failed_answer_is_swept_and_not_counted() {
 
     assert_eq!(
         (
-            node.handshakes.len(),
+            node.peers.handshakes().len(),
             counted(node, &b),
             node.peers.indices().count()
         ),

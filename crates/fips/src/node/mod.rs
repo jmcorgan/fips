@@ -447,7 +447,9 @@ fn tree_role_of(
 ///
 /// Peers go through two phases:
 /// 1. **Connection phase**: Handshake in progress; the pending connection is
-///    carried by its entry in the handshake map (`handshakes`), indexed by LinkId
+///    carried by its entry in the handshake map
+///    ([`PeerTable::handshakes`](settle::PeerTable::handshakes)), indexed by
+///    LinkId
 /// 2. **Active phase** (`peers`): Authenticated, indexed by NodeAddr
 ///
 /// The links and the reverse lookup from `(transport, address)` to link are
@@ -498,21 +500,13 @@ pub struct Node {
     /// snapshots the control socket's queries answer from.
     runtime: runtime::Runtime,
 
-    // === Handshakes in flight ===
-    /// The node's entries for the handshakes in flight, keyed by `LinkId`:
-    /// each one's Noise crypto and the bookkeeping the settlement core's leg
-    /// does not hold. An entry is added at a dial or at the answer of a msg1
-    /// and dropped when its handshake is promoted, given up or reaped. A
-    /// handshake's resends and deadline are its leg's, which the settlement core
-    /// in `peers` holds.
-    handshakes: settle::HandshakeMap,
-
-    // === Peers (Active Phase) ===
+    // === Peers ===
     /// What the node holds of its peers: the authenticated peers, by their
-    /// verified address, the settlement core, the links, the pending redials, the
-    /// session indices that are out, and the next link's number. Declared after
-    /// `runtime`, so that a node dropped without a stop drops its transports
-    /// before the peers with their connected sockets.
+    /// verified address, the settlement core, the links, the handshakes in
+    /// flight, the pending redials, the session indices that are out, the next
+    /// link's number, the replay records of closed links, and the limiter of
+    /// msg1s. Declared after `runtime`, so that a node dropped without a stop
+    /// drops its transports before the peers with their connected sockets.
     peers: settle::PeerTable,
 
     // === End-to-End Sessions ===
@@ -592,17 +586,11 @@ pub struct Node {
     /// restart's removal took out, and when it was last sent a tree
     /// announce, for the install that follows to carry.
     tree_carry: Option<(NodeAddr, Option<u64>)>,
-    /// The replay record of each closed link, under the peer's address and
-    /// startup epoch, handed to the next link with that peer at that epoch.
-    /// Held here because closing a link destroys its peer entry.
-    link_records: fips_core::proto::rekey::RecordStore<crate::peer::PeerInstant>,
     /// The node's side of the links' path machines: the connections a
     /// machine asked for and the connections left to close.
     paths: handlers::path::PathDriver,
 
     // === Rate Limiting ===
-    /// Rate limiter for msg1 processing (DoS protection).
-    msg1_rate_limiter: HandshakeRateLimiter,
     /// The clock [`Self::setup_now`] reads instead of [`HostClock`], so a
     /// test can drive the setup limiter's refill.
     #[cfg(test)]
@@ -861,11 +849,11 @@ impl Node {
             tree_state,
             bloom_state,
             coord_cache,
-            handshakes: settle::HandshakeMap::default(),
-            peers: settle::PeerTable::new(settle::Core::new(
-                node_addr,
-                settle::leg_params(&config.node),
-            )),
+            peers: settle::PeerTable::new(
+                settle::Core::new(node_addr, settle::leg_params(&config.node)),
+                handlers::rekey::link_records(&config.node.limits),
+                msg1_rate_limiter,
+            ),
             sessions: session::Sessions::new(setups, coords_response_interval_ms),
             identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
             tun_hold: TunHold::new(),
@@ -887,9 +875,7 @@ impl Node {
             handshake_budget: diag::LogBudget::new(std::time::Instant::now()),
             msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
             tree_carry: None,
-            link_records: handlers::rekey::link_records(&config.node.limits),
             paths: handlers::path::PathDriver::default(),
-            msg1_rate_limiter,
             #[cfg(test)]
             setup_clock: None,
             peer_error_budget: PeerBudget::new(),
@@ -2703,7 +2689,8 @@ impl Node {
 
     /// Number of pending connections (handshake in progress).
     pub fn connection_count(&self) -> usize {
-        self.handshakes
+        self.peers
+            .handshakes()
             .values()
             .filter(|entry| entry.leg().is_some())
             .count()
@@ -2899,11 +2886,7 @@ impl Node {
     /// Drop the handshake entry of `link`, if it has one: its handshake was
     /// promoted, given up or reaped.
     pub(in crate::node) fn remove_handshake(&mut self, link: LinkId) {
-        #[cfg(test)]
-        if self.handshakes.contains_key(&link) {
-            act!(order::Act::Inner(order::Inner::Entry));
-        }
-        self.handshakes.drop(link);
+        self.peers.drop_entry(link);
     }
 
     /// Debug-build coherence sweep over the peer-lifecycle maps, run once per
@@ -2938,7 +2921,8 @@ impl Node {
     /// every handshake `connections()` yields is an entry, so the lookup
     /// resolves.
     pub(crate) fn connection_started_at(&self, link: LinkId) -> u64 {
-        self.handshakes
+        self.peers
+            .handshakes()
             .get(&link)
             .map_or(0, |entry| entry.conn_started_at())
     }
@@ -2946,7 +2930,8 @@ impl Node {
     /// Operator-visible last-activity timestamp for a pending handshake `link`,
     /// read from its handshake entry. A link with no entry reports 0.
     pub(crate) fn connection_last_activity(&self, link: LinkId) -> u64 {
-        self.handshakes
+        self.peers
+            .handshakes()
             .get(&link)
             .map_or(0, |entry| entry.conn_last_activity())
     }
@@ -2954,7 +2939,8 @@ impl Node {
     /// Operator-visible expected peer identity for a pending handshake `link`,
     /// read from its handshake entry. A link with no entry reports `None`.
     pub(crate) fn connection_expected_identity(&self, link: LinkId) -> Option<PeerIdentity> {
-        self.handshakes
+        self.peers
+            .handshakes()
             .get(&link)
             .and_then(|entry| entry.conn_expected_identity().copied())
     }
@@ -2964,7 +2950,8 @@ impl Node {
     /// is an entry, so the lookup resolves; the `"initial"` default only
     /// guards a missing entry.
     pub(crate) fn connection_handshake_state(&self, link: LinkId) -> &'static str {
-        self.handshakes
+        self.peers
+            .handshakes()
             .get(&link)
             .map_or("initial", |entry| entry.shown_state())
     }
@@ -2999,7 +2986,7 @@ impl Node {
             .links()
             .values()
             .any(|link| link.transport_id() == transport_id)
-            || self.handshakes.values().any(|entry| {
+            || self.peers.handshakes().values().any(|entry| {
                 entry.leg().is_some() && entry.conn_transport_id() == Some(transport_id)
             })
             || self.peers.values().any(|peer| peer.uses(transport_id))
@@ -3111,7 +3098,7 @@ impl Node {
             .links()
             .no(&id)
             .expect("precondition: a planted dial's link is in the link table");
-        let (lease, msg1, peer, begun) = match self.handshakes.get_mut(&id) {
+        let (lease, msg1, peer, begun) = match self.peers.handshake_mut(&id) {
             Some(entry) => {
                 let lease = match entry.our_index() {
                     Some(index) if index.as_u32() == key.1 => entry.take_our_index(),
@@ -3173,16 +3160,16 @@ impl Node {
     pub(in crate::node) fn plant_answer_at(&mut self, id: LinkId, msg2: Vec<u8>) {
         self.peers.number_planted_links();
         let entry = self
-            .handshakes
-            .get_mut(&id)
+            .peers
+            .handshake_mut(&id)
             .expect("precondition: a planted answer's link has its handshake entry");
         entry.set_conn_handshake_msg2(msg2.clone());
-        let lease = entry
-            .take_our_index()
-            .or_else(|| self.peers.lease())
-            .expect("precondition: an index is free for a planted answer");
+        let lease = entry.take_our_index();
         let peer = entry.conn_expected_identity().map(|i| *i.node_addr());
         let at = entry.conn_active_at();
+        let lease = lease
+            .or_else(|| self.peers.lease())
+            .expect("precondition: an index is free for a planted answer");
         let no = self
             .peers
             .links()
@@ -3220,8 +3207,8 @@ impl Node {
         };
         // A lease a seeded handshake's entry held goes back to it.
         match self
-            .handshakes
-            .get_mut(&id)
+            .peers
+            .handshake_mut(&id)
             .filter(|entry| entry.leg().is_some())
         {
             Some(entry) => {
@@ -3236,7 +3223,8 @@ impl Node {
     /// Whether `link_id` has a pending handshake, read through the entry
     /// that carries it.
     fn has_pending_leg(&self, link_id: &LinkId) -> bool {
-        self.handshakes
+        self.peers
+            .handshakes()
             .get(link_id)
             .is_some_and(|entry| entry.leg().is_some())
     }
@@ -3267,12 +3255,15 @@ impl Node {
 
         let started_at_ms = seed.started_at_ms;
         let expected_identity = seed.expected_identity;
-        let entry = self.handshakes.ensure(link_id, || match expected_identity {
-            Some(identity) => {
-                Handshake::new_outbound(identity, crate::proto::fmp::LegStamp::at(started_at_ms))
-            }
-            None => Handshake::new_inbound(crate::proto::fmp::LegStamp::at(started_at_ms)),
-        });
+        let entry = self
+            .peers
+            .ensure_handshake(link_id, || match expected_identity {
+                Some(identity) => Handshake::new_outbound(
+                    identity,
+                    crate::proto::fmp::LegStamp::at(started_at_ms),
+                ),
+                None => Handshake::new_inbound(crate::proto::fmp::LegStamp::at(started_at_ms)),
+            });
         if let Some(index) = seed.our_index {
             let _ = entry.set_conn_our_index(index);
         }
@@ -3300,7 +3291,8 @@ impl Node {
     /// part of the published surface. Callers outside the crate that need a
     /// view of the pending handshakes go through the operator queries.
     pub(crate) fn connections(&self) -> impl Iterator<Item = (&LinkId, &Handshake)> {
-        self.handshakes
+        self.peers
+            .handshakes()
             .iter()
             .filter(|(_, entry)| entry.leg().is_some())
     }

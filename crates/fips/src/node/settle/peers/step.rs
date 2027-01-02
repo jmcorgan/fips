@@ -278,7 +278,7 @@ impl PeerTable {
 
     /// The link `id` of an abandoned dial to `key` is dropped, whether or not
     /// the table still has it.
-    pub(in crate::node) fn forget_link(&mut self, id: &LinkId, key: &AddrKey) {
+    pub(super) fn forget_link(&mut self, id: &LinkId, key: &AddrKey) {
         self.links.forget(&mut self.core, id, key);
     }
 
@@ -321,14 +321,14 @@ impl PeerTable {
         self.links.used(self.core.links(), key, except)
     }
 
-    /// Where a msg1 from `key` stands among the links ([`LinkTable::placement`]);
-    /// `leg` gives the identity the handshake on a link expects.
-    pub(in crate::node) fn placement(
-        &self,
-        key: &AddrKey,
-        leg: impl Fn(LinkId) -> Option<NodeAddr>,
-    ) -> Placement {
-        self.links.placement(self.core.links(), key, leg)
+    /// Where a msg1 from `key` stands among the links ([`LinkTable::placement`]),
+    /// the identity the handshake on a link expects read from its entry.
+    pub(in crate::node) fn placement(&self, key: &AddrKey) -> Placement {
+        self.links.placement(self.core.links(), key, |link| {
+            let entry = self.handshakes.get(&link);
+            let entry = entry.filter(|entry| entry.leg().is_some())?;
+            Some(*entry.conn_expected_identity()?.node_addr())
+        })
     }
 
     /// Write into the settlement core's link records what a test changed

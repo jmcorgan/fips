@@ -113,8 +113,8 @@ async fn outbound_denied_at_msg2(
     let keypair_a = node_a.identity().keypair();
     let epoch_a = node_a.startup_epoch();
     let noise_msg1 = node_a
-        .handshakes
-        .get_mut(&link_id_a)
+        .peers
+        .handshake_mut(&link_id_a)
         .unwrap()
         .start_handshake(keypair_a, epoch_a, LegStamp::at(1000))
         .unwrap();
@@ -288,7 +288,7 @@ async fn test_acl_rejected_msg1_leaves_no_registry_trace() {
     node_b.handle_msg1(packet).await;
 
     assert!(
-        node_b.handshakes.is_empty(),
+        node_b.peers.handshakes().is_empty(),
         "an ACL-denied msg1 must leave no handshake entry behind"
     );
     assert_eq!(node_b.connection_count(), 0);

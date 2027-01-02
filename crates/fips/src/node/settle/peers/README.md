@@ -38,6 +38,12 @@ drops its transports before the peers with their connected sockets;
   `placement`). `core`, `links` and `redials` are to read.
   For the tests, `resync` writes into the core what a test wrote past the
   writers, at the head of every step, and `seen` counts the inputs by kind.
+- `handshakes.rs`: the handshakes in flight: each one's entry (`handshakes` to
+  read, `handshake_mut`, `add_handshake`, `ensure_handshake`, `drop_entry`);
+  `lease_handshake`, the one way an index lease gets into an entry, which gives
+  back the one it replaces; `drop_handshake`, which drops an entry and its link
+  together; `admit_msg1`, the limiter of msg1s, at a time it is given; and
+  `file_record` and `take_record`, the replay records of closed links.
 - `machines.rs`: the session indices, and the steps of a peer's machines that
   draw them or give them back. `lease` draws one and `free_lease`, the only way
   back, takes one. `step_link` and `link_frame` step a held peer's rekey machine,
@@ -113,13 +119,14 @@ drops its transports before the peers with their connected sockets;
   close rule, so a test that changes a bundle and then drives the node needs
   no call of its own. `recorded` gives the paths a peer's bundle holds as the
   feed tells them, which the resync writes.
-- `maps.rs`: `HandshakeMap`, the node's entries for the handshakes in
-  flight, each one's Noise crypto and the bookkeeping the core's leg does
-  not hold (`add`, `ensure`, `drop`, `get_mut`), an entry dropped when its
-  handshake is promoted, given up or reaped; `PeerMap`,
+- `maps.rs`: the maps the table holds: `HandshakeMap`, the entries for the
+  handshakes in flight, each one's Noise crypto and the bookkeeping the core's
+  leg does not hold (`add`, `ensure`, `drop`, `get_mut`), an entry dropped when
+  its handshake is promoted, given up or reaped; `PeerMap`,
   the authenticated peers (`install`, `take`, and `get_mut`, `values_mut`
   and `iter_mut` for a change to a peer that leaves the map as it is); and
-  `BindMap`, our session indices and the peer each names (`bind`, `unbind`).
+  `BindMap`, our session indices and the peer each names (`bind`, `unbind`),
+  which `Node` holds (`peers_by_index`).
 - `RedialMap`, in `maps.rs`: a cache of the settlement core's pending
   redials, one per held identity at most, each naming the inbound link its
   leg runs on and the index its msg2 named, for the dataplane's lookup by
@@ -133,8 +140,8 @@ drops its transports before the peers with their connected sockets;
 ## Rules for this level
 
 - A field of `PeerTable` is private, and has a line in the census.
-- The index allocator, the core and the link table are handed out to be written
-  to nothing but a test.
+- The index allocator, the core, the link table and the map of handshakes are
+  handed out to be written to nothing but a test.
 - A new change of the core is a new method in `step.rs` that rebuilds the caches.
   `../tests/scans.rs` finds a step of the core anywhere else, and a call of the
   methods there that step it (`step`, `poll`, `reap_leg`, `hear`, `pathed`,
@@ -151,5 +158,6 @@ drops its transports before the peers with their connected sockets;
   compiled under `cfg(test)`, for which
   `crates/fips/src/node/tests/survivors.rs` scans. A map's own `raw` marks the map
   planted, and the live audit then skips the node; the table's `raw_links`,
-  `raw_core`, `raw_parts` and `raw_indices` mark nothing themselves.
+  `raw_core`, `raw_parts`, `raw_indices`, `raw_handshakes` and `raw_limiter` mark
+  nothing themselves.
 - The unit tests are in `../tests/`.

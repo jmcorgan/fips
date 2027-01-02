@@ -85,10 +85,14 @@ const NODE: &[(&str, Held)] = &[
         "runtime",
         Facets(&[Facet::Verified, Facet::Connection, Facet::Bootstrap]),
     ),
-    ("handshakes", Table),
     (
         "peers",
-        Facets(&[Facet::Dampener, Facet::Silent, Facet::Replayed]),
+        Facets(&[
+            Facet::Dampener,
+            Facet::Silent,
+            Facet::Replayed,
+            Facet::Records,
+        ]),
     ),
     ("sessions", Facets(&[Facet::Session])),
     ("identity_cache", Facets(&[Facet::Identity])),
@@ -110,7 +114,6 @@ const NODE: &[(&str, Held)] = &[
         "tree_carry",
         Exempt("a mutation-lane break's stamp, taken by the install that follows"),
     ),
-    ("link_records", Facets(&[Facet::Records])),
     (
         "paths",
         Facets(&[
@@ -120,7 +123,6 @@ const NODE: &[(&str, Held)] = &[
             Facet::PathCarrier,
         ]),
     ),
-    ("msg1_rate_limiter", Exempt(BUDGET)),
     ("setup_clock", Exempt(TEST)),
     ("peer_error_budget", Exempt(BUDGET)),
     ("coord_hint_budget", Exempt(BUDGET)),
@@ -152,6 +154,7 @@ const PEERS: &[(&str, Held)] = &[
         Facets(&[Facet::Dampener, Facet::Silent, Facet::Replayed]),
     ),
     ("links", Table),
+    ("handshakes", Table),
     ("redials", Table),
     ("inputs", Exempt(COUNT)),
     (
@@ -159,6 +162,8 @@ const PEERS: &[(&str, Held)] = &[
         Exempt("allocates the indices the rekey machine holds, whose row says when they go"),
     ),
     ("next_link", Exempt("an allocator's next value")),
+    ("records", Facets(&[Facet::Records])),
+    ("limiter", Exempt(BUDGET)),
 ];
 
 /// Every field of the node's probes, with what holds it.

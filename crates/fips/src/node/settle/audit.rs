@@ -96,7 +96,7 @@ pub(in crate::node) fn held_cache(
 /// handshake leg. The links no one names.
 pub(in crate::node) fn link_named(node: &Node) -> Vec<LinkId> {
     let mut named: HashSet<LinkId> = node.peers.values().map(|p| p.link_id()).collect();
-    named.extend(node.handshakes.keys().copied());
+    named.extend(node.peers.handshakes().keys().copied());
     named.extend(
         node.legs()
             .iter()
@@ -187,7 +187,7 @@ pub(in crate::node) fn held_entry(node: &Node) -> Vec<LinkId> {
 /// that pair names another live link. The legs' links that break it.
 pub(in crate::node) fn leg_entry(node: &Node) -> Vec<LinkId> {
     let mut bad = Vec::new();
-    for (link, entry) in node.handshakes.iter() {
+    for (link, entry) in node.peers.handshakes().iter() {
         if entry.leg().is_none() {
             continue;
         }
@@ -225,7 +225,7 @@ pub(in crate::node) fn redial_leg(node: &Node) -> Vec<fips_core::identity::NodeA
         let link = node.peers.links().id(no);
         let ok = match (leg, link) {
             (Some(leg), Some(link)) => {
-                node.handshakes.get(&link).is_some_and(|e| {
+                node.peers.handshakes().get(&link).is_some_and(|e| {
                     e.leg().is_some()
                         && e.conn_is_inbound()
                         && e.conn_expected_identity().map(|id| *id.node_addr()) == Some(*peer)
@@ -291,7 +291,8 @@ pub(in crate::node) fn index(node: &Node, step: &str) {
         leased += peer.link_bindings().len();
     }
     leased += node
-        .handshakes
+        .peers
+        .handshakes()
         .values()
         .filter(|entry| entry.our_index().is_some())
         .count();
@@ -327,7 +328,8 @@ pub(in crate::node) fn index(node: &Node, step: &str) {
 /// none is unreachable by every teardown path and has leaked. The links of
 /// the entries that break it.
 pub(in crate::node) fn carrier(node: &Node) -> Vec<LinkId> {
-    node.handshakes
+    node.peers
+        .handshakes()
         .iter()
         .filter(|(link, entry)| {
             entry.leg().is_none()

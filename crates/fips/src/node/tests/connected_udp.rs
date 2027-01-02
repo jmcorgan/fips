@@ -100,8 +100,8 @@ pub(super) fn promoted_peer_with_the_far_side_session(
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let msg1 = node
-        .handshakes
-        .get_mut(&link_id)
+        .peers
+        .handshake_mut(&link_id)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(1_000))
         .unwrap();
@@ -118,8 +118,8 @@ pub(super) fn promoted_peer_with_the_far_side_session(
         )
         .unwrap();
 
-    node.handshakes
-        .get_mut(&link_id)
+    node.peers
+        .handshake_mut(&link_id)
         .unwrap()
         .complete_handshake(&msg2, LegStamp::at(1_000))
         .unwrap();

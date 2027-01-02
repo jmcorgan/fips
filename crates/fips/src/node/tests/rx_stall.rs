@@ -480,7 +480,7 @@ fn dial_leg(node: &mut Node, addr: &TransportAddr, now_ms: u64, due_ms: u64) -> 
         machine.leg().is_some(),
         "precondition: the planted dial carries its handshake"
     );
-    node.handshakes.raw().insert(link_id, machine);
+    node.peers.raw_handshakes().raw().insert(link_id, machine);
     node.plant_dial_at((tcp_id, our_index.as_u32()), link_id, Some(due_ms));
     (link_id, wire)
 }

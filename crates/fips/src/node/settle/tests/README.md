@@ -60,8 +60,9 @@ tests.
   `../../tests/settle/live.rs`.
 - `peers.rs`: the peer table: that links are numbered from one and no number is
   given twice, that an index it lent comes back from a session of another key
-  and from a move of a peer it does not hold, and where a move leaves a held
-  peer.
+  and from a move of a peer it does not hold, where a move leaves a held peer,
+  that a lease put in a handshake's entry frees the one it held, and that a
+  dropped handshake takes its entry and its link.
 - `plan.rs`: each transition's plan against the statements its sites ran,
   in their order, written beside each effect; that every transition but a
   cutover has a list and every effect is in one; each announcing

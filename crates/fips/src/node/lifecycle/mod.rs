@@ -651,7 +651,7 @@ impl Node {
         transport_id: TransportId,
         remote_addr: &TransportAddr,
     ) -> bool {
-        self.handshakes.values().any(|entry| {
+        self.peers.handshakes().values().any(|entry| {
             entry.leg().is_some()
                 && entry
                     .conn_expected_identity()
@@ -831,7 +831,7 @@ impl Node {
         let mut entry = Handshake::new_outbound(peer_identity, Self::leg_stamp());
         entry.set_dial_origin(origin);
         entry.set_conn_transport_id(transport_id);
-        self.handshakes.add(link_id, entry);
+        self.peers.add_handshake(link_id, entry);
 
         if is_connection_oriented {
             // Connection-oriented: open the transport first. No index alloc
@@ -882,7 +882,8 @@ impl Node {
                     "Transport connect initiated (non-blocking)"
                 );
                 let origin = self
-                    .handshakes
+                    .peers
+                    .handshakes()
                     .get(&link_id)
                     .map(|entry| entry.dial_origin())
                     .unwrap_or_default();
@@ -931,11 +932,11 @@ impl Node {
         // in `initiate_connection`, so every live caller already has one;
         // recover with a fresh one if a direct caller ever skips the dial.
         debug_assert!(
-            self.handshakes.contains_key(&link_id),
+            self.peers.handshakes().contains_key(&link_id),
             "outbound msg1 prepared for link {link_id} with no dial-time entry"
         );
-        self.handshakes
-            .ensure(link_id, || Handshake::new_outbound(peer_identity, at))
+        self.peers
+            .ensure_handshake(link_id, || Handshake::new_outbound(peer_identity, at))
             .set_leg(HandshakeCrypto::new());
 
         // Allocate a session index for this handshake, as the lease the
@@ -957,8 +958,8 @@ impl Node {
         let mut our_keypair = self.identity().keypair();
         let startup_epoch = self.startup_epoch();
         let start_result = self
-            .handshakes
-            .get_mut(&link_id)
+            .peers
+            .handshake_mut(&link_id)
             .expect("dial-time entry carries the connection")
             .start_handshake(our_keypair, startup_epoch, at);
         our_keypair.non_secure_erase();
@@ -972,8 +973,8 @@ impl Node {
         };
 
         // Set index and transport info on the connection
-        self.handshakes
-            .get_mut(&link_id)
+        self.peers
+            .handshake_mut(&link_id)
             .expect("dial-time entry carries the connection")
             .set_conn_source_addr(remote_addr.clone());
 
@@ -990,8 +991,8 @@ impl Node {
         );
 
         let entry = self
-            .handshakes
-            .get_mut(&link_id)
+            .peers
+            .handshake_mut(&link_id)
             .expect("dial-time entry carries the connection");
         // The dial's entry was stamped at dial; re-stamp it with the
         // msg1-prep clock so its `started_at`/`last_activity` carry the
@@ -1061,7 +1062,8 @@ impl Node {
         };
         let wire_msg1 = leg.msg1().to_vec();
         let our_index = self
-            .handshakes
+            .peers
+            .handshakes()
             .get(&link_id)
             .filter(|entry| entry.leg().is_some())
             .map(|_| fips_core::utils::index::SessionIndex::new(leg.index()));
@@ -1094,7 +1096,7 @@ impl Node {
                     // The entry is marked failed but keeps its crypto — the
                     // stale-connection sweep reclaims it, and the event loop
                     // can handle retry logic until then.
-                    if let Some(entry) = self.handshakes.get_mut(&link_id) {
+                    if let Some(entry) = self.peers.handshake_mut(&link_id) {
                         entry.fail();
                     }
                 }

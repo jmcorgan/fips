@@ -246,7 +246,7 @@ async fn chartest_msg1_duplicate_pending_resends_stored_msg2() {
     node.plant_answer_at(link_id, stored_msg2.clone());
     assert_eq!(node.peer_count(), 0);
 
-    let before_pending = node.msg1_rate_limiter.pending_count();
+    let before_pending = node.peers.limiter().pending_count();
 
     // Duplicate msg1 from the same address. Content is irrelevant past a valid
     // header — the pre-crypto branch fires before any decrypt.
@@ -280,7 +280,7 @@ async fn chartest_msg1_duplicate_pending_resends_stored_msg2() {
         "pending connection is left intact"
     );
     assert_eq!(
-        node.msg1_rate_limiter.pending_count(),
+        node.peers.limiter().pending_count(),
         before_pending,
         "rate limiter rebalances to baseline"
     );
@@ -377,8 +377,8 @@ async fn chartest_msg1_inbound_promote_defers_pending_outbound_to_same_identity(
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let _ = node
-        .handshakes
-        .get_mut(&out_link)
+        .peers
+        .handshake_mut(&out_link)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(1000))
         .unwrap();
@@ -446,8 +446,8 @@ fn seed_dial(
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let _ = node
-        .handshakes
-        .get_mut(&out_link)
+        .peers
+        .handshake_mut(&out_link)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(1000))
         .unwrap();
@@ -728,8 +728,8 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
     let keypair_a = node_a.identity().keypair();
     let epoch_a = node_a.startup_epoch();
     let noise_msg1_a = node_a
-        .handshakes
-        .get_mut(&link_a_out)
+        .peers
+        .handshake_mut(&link_a_out)
         .unwrap()
         .start_handshake(keypair_a, epoch_a, LegStamp::at(1000))
         .unwrap();
@@ -766,8 +766,8 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
     let keypair_b = node_b.identity().keypair();
     let epoch_b = node_b.startup_epoch();
     let noise_msg1_b = node_b
-        .handshakes
-        .get_mut(&link_b_out)
+        .peers
+        .handshake_mut(&link_b_out)
         .unwrap()
         .start_handshake(keypair_b, epoch_b, LegStamp::at(1000))
         .unwrap();

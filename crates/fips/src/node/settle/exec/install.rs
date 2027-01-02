@@ -310,7 +310,7 @@ impl Node {
         let mmp = self.config().node.mmp.clone();
         let params = crate::node::handlers::rekey::link_params(&self.config().node);
         let path_params = crate::node::handlers::path::path_params(&self.config().node);
-        let record = self.link_records.take(
+        let record = self.peers.take_record(
             verified_identity.node_addr(),
             remote_epoch.unwrap_or_default(),
         );
@@ -386,7 +386,7 @@ pub(super) async fn promoted_note(node: &mut Node, r: &mut Run) {
 /// it; record that msg1 itself, since a copy of it after the session can
 /// rekey is not a rekey and must not arm a pending; and its ephemeral.
 pub(super) async fn setup_note(node: &mut Node, r: &mut Run) {
-    let Some(entry) = link(&r.t).and_then(|link| node.handshakes.get_mut(&link)) else {
+    let Some(entry) = link(&r.t).and_then(|link| node.peers.handshake_mut(&link)) else {
         return;
     };
     let msg1 = entry.take_msg1().unwrap_or_default();

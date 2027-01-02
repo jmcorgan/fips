@@ -84,8 +84,8 @@ that stays on its link, and runs `ADOPT`.
   after it.
 - `end.rs`: the end of a handshake that installs no peer, which the handlers
   of dials, answers, redials and timeouts all call once the core has given the
-  handshake up or retired its link: `Node::drop_handshake`, which drops its
-  entry and its link, `Node::end_handshake`, which then closes the connections
+  handshake up or retired its link: `Node::drop_handshake`, which has the peer
+  table drop its entry and its link, `Node::end_handshake`, which then closes the connections
   the core found unused, and `Node::retired_leg`, which also drops the adopted
   NAT traversal transport the handshake was the last thing on. What a place
   says or counts about the handshake stays there, and so does its choice

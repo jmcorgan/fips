@@ -171,7 +171,7 @@ pub(super) async fn prove_leg(node: &mut Node, peer: &NodeAddr) -> bool {
     let Some(redial) = node.peers.redials().of(peer) else {
         return false;
     };
-    let Some(from) = node.handshakes.get(&redial.link).and_then(|e| {
+    let Some(from) = node.peers.handshakes().get(&redial.link).and_then(|e| {
         Some(crate::proto::settle::links::Pair {
             transport: e.conn_transport_id()?,
             addr: e.conn_source_addr()?.clone(),
@@ -472,8 +472,8 @@ pub(super) fn seed_completed_connection_from(
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let msg1 = node
-        .handshakes
-        .get_mut(&link_id)
+        .peers
+        .handshake_mut(&link_id)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, LegStamp::at(current_time_ms))
         .unwrap();
@@ -493,8 +493,8 @@ pub(super) fn seed_completed_connection_from(
         .unwrap();
 
     // Complete initiator handshake
-    node.handshakes
-        .get_mut(&link_id)
+    node.peers
+        .handshake_mut(&link_id)
         .unwrap()
         .complete_handshake(&msg2, LegStamp::at(current_time_ms))
         .unwrap();

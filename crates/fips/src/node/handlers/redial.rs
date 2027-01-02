@@ -229,7 +229,7 @@ impl Node {
             return;
         }
         entry.set_conn_handshake_msg2(wire_msg2.clone());
-        self.handshakes.add(link, entry);
+        self.peers.add_handshake(link, entry);
         if restart {
             self.stats_mut().handshake.restarts_held += 1;
             debug!(
@@ -339,7 +339,8 @@ impl Node {
         packet: &ReceivedPacket,
     ) -> bool {
         let opened = self
-            .handshakes
+            .peers
+            .handshakes()
             .get(&redial.link)
             .and_then(|e| e.leg())
             .and_then(|leg| leg.noise_session.as_ref())
@@ -387,7 +388,7 @@ impl Node {
             return;
         };
         let Some((identity, transport_id, remote_addr)) =
-            self.handshakes.get(&link).and_then(|e| {
+            self.peers.handshakes().get(&link).and_then(|e| {
                 Some((
                     *e.conn_expected_identity()?,
                     e.conn_transport_id()?,
@@ -480,7 +481,8 @@ impl Node {
             return;
         }
         let Some((identity, transport_id, remote_addr)) = self
-            .handshakes
+            .peers
+            .handshakes()
             .get(&link)
             .filter(|e| e.conn_their_index().is_some())
             .and_then(|e| {
@@ -563,13 +565,7 @@ impl Node {
                 Output::Retry { peer } => self.note_link_dead(peer, Self::peering_now()),
                 Output::Install(i) => {
                     ours = Some(SessionIndex::new(i.lease.index()));
-                    if let Some(old) = self
-                        .handshakes
-                        .get_mut(&link)
-                        .and_then(|e| e.set_conn_our_index(i.lease))
-                    {
-                        self.free_lease(old);
-                    }
+                    self.peers.lease_handshake(&link, i.lease);
                 }
                 Output::Free { lease } => self.free_lease(lease),
                 // The removal's connections are closed by its plan, from the
@@ -669,7 +665,8 @@ impl Node {
             )
         });
         let (transport_id, remote_addr) = self
-            .handshakes
+            .peers
+            .handshakes()
             .get(&link)
             .map(|e| (e.conn_transport_id(), e.conn_source_addr().cloned()))
             .unwrap_or_default();
@@ -713,7 +710,7 @@ impl Node {
         use crate::proto::fmp::wire::{
             build_encrypted, build_established_header, prepend_inner_header,
         };
-        let Some(entry) = self.handshakes.get_mut(&link) else {
+        let Some(entry) = self.peers.handshake_mut(&link) else {
             return false;
         };
         let (Some(theirs), Some(tid), Some(addr)) = (
@@ -794,19 +791,16 @@ impl Node {
         };
         // The leg's session, its lease and the peer's index leave the
         // handshake entry, so retiring the entry frees none of them.
-        let Some(entry) = self.handshakes.get_mut(&link) else {
-            self.free_lease(install.lease);
+        let leased = self.peers.lease_handshake(&link, install.lease);
+        let entry = self.peers.handshake_mut(&link).filter(|_| leased);
+        let Some(entry) = entry else {
             self.retired_leg(link, closes).await;
             return;
         };
-        let old = entry.set_conn_our_index(install.lease);
         let lease = entry.take_our_index();
         let theirs = entry.conn_their_index();
         let identity = entry.conn_expected_identity().copied();
         let session = entry.take_leg().and_then(|mut c| c.noise_session.take());
-        if let Some(old) = old {
-            self.free_lease(old);
-        }
         let to = self.peer_link(&peer);
         let (Some(lease), Some(theirs), Some(identity), Some(session), Some(to)) =
             (lease, theirs, identity, session, to)

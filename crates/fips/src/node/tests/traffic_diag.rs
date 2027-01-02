@@ -109,7 +109,7 @@ fn map_sizes(node: &Node) -> [usize; 6] {
         node.pending_outbound().len(),
         node.peers.links().len(),
         node.peers.links().index().len(),
-        node.handshakes.len(),
+        node.peers.handshakes().len(),
     ]
 }
 

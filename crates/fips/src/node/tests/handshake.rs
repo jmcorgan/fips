@@ -71,8 +71,8 @@ async fn test_two_node_handshake_udp() {
     let our_keypair_a = node_a.identity().keypair();
     let startup_epoch_a = node_a.startup_epoch();
     let noise_msg1 = node_a
-        .handshakes
-        .get_mut(&link_id_a)
+        .peers
+        .handshake_mut(&link_id_a)
         .unwrap()
         .start_handshake(our_keypair_a, startup_epoch_a, LegStamp::at(1000))
         .unwrap();
@@ -299,8 +299,8 @@ async fn test_run_rx_loop_handshake() {
     let our_keypair_a = node_a.identity().keypair();
     let startup_epoch_a = node_a.startup_epoch();
     let noise_msg1 = node_a
-        .handshakes
-        .get_mut(&link_id_a)
+        .peers
+        .handshake_mut(&link_id_a)
         .unwrap()
         .start_handshake(our_keypair_a, startup_epoch_a, LegStamp::at(1000))
         .unwrap();
@@ -491,8 +491,8 @@ async fn test_cross_connection_both_initiate() {
     let our_keypair_a = node_a.identity().keypair();
     let startup_epoch_a = node_a.startup_epoch();
     let noise_msg1_a = node_a
-        .handshakes
-        .get_mut(&link_id_a_out)
+        .peers
+        .handshake_mut(&link_id_a_out)
         .unwrap()
         .start_handshake(our_keypair_a, startup_epoch_a, LegStamp::at(1000))
         .unwrap();
@@ -533,8 +533,8 @@ async fn test_cross_connection_both_initiate() {
     let our_keypair_b = node_b.identity().keypair();
     let startup_epoch_b = node_b.startup_epoch();
     let noise_msg1_b = node_b
-        .handshakes
-        .get_mut(&link_id_b_out)
+        .peers
+        .handshake_mut(&link_id_b_out)
         .unwrap()
         .start_handshake(our_keypair_b, startup_epoch_b, LegStamp::at(1000))
         .unwrap();
@@ -699,8 +699,8 @@ async fn test_stale_connection_cleanup() {
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let _noise_msg1 = node
-        .handshakes
-        .get_mut(&link_id)
+        .peers
+        .handshake_mut(&link_id)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, Node::leg_stamp())
         .unwrap();
@@ -793,8 +793,8 @@ async fn test_failed_connection_cleanup() {
     let our_keypair = node.identity().keypair();
     let startup_epoch = node.startup_epoch();
     let _noise_msg1 = node
-        .handshakes
-        .get_mut(&link_id)
+        .peers
+        .handshake_mut(&link_id)
         .unwrap()
         .start_handshake(our_keypair, startup_epoch, Node::leg_stamp())
         .unwrap();
@@ -817,8 +817,8 @@ async fn test_failed_connection_cleanup() {
     // the failure carrier the stale-connection sweep reads.
     {
         let entry = node
-            .handshakes
-            .get_mut(&link_id)
+            .peers
+            .handshake_mut(&link_id)
             .expect("entry seeded by the handshake seeder");
         entry.fail();
         assert!(entry.is_failed());
@@ -925,7 +925,7 @@ async fn test_resend_scheduling() {
     let _ = machine.set_conn_our_index(our_lease);
     machine.set_conn_transport_id(transport_id);
     machine.set_leg(conn.take_leg().unwrap());
-    node.handshakes.raw().insert(link_id, machine);
+    node.peers.raw_handshakes().raw().insert(link_id, machine);
     node.plant_dial_at(
         (transport_id, our_index.as_u32()),
         link_id,
@@ -993,7 +993,7 @@ async fn test_handshake_timeout_drive() {
     let _ = machine.set_conn_our_index(our_lease);
     machine.set_conn_transport_id(transport_id);
     machine.set_leg(conn.take_leg().unwrap());
-    node.handshakes.raw().insert(link_id, machine);
+    node.peers.raw_handshakes().raw().insert(link_id, machine);
     node.plant_dial_at((transport_id, our_index.as_u32()), link_id, None);
 
     assert_eq!(node.connection_count(), 1);
@@ -1008,7 +1008,7 @@ async fn test_handshake_timeout_drive() {
     );
     assert_eq!(node.peers.indices().count(), 0, "Session index freed");
     assert!(
-        !node.handshakes.contains_key(&link_id),
+        !node.peers.handshakes().contains_key(&link_id),
         "Handshake entry dropped with the reaped connection"
     );
     assert!(
@@ -2595,7 +2595,8 @@ async fn a_transient_msg2_failure_on_the_restart_path_leaves_the_fresh_leg_pendi
         "the restart's leg must have its own link beside the stale one"
     );
     assert!(
-        node.handshakes
+        node.peers
+            .handshakes()
             .get(&fresh_link)
             .is_some_and(|e| e.leg().is_some() && e.shown_state() == "received_msg1"),
         "a deferred msg2 must leave the entry pending, not promoted and not gone"
@@ -2680,8 +2681,8 @@ mod dead_encrypt_worker {
         let keypair = node_a.identity().keypair();
         let epoch = node_a.startup_epoch();
         let msg1 = node_a
-            .handshakes
-            .get_mut(&link_id)
+            .peers
+            .handshake_mut(&link_id)
             .unwrap()
             .start_handshake(keypair, epoch, LegStamp::at(1000))
             .unwrap();

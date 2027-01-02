@@ -1035,7 +1035,7 @@ async fn a_msg2_answering_our_dial_of_a_peer_barred_while_the_dial_was_in_flight
         "defect: the msg2 is refused as a barred peer's: {r:?}"
     );
     assert!(
-        nodes[1].node.get_peer(&a).is_none() && nodes[1].node.handshakes.is_empty(),
+        nodes[1].node.get_peer(&a).is_none() && nodes[1].node.peers.handshakes().is_empty(),
         "defect: the dial goes with the refusal"
     );
     cleanup_nodes(&mut nodes).await;

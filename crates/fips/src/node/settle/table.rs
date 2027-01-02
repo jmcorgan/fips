@@ -506,7 +506,7 @@ listed! {
         Silent,
         /// The restart gates' replay memory (the core's).
         Replayed,
-        /// `link_records`.
+        /// The replay records of closed links, which the peer table keeps.
         Records,
         /// The reconnect schedule.
         Reconnect,

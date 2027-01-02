@@ -30,10 +30,10 @@ field, at once.
   tests, `plant` and `planted`.
 - `peers/`: `PeerTable` (`Node.peers`), the owner of what the node holds of its
   peers: the authenticated peers, the settlement core with every step of it, the
-  links with the lookup by pair, the pending redials, the index allocator and the
-  next link's number. The wrappers of the handshakes in flight and of the bound
-  session indices, which `Node` still holds as fields, are defined there too. It
-  has a README of its own.
+  links with the lookup by pair, the handshakes in flight, the pending redials,
+  the index allocator, the next link's number, the replay records of closed links
+  and the limiter of msg1s. The wrapper of the bound session indices, which `Node`
+  still holds as a field, is defined there too. It has a README of its own.
 - `params.rs`: `settle_params`, the settlement core's parameters for a
   node's configuration: the core's defaults with the handshake timeout,
   the msg1 resend interval, multiplier and count, the cap on answers in

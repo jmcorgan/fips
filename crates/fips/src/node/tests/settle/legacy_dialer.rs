@@ -529,7 +529,7 @@ async fn reproduction(on: bool, c_smaller: bool) {
     assert_eq!(d.counters().redials_adopted, 1);
     assert_eq!(d.counters().redials_proven, 0);
     assert!(
-        d.nodes[S].node.handshakes.get(&leg).is_none()
+        d.nodes[S].node.peers.handshakes().get(&leg).is_none()
             && d.nodes[S].node.peers.links().get(&leg).is_none()
             && d.nodes[S].node.peers.redials().of(&c).is_none(),
         "the redial's link, handshake entry and pending redial are gone"

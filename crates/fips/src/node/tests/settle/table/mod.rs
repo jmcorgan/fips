@@ -494,7 +494,7 @@ fn read(
         Row::Handshake => {
             let entries: Vec<_> = covered(node, held)
                 .into_iter()
-                .filter(|id| node.handshakes.contains_key(id))
+                .filter(|id| node.peers.handshakes().contains_key(id))
                 .collect();
             format!("{entries:?}")
         }
@@ -660,7 +660,7 @@ fn read(
                 .collect();
             format!("{kept:?}")
         }
-        Row::Records => format!("{}", node.link_records.len()),
+        Row::Records => format!("{}", node.peers.records()),
     })
 }
 
@@ -1057,7 +1057,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         Row::Records => {
             let record = fips_core::proto::fmp::rekey::ik::setup_record(&msg1(), None)
                 .expect("precondition: a framed msg1 gives a record");
-            node.link_records.file(*peer, [0xd4; 8], record);
+            node.peers.file_record(*peer, [0xd4; 8], record);
         }
         Row::BleMark => dirty_mark(node, peer).await,
         Row::Capability => {
@@ -1231,7 +1231,7 @@ async fn plant(node: &mut Node, peer: &NodeAddr, row: Row) -> bool {
                 .get_peer(peer)
                 .map(ActivePeer::link_id)
                 .expect("precondition: the peer is held");
-            node.handshakes.raw().insert(
+            node.peers.raw_handshakes().raw().insert(
                 id,
                 crate::peer::handshake::Handshake::new_inbound(crate::proto::fmp::LegStamp::at(0)),
             );

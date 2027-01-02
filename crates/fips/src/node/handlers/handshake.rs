@@ -348,12 +348,7 @@ impl Node {
         &self,
         key: &crate::node::AddrKey,
     ) -> crate::proto::settle::links::Placement {
-        self.peers.placement(key, |id| {
-            self.connections()
-                .find(|(link, _)| **link == id)
-                .and_then(|(_, entry)| entry.conn_expected_identity())
-                .map(|identity| *identity.node_addr())
-        })
+        self.peers.placement(key)
     }
 
     /// The transport and address of `peer`'s established link, where a reply
@@ -521,10 +516,7 @@ impl Node {
         // here instead, releasing the slot at acquire time — silently, with
         // no clippy lint catching the difference. Do not "tidy" this
         // binding; the assertion below is what reds if it is tidied.
-        let _slot = match self
-            .msg1_rate_limiter
-            .start_handshake(class, HostClock.now())
-        {
+        let _slot = match self.peers.admit_msg1(class, HostClock.now()) {
             Ok(slot) => slot,
             Err(reason) => {
                 if let Some(suppressed) = self.handshake_line() {
@@ -549,7 +541,7 @@ impl Node {
         // `msg1_handler_holds_its_pending_slot_while_the_handler_runs`.
         #[cfg(test)]
         assert!(
-            self.msg1_rate_limiter.pending_count() > 0,
+            self.peers.limiter().pending_count() > 0,
             "the msg1 pending slot was released before the handler ran"
         );
 
@@ -1070,7 +1062,7 @@ impl Node {
             }
         }
         entry.set_conn_handshake_msg2(wire_msg2.clone());
-        self.handshakes.add(link_id, entry);
+        self.peers.add_handshake(link_id, entry);
 
         // Send the msg2, tell the core it went out, and promote the leg the
         // core installs; a transient send failure leaves the leg for the
@@ -1282,7 +1274,8 @@ impl Node {
     /// has learned no identity is left alone.
     async fn promote_resent(&mut self, link: LinkId, no: LinkNo, packet: &ReceivedPacket) {
         let Some(identity) = self
-            .handshakes
+            .peers
+            .handshakes()
             .get(&link)
             .filter(|e| e.conn_their_index().is_some())
             .and_then(|e| e.conn_expected_identity().copied())
@@ -1333,13 +1326,7 @@ impl Node {
             match o {
                 Output::Install(i) => {
                     let ours = SessionIndex::new(i.lease.index());
-                    if let Some(old) = self
-                        .handshakes
-                        .get_mut(&link)
-                        .and_then(|e| e.set_conn_our_index(i.lease))
-                    {
-                        self.free_lease(old);
-                    }
+                    self.peers.lease_handshake(&link, i.lease);
                     installed = Installed::Yes(ours);
                 }
                 Output::Reject {
@@ -1516,7 +1503,7 @@ impl Node {
                         error = %e,
                         "Failed to promote inbound connection"
                     );
-                    let entry = self.handshakes.get_mut(&link);
+                    let entry = self.peers.handshake_mut(&link);
                     let lease = entry.and_then(Handshake::take_our_index);
                     self.drop_handshake(link, None);
                     if let Some(lease) = lease {
@@ -2008,7 +1995,8 @@ impl Node {
         let link_id = match setup {
             Some(id)
                 if self
-                    .handshakes
+                    .peers
+                    .handshakes()
                     .get(&id)
                     .is_some_and(|entry| entry.leg().is_some()) =>
             {
@@ -2049,7 +2037,7 @@ impl Node {
         // wall stamp it keeps.
         let interval_ms = Self::interval_ms();
         let peer_identity = {
-            let entry = self.handshakes.get_mut(&link_id).unwrap();
+            let entry = self.peers.handshake_mut(&link_id).unwrap();
 
             let noise_msg2 = &packet.data[header.noise_msg2_offset..];
             if let Err(e) = entry.complete_handshake(
@@ -2122,7 +2110,7 @@ impl Node {
         // read. The dial's leg stays the settlement core's: the core takes
         // it, and its lease, when it decides on the msg2 below.
         let sent_msg1 = self.leg(link_id).map(|leg| leg.msg1().to_vec());
-        if let (Some(msg1), Some(entry)) = (&sent_msg1, self.handshakes.get_mut(&link_id)) {
+        if let (Some(msg1), Some(entry)) = (&sent_msg1, self.peers.handshake_mut(&link_id)) {
             entry.set_conn_handshake_msg1(msg1.clone());
         }
 
@@ -2190,7 +2178,8 @@ impl Node {
             return;
         };
         let msg2_epoch = self
-            .handshakes
+            .peers
+            .handshakes()
             .get(&link_id)
             .and_then(|e| e.conn_remote_epoch());
         // Read before the core decides: the silent count a restart's
@@ -2352,8 +2341,8 @@ impl Node {
             // take, whether or not a connection was carried, so none of this
             // block's exits leave a dangling entry.
             let taken_conn = self
-                .handshakes
-                .get_mut(&link_id)
+                .peers
+                .handshake_mut(&link_id)
                 .and_then(|entry| entry.take_leg());
             let sent_msg1_digest = sent_msg1.as_deref().map(Msg1Digest::of);
             self.remove_handshake(link_id);
@@ -2531,14 +2520,10 @@ impl Node {
             return;
         };
         let our_index = SessionIndex::new(install.lease.index());
-        let Some(entry) = self.handshakes.get_mut(&link_id) else {
-            self.free_lease(install.lease);
+        if !self.peers.lease_handshake(&link_id, install.lease) {
             return;
-        };
-        if let Some(old) = entry.set_conn_our_index(install.lease) {
-            self.free_lease(old);
         }
-        if let Some(entry) = self.handshakes.get_mut(&link_id) {
+        if let Some(entry) = self.peers.handshake_mut(&link_id) {
             entry.set_conn_their_index(header.sender_idx);
         }
 
@@ -2581,18 +2566,14 @@ impl Node {
         // reported below is unchanged.
         // An answer's leg leaves the legs here: the entry takes the lease the
         // shell drew for it, for the promotion.
-        if self.handshakes.contains_key(&link_id)
+        if self.peers.handshakes().contains_key(&link_id)
             && let Some(lease) = self.take_leg(link_id)
-            && let Some(old) = self
-                .handshakes
-                .get_mut(&link_id)
-                .and_then(|entry| entry.set_conn_our_index(lease))
         {
-            self.free_lease(old);
+            self.peers.lease_handshake(&link_id, lease);
         }
         let entry = self
-            .handshakes
-            .get_mut(&link_id)
+            .peers
+            .handshake_mut(&link_id)
             .ok_or(NodeError::ConnectionNotFound(link_id))?;
         let mut connection = entry
             .take_leg()
@@ -2642,8 +2623,8 @@ impl Node {
         // The lease that holds `our_index` moves from the entry to the
         // promoted peer's link rekey machine, or back to the allocator.
         let our_lease = self
-            .handshakes
-            .get_mut(&link_id)
+            .peers
+            .handshake_mut(&link_id)
             .and_then(Handshake::take_our_index)
             .ok_or_else(|| NodeError::PromotionFailed {
                 link_id,

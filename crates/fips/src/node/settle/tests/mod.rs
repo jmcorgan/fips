@@ -475,7 +475,7 @@ fn the_live_audit_fails_a_session_index_no_link_machine_binds() {
 fn the_live_audit_fails_a_handshake_entry_with_no_carrier() {
     let mut node = bare();
     let one = LinkId::new(1);
-    node.handshakes.add(one, entry());
+    node.peers.add_handshake(one, entry());
     audit::live(&node, "test");
 }
 

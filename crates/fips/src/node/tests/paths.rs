@@ -3343,8 +3343,18 @@ async fn a_beacon_from_a_live_peer_on_a_new_transport_probes_instead_of_dialling
     assert_eq!(nodes[0].node.peer_count(), 1);
     assert_eq!(nodes[1].node.peer_count(), 1);
     assert!(
-        !nodes[1].node.handshakes.values().any(|m| m.leg().is_some())
-            && !nodes[0].node.handshakes.values().any(|m| m.leg().is_some()),
+        !nodes[1]
+            .node
+            .peers
+            .handshakes()
+            .values()
+            .any(|m| m.leg().is_some())
+            && !nodes[0]
+                .node
+                .peers
+                .handshakes()
+                .values()
+                .any(|m| m.leg().is_some()),
         "no handshake is in flight at either end"
     );
     cleanup_nodes(&mut nodes).await;

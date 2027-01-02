@@ -298,7 +298,11 @@ async fn a_message_on_a_redial_leg_spends_the_legs_counter_and_a_refused_one_is_
         let redial = node.peers.redials().of(&a);
         let link = redial.expect("precondition: a redial is pending").link;
         let on_leg = |node: &Node| {
-            let leg = node.handshakes.get(&link).and_then(|entry| entry.leg());
+            let leg = node
+                .peers
+                .handshakes()
+                .get(&link)
+                .and_then(|entry| entry.leg());
             let session = leg.and_then(|leg| leg.noise_session.as_ref());
             let session = session.expect("the leg holds its session");
             session.current_send_counter()

@@ -15,29 +15,16 @@ use fips_core::transport::{LinkId, TransportId};
 
 impl Node {
     /// Drop what the node holds of the handshake on `link`, its entry and the
-    /// link, once the core has retired the link. Returns the transport the
-    /// handshake was on, if it had an entry that named one.
+    /// link, once the core has retired the link, and return the transport it was
+    /// on: [`PeerTable::drop_handshake`], which says what `unsent` is.
     ///
-    /// `unsent` is the pair of a dial given up before its msg1 went out, or of
-    /// an answer whose msg2 could not be sent: its link is forgotten whether or
-    /// not the table still has it ([`PeerTable::forget_link`]), rather than closed.
-    ///
-    /// [`PeerTable::forget_link`]: crate::node::settle::PeerTable::forget_link
+    /// [`PeerTable::drop_handshake`]: crate::node::settle::PeerTable::drop_handshake
     pub(in crate::node) fn drop_handshake(
         &mut self,
         link: LinkId,
         unsent: Option<&AddrKey>,
     ) -> Option<TransportId> {
-        let entry = self.handshakes.get(&link);
-        let transport = entry.and_then(|entry| entry.conn_transport_id());
-        self.remove_handshake(link);
-        match unsent {
-            Some(pair) => self.peers.forget_link(&link, pair),
-            None => {
-                self.remove_link(&link);
-            }
-        }
-        transport
+        self.peers.drop_handshake(link, unsent)
     }
 
     /// Give up the dial on `link` of `pair`, which has sent no msg1: the core

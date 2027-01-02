@@ -82,7 +82,8 @@ impl Node {
             // Logged before the cleanup, which drops the entry the fields are
             // read from.
             if let Some(entry) = self
-                .handshakes
+                .peers
+                .handshakes()
                 .get(&link)
                 .filter(|entry| entry.leg().is_some())
             {
@@ -127,7 +128,8 @@ impl Node {
         interval_now: u64,
         timeout_ms: u64,
     ) -> Vec<Stale> {
-        self.handshakes
+        self.peers
+            .handshakes()
             .iter()
             .filter(|(_, entry)| entry.leg().is_some())
             .filter(|(link_id, entry)| {
@@ -238,7 +240,7 @@ impl Node {
         }
         // The session index is the dial's leg's, or else the entry's.
         let leased = self.take_leg(link_id);
-        let entry = self.handshakes.get_mut(&link_id);
+        let entry = self.peers.handshake_mut(&link_id);
         if let Some(lease) = leased.or_else(|| entry.and_then(|entry| entry.take_our_index())) {
             self.free_lease(lease);
         }
@@ -469,7 +471,7 @@ impl Node {
             self.note_leg_timeout(peer, link, Self::peering_now());
         }
         let candidate = retry.and_then(|peer| self.dial_candidate(link, peer));
-        match (retry, self.handshakes.get(&link)) {
+        match (retry, self.peers.handshakes().get(&link)) {
             (None, Some(entry)) => debug!(
                 link_id = %link,
                 direction = %entry.conn_direction(),
@@ -494,7 +496,7 @@ impl Node {
         link: LinkId,
         peer: NodeAddr,
     ) -> Option<(NodeAddr, TransportId, TransportAddr, Source)> {
-        let entry = self.handshakes.get(&link)?;
+        let entry = self.peers.handshakes().get(&link)?;
         let source = match entry.dial_origin() {
             DialOrigin::Addressed => Source::Request,
             DialOrigin::MdnsAdvert => Source::Discovery,

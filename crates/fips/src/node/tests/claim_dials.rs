@@ -363,7 +363,7 @@ async fn origins_across_the_hand_off(
     assert_eq!(pending.len(), 1, "one dial to node 0");
     let at_connect = pending[0].origin;
     assert_eq!(
-        nodes[1].node.handshakes[&pending[0].link_id].dial_origin(),
+        nodes[1].node.peers.handshakes()[&pending[0].link_id].dial_origin(),
         at_connect,
         "the pending connect carries its machine's origin"
     );

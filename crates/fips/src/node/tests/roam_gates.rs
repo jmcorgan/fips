@@ -179,7 +179,7 @@ async fn an_admin_disconnect_of_the_held_peer_drops_its_pending_redial_and_a_lat
     let b = &pair.nodes[1].node;
     assert!(
         b.peers.redials().of(&a).is_none()
-            && b.handshakes.get(&pending.link).is_none()
+            && b.peers.handshakes().get(&pending.link).is_none()
             && b.peers.links().get(&pending.link).is_none()
             && !b.peers.indices().is_allocated(pending.index),
         "defect: the pending redial outlived the disconnect"

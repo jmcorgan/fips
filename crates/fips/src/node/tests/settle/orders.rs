@@ -333,7 +333,7 @@ async fn give_both(nodes: &mut [TestNode]) {
 fn nothing_left(node: &Node) {
     let left = (
         node.link_count(),
-        node.handshakes.len(),
+        node.peers.handshakes().len(),
         node.peering.pending_connects.len(),
     );
     assert_eq!(
@@ -1093,7 +1093,7 @@ async fn answer_held(nodes: &mut [TestNode], from: usize, to: usize) -> Received
     let absent = tn.node.runtime.transports.insert(tid, lo);
     absent.expect("just put there").stop().await.ok();
     assert_eq!(
-        (tn.node.link_count(), tn.node.handshakes.len()),
+        (tn.node.link_count(), tn.node.peers.handshakes().len()),
         (1, 1),
         "precondition: the answer waits"
     );

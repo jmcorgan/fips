@@ -14,7 +14,8 @@ use spanning_tree::{
 
 /// Count the in-flight handshake legs a node is running toward `peer`.
 fn outbound_leg_count(node: &Node, peer: &NodeAddr) -> usize {
-    node.handshakes
+    node.peers
+        .handshakes()
         .values()
         .filter(|machine| {
             machine.leg().is_some()
@@ -734,7 +735,7 @@ async fn test_api_connect_rejects_invalid_npub() {
         "the error should name the bad npub, got: {err}"
     );
     assert_eq!(node.peer_count(), 0);
-    assert!(node.handshakes.is_empty());
+    assert!(node.peers.handshakes().is_empty());
 }
 
 /// `connect` naming a transport the node does not have fails cleanly rather
@@ -758,7 +759,7 @@ async fn test_api_connect_without_a_matching_transport_fails_cleanly() {
 
     assert_eq!(node.peer_count(), 0, "no peer may be registered");
     assert!(
-        node.handshakes.is_empty(),
+        node.peers.handshakes().is_empty(),
         "no handshake leg may be left behind"
     );
     assert_eq!(outbound_leg_count(&node, &peer_addr), 0);
@@ -804,7 +805,7 @@ async fn test_api_disconnect_unknown_peer_changes_nothing() {
     let stranger = make_node();
 
     let peers_before = node.peer_count();
-    let machines_before = node.handshakes.len();
+    let machines_before = node.peers.handshakes().len();
     let links_before = node.peers.links().len();
 
     let err = node
@@ -814,7 +815,7 @@ async fn test_api_disconnect_unknown_peer_changes_nothing() {
     assert!(err.contains("peer not found"), "unexpected error: {err}");
 
     assert_eq!(node.peer_count(), peers_before);
-    assert_eq!(node.handshakes.len(), machines_before);
+    assert_eq!(node.peers.handshakes().len(), machines_before);
     assert_eq!(node.peers.links().len(), links_before);
 }
 
@@ -1323,7 +1324,7 @@ fn plant_lost_dial(
     machine.set_conn_transport_id(transport);
     machine.set_conn_source_addr(addr.clone());
     machine.set_leg(conn.take_leg().unwrap());
-    node.handshakes.raw().insert(link_id, machine);
+    node.peers.raw_handshakes().raw().insert(link_id, machine);
     node.peers.open_link(crate::transport::Link::connectionless(
         link_id,
         transport,
@@ -1370,7 +1371,7 @@ async fn lost_dial_sources(
     nodes[0].node.drive_peer_timers(dial_ms + 100_000).await;
 
     assert!(
-        !nodes[0].node.handshakes.contains_key(&link_id),
+        !nodes[0].node.peers.handshakes().contains_key(&link_id),
         "the timed-out leg is reaped"
     );
     let sources = sources_at(&nodes[0], &b_addr, t1, &lost);

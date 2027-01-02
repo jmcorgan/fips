@@ -1,5 +1,5 @@
-//! Tests of the peer table: the numbers it gives out, and the indices it lends
-//! a peer's machines and takes back.
+//! Tests of the peer table: the numbers it gives out, the indices it lends a
+//! peer's machines and takes back, and what goes with a handshake that ends.
 
 use super::*;
 use crate::config::MmpConfig;
@@ -12,8 +12,12 @@ use fips_core::utils::index::SessionIndex;
 
 /// The peer table of a node that is `me`, with no peers.
 fn table(me: &Identity) -> PeerTable {
-    let params = leg_params(&crate::Config::new().node);
-    PeerTable::new(Core::new(*me.node_addr(), params))
+    let config = crate::Config::new();
+    PeerTable::new(
+        Core::new(*me.node_addr(), leg_params(&config.node)),
+        crate::node::handlers::rekey::link_records(&config.node.limits),
+        crate::node::build_msg1_rate_limiter(&config),
+    )
 }
 
 /// What a test lends the machines of a peer of `me`, whose keys are `local`.
@@ -216,4 +220,75 @@ fn a_move_or_a_step_of_a_peer_not_held_takes_and_draws_no_index() {
     );
     assert!(out.is_none(), "defect: a peer that is not held was stepped");
     assert_eq!(table.indices().count(), 0, "defect: an index is out");
+}
+
+/// The entry of a handshake holds one index lease: the one it held goes back
+/// when another is put in, and one for a link with no entry goes straight back.
+#[test]
+fn an_index_lease_put_in_a_handshakes_entry_replaces_the_one_it_held() {
+    let mut table = table(&Identity::generate());
+    let link = table.next_link_id();
+    table.add_handshake(link, Handshake::new_inbound(LegStamp::at(1000)));
+    let mut ours = Vec::new();
+    for _ in 0..2 {
+        let lease = table.lease().unwrap();
+        ours.push(SessionIndex::new(lease.index()));
+        assert!(table.lease_handshake(&link, lease), "defect: no entry");
+    }
+    let held = |table: &PeerTable, index| table.indices().is_allocated(index);
+    assert_eq!(
+        (held(&table, ours[0]), held(&table, ours[1])),
+        (false, true),
+        "defect: whether the first and the second index are out"
+    );
+    let entry = table.handshakes().get(&link).unwrap();
+    assert_eq!(
+        entry.our_index(),
+        Some(ours[1]),
+        "defect: the entry's index"
+    );
+
+    let lease = table.lease().unwrap();
+    let none = table.next_link_id();
+    assert!(
+        !table.lease_handshake(&none, lease),
+        "defect: a link with no entry took a lease"
+    );
+    assert_eq!(
+        table.indices().count(),
+        1,
+        "defect: the indices that are out"
+    );
+}
+
+/// A handshake that ends takes its entry and its link with it, by either way of
+/// dropping the link, and names the transport it was on.
+#[test]
+fn a_dropped_handshake_takes_its_entry_and_its_link() {
+    for unsent in [false, true] {
+        let mut table = table(&Identity::generate());
+        let (link, on) = (table.next_link_id(), TransportId::new(7));
+        let at = TransportAddr::from_string("10.0.0.1:1");
+        let pair = (on, at.clone());
+        let opened = Link::connectionless(link, on, at, LinkDirection::Outbound, Duration::ZERO);
+        table.open_link(opened);
+        let mut entry = Handshake::new_inbound(LegStamp::at(1000));
+        entry.set_conn_transport_id(on);
+        table.add_handshake(link, entry);
+
+        let was = table.drop_handshake(link, unsent.then_some(&pair));
+
+        assert_eq!(was, Some(on), "defect: the transport named");
+        let left = (table.handshakes().len(), table.links().len());
+        assert_eq!(left, (0, 0), "defect: the entries and the links left");
+        assert!(
+            table.links().index().is_empty(),
+            "defect: the link is still found at its pair"
+        );
+        assert_eq!(
+            table.drop_handshake(link, None),
+            None,
+            "defect: a handshake that is gone names a transport"
+        );
+    }
 }

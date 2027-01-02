@@ -64,7 +64,7 @@ fn enqueue_open(node: &mut Node, npub: &str, transport: &str, addr: &str) {
 
 /// Whether any outbound handshake leg expects `target`.
 fn dialing(node: &Node, target: &NodeAddr) -> bool {
-    node.handshakes.iter().any(|(_, m)| {
+    node.peers.handshakes().iter().any(|(_, m)| {
         m.conn_expected_identity()
             .is_some_and(|id| id.node_addr() == target)
     })
@@ -101,7 +101,8 @@ async fn an_open_discovery_udp_host_name_that_resolves_to_a_routable_address_is_
     capped(node.process_pending_retries(Node::peering_now())).await;
 
     let dialed: Vec<String> = node
-        .handshakes
+        .peers
+        .handshakes()
         .iter()
         .filter(|(_, m)| {
             m.conn_expected_identity()

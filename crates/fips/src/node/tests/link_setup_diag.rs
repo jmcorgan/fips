@@ -702,7 +702,7 @@ async fn dial(from: &mut Side, to: &Side) -> (Vec<u8>, SessionIndex) {
         .unwrap();
     let keypair = from.node.identity().keypair();
     let epoch = from.node.startup_epoch();
-    let machine = from.node.handshakes.get_mut(&link_id).unwrap();
+    let machine = from.node.peers.handshake_mut(&link_id).unwrap();
     let noise_msg1 = machine
         .start_handshake(keypair, epoch, LegStamp::at(1000))
         .unwrap();
