@@ -243,6 +243,69 @@ fn the_check_of_the_direction_fails_when_it_reads_no_source() {
     assert_one_direction(&[], &transport_words());
 }
 
+/// Names of what a host has, beside those that [`words`] finds: the standard
+/// library, which has sockets, files and threads, the crates a driver goes by, and
+/// what a `cfg` asks of the system it builds for.
+const HOST: &[&str] = &[
+    "std",
+    "libc",
+    "tokio",
+    "target_os",
+    "target_family",
+    "target_arch",
+    "target_env",
+    "target_vendor",
+    "unix",
+    "windows",
+];
+
+/// The names in `source` that what the transports decide does not use.
+fn host_words(source: &str) -> Vec<String> {
+    let toks = tokens(source).into_iter().map(|(_, word)| word);
+    let mut found = words(source);
+    found.extend(toks.filter(|word| HOST.contains(&word.as_str())));
+    found
+}
+
+/// Each transport has one half here for every system it runs on, so that half is
+/// told the time and what the system showed, and asks for neither.
+#[test]
+fn what_the_transports_decide_has_no_clock_socket_log_or_platform_of_its_own() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/transport");
+    let files = sources(&dir);
+    for want in ["ethernet/loops.rs", "presence/machine.rs", "stream/mod.rs"] {
+        assert!(files.contains(&dir.join(want)), "{want} is not read");
+    }
+    for path in files {
+        let source = with_lf(&fs::read_to_string(&path).expect("a source reads"));
+        assert_eq!(
+            host_words(&source),
+            Vec::<String>::new(),
+            "defect: {path:?} does more than decide"
+        );
+    }
+}
+
+#[test]
+fn a_clock_a_socket_a_log_line_or_a_platform_is_found_in_what_a_transport_decides() {
+    for (line, word) in [
+        ("fn go() -> u64 { crate::time::mono_ms() }", "mono_ms"),
+        ("fn go(clock: &impl Clock) { clock.now(); }", "now"),
+        ("fn go() { warn!(\"gone\") }", "warn"),
+        ("async fn go() {}", "async"),
+        ("use std::net::UdpSocket;", "std"),
+        ("use tokio::time::Instant;", "tokio"),
+        ("const NONE: i32 = libc::ENXIO;", "libc"),
+        ("#[cfg(target_os = \"linux\")]", "target_os"),
+        ("#[cfg(not(unix))]", "unix"),
+        ("const ON: bool = cfg!(windows);", "windows"),
+    ] {
+        assert_eq!(host_words(line), [word], "defect: {line}");
+    }
+    let told = "// the std clock, on target_os = linux\nfn go<I>(now: I) -> I { now }";
+    assert_eq!(host_words(told), Vec::<String>::new());
+}
+
 const TOY: &str = "struct Toy {\n    held: u64,\n}\n";
 
 #[test]

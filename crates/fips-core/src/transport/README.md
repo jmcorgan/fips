@@ -49,7 +49,9 @@ here, `fips_core::transport::...`; fips-mesh re-exports none of them but
   the crate names only the types `mod.rs` re-exports from `types`, never a
   module here: the protocol does not know how a transport works. A test in
   `../tests/scan.rs` reads the crate's sources and fails on any other path.
-- **No I/O.** No sockets, no clocks and no async code. A helper that
+- **No I/O.** No sockets, no clocks, no log lines, no async code and no `cfg` on the
+  system it is built for: what differs between two systems is told to it. A test in
+  `../tests/scan.rs` reads the sources here and fails on any of them. A helper that
   needs the operating system, such as resolving a host name or reading a
   socket's local address, stays in fips-mesh's `transport` module.
 - **`from_socket_addr` does not allocate for formatting.** It writes the

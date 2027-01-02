@@ -19,6 +19,8 @@ module of that file, sees its private items and keeps its test names.
   reads a clock fails. No source outside `transport/` names more of it than
   the types its `mod.rs` re-exports from `types`; the ways to write such a
   path are each found when planted, and the check fails when it read nothing.
+  No source in `transport/` but the tests reads a clock, opens a socket, logs, waits
+  or asks which system it is built for; a planted line of each kind is found.
 
 - `testutil.rs`: tests for `testutil.rs` (`testutil::tests::...`): the
   bounded runner the rekey explorer uses runs its most jobs at once and
