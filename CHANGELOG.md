@@ -95,6 +95,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   beacons refused for want of room now has the target `fips::transport::ethernet`,
   like every other line of the transport, and no longer `...::ethernet::neighbor`.
 
+- The log line that tells of an Ethernet socket buffer clamped by the kernel now has
+  the target `fips::transport::ethernet::backend::af_packet`, and the one that tells
+  of a failed `BIOCSSEESENT` on macOS `fips::transport::ethernet::backend::bpf`. Both
+  were under `...::ethernet::io::platform`. A filter on `fips::transport::ethernet`
+  selects them as before.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a

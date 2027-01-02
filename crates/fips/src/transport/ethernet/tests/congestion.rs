@@ -25,7 +25,6 @@ fn unbound_transport() -> (EthernetTransport, super::super::PacketRx) {
     )
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn the_congestion_sample_reports_the_kernel_drop_total() {
     // Before this transport reported a count the node's sampler saw `None`
@@ -39,12 +38,4 @@ fn the_congestion_sample_reports_the_kernel_drop_total() {
         Some(12),
         "with no socket to read, a sample must not change the total"
     );
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-#[test]
-fn the_congestion_sample_reports_nothing_where_drops_are_not_read() {
-    let (eth, _rx) = unbound_transport();
-    eth.stats().record_kernel_drops(12);
-    assert_eq!(eth.congestion().recv_drops, None);
 }

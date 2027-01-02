@@ -22,7 +22,7 @@ fn invalid_interface_does_not_leak_socket() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "transport::ethernet::io::platform::tests::invalid_interface_does_not_leak_socket",
+                "transport::ethernet::backend::af_packet::tests::invalid_interface_does_not_leak_socket",
                 "--include-ignored",
                 "--nocapture",
             ])

@@ -216,6 +216,23 @@ async fn the_binder_stops_with_the_transport() {
     );
 }
 
+/// Where the backend says that a stop may wait for the binder, it does: once it
+/// answers, no task has the transport's state any more. The runtime has one
+/// thread, so a binder that was aborted and not awaited would still be there.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_stop_waits_until_the_binder_has_ended() {
+    let (mut eth, _rx) = absent_transport(true);
+    eth.start_async().await.expect("start");
+    assert_eq!(Arc::strong_count(&eth.shared), 2, "the binder runs");
+    eth.stop_async().await.expect("stop");
+    assert_eq!(
+        Arc::strong_count(&eth.shared),
+        1,
+        "the stop outran its binder"
+    );
+}
+
 #[tokio::test]
 async fn a_bind_fault_still_fails_the_start() {
     // Absence is a state the transport waits out; a fault is not. No

@@ -1,10 +1,20 @@
-//! AF_PACKET socket creation, binding, and ioctl helpers (Linux).
+//! The `AF_PACKET` socket of Linux: creation, binding, ioctl helpers, and the
+//! async wrapper, which waits for the descriptor through the runtime.
 
-use super::{interface_error, saturate_mtu};
+use super::Can;
 use crate::transport::TransportError;
+use crate::transport::ethernet::io::{interface_error, saturate_mtu};
 use crate::transport::sockbuf::{self, Buffer};
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+use tokio::io::unix::AsyncFd;
 use tracing::warn;
+
+/// The kernel unhooks a packet socket from an interface that is unregistered,
+/// and the runtime lets go of a task that waits on one as soon as it is aborted.
+pub(in crate::transport::ethernet) const CAN: Can = Can {
+    sees_unregister: true,
+    waits_on_stop: true,
+};
 
 /// Wrapper around an AF_PACKET SOCK_DGRAM file descriptor.
 ///
@@ -278,6 +288,64 @@ impl Drop for PacketSocket {
     }
 }
 
+/// A packet socket whose sends and reads wait in the runtime.
+pub struct AsyncPacketSocket {
+    inner: AsyncFd<PacketSocket>,
+}
+
+impl AsyncPacketSocket {
+    pub fn new(socket: PacketSocket) -> Result<Self, TransportError> {
+        // SAFETY: `PacketSocket` owns its descriptor and closes it only on
+        // drop, and its private `fd` is never reassigned, so the descriptor
+        // stays open and unchanged for the life of the `AsyncFd`.
+        let async_fd = unsafe { AsyncFd::register(socket) }
+            .map_err(|e| TransportError::StartFailed(format!("AsyncFd::register failed: {}", e)))?;
+        Ok(Self { inner: async_fd })
+    }
+
+    pub async fn send_to(&self, data: &[u8], dest_mac: &[u8; 6]) -> Result<usize, TransportError> {
+        loop {
+            let mut guard = self
+                .inner
+                .writable()
+                .await
+                .map_err(|e| TransportError::SendFailed(format!("writable wait: {}", e)))?;
+
+            match guard.try_io(|inner| inner.get_ref().send_to(data, dest_mac)) {
+                Ok(Ok(n)) => return Ok(n),
+                Ok(Err(e)) => return Err(crate::transport::send_error(e)),
+                Err(_would_block) => continue,
+            }
+        }
+    }
+
+    pub async fn recv_from(&self, buf: &mut [u8]) -> Result<(usize, [u8; 6]), TransportError> {
+        loop {
+            let mut guard = self
+                .inner
+                .readable()
+                .await
+                .map_err(|e| TransportError::RecvFailed(format!("readable wait: {}", e)))?;
+
+            match guard.try_io(|inner| inner.get_ref().recv_from(buf)) {
+                Ok(Ok(result)) => return Ok(result),
+                Ok(Err(e)) => return Err(TransportError::RecvFailed(format!("{}", e))),
+                Err(_would_block) => continue,
+            }
+        }
+    }
+
+    pub fn get_ref(&self) -> &PacketSocket {
+        self.inner.get_ref()
+    }
+
+    /// Shut down the socket, unblocking any pending recv.
+    ///
+    /// On Linux this is a no-op — aborting the tokio task suffices
+    /// since AsyncFd is cancellation-aware.
+    pub fn shutdown(&self) {}
+}
+
 // ============================================================================
 // ioctl helpers
 // ============================================================================
@@ -401,7 +469,7 @@ fn get_if_mtu(fd: RawFd, interface: &str, if_index: i32) -> Result<u16, Transpor
 }
 
 #[cfg(test)]
-#[path = "tests/io_linux.rs"]
+#[path = "tests/af_packet.rs"]
 mod drop_tests;
 
 #[cfg(test)]

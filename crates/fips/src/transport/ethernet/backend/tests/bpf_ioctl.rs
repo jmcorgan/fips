@@ -1,4 +1,4 @@
-//! Tests for `../io_macos.rs`: the BPF ioctl request numbers, checked against
+//! The BPF ioctl request numbers, checked against
 //! the `<sys/ioccom.h>` encoding of their `<net/bpf.h>` definitions, and the
 //! interface reads of a start.
 

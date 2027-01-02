@@ -1,8 +1,8 @@
 # `crates/fips/src/transport/ethernet/tests/`
 
-Unit tests for files in `crates/fips/src/transport/ethernet/` that keep their tests
-outside the source file. Each file here is a child module of the source file
-it tests, declared from that file as
+Unit tests for the files in `crates/fips/src/transport/ethernet/`. Those of the
+sockets are in `../backend/tests/`. Each file here is a child module of the source
+file it tests, declared from that file as
 `#[cfg(...)] #[path = "tests/<file>.rs"] mod <name>;`, so it can reach the
 source file's private items. `mod.rs` is the exception: it is the `tests`
 module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
@@ -10,8 +10,9 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 - `mod.rs` tests `../mod.rs`: the MAC address helpers; that a
   missing interface starts the transport absent and a bind fault fails the
   start; what a send, a second start, a stop and a drop do while the interface
-  is away; the presence edges published, kept while the channel is full and
-  delivered once there is room; that the time an absence may last runs from the
+  is away; that a stop waits for the binder to end, on Linux; the presence edges
+  published, kept while the channel is full and delivered once there is room; that
+  the time an absence may last runs from the
   start; that an interface gone during its bind is no failed bind; that a
   poisoned lock still answers; and the interface queries of
   `../io.rs`, asked of the loopback interface and of one that is not there.
@@ -54,10 +55,9 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 - `log.rs` tests `../mod.rs` as module `log_tests`: the words, the level, the
   fields and the target of every line about the interface, since operators and
   the integration suites search the log for them.
-- `congestion.rs` tests `../mod.rs` as module `congestion_tests`: on Linux
+- `congestion.rs` tests `../mod.rs` as module `congestion_tests`:
   the transport reports its kernel drop total to the node's congestion
-  sample, where it used to report nothing, and a sample with no socket to
-  read leaves the total as it was. Elsewhere it reports nothing.
+  sample, and a sample with no socket to read leaves the total as it was.
 - `medium.rs` tests `../mod.rs` as module `medium_tests`: the medium a
   transport reports is unknown until a binding has read it from the
   interface, and teardown forgets it, so a name that comes back on other
@@ -74,18 +74,6 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 - `io.rs` tests `../io.rs` as module `interface_tests`: `ENODEV` and `ENXIO` from a call on an
   interface report it absent, and any other error is a start failure naming
   the call.
-- `io_linux.rs` tests `../io_linux.rs` as module `drop_tests`: frames turned away by a full receive
-  buffer are counted by `take_drops`, and reading the count resets it. It
-  opens a packet socket on `lo`, so it needs `CAP_NET_RAW`; unprivileged it
-  returns early, and fails instead when `FIPS_TEST_PRIVILEGED` is set. Run
-  it by hand under `sudo` with that variable set. Its other tests need no
-  privilege: the MAC address and MTU reads each report an index no interface
-  has as absence, and both read `lo`.
-- `socket_leak.rs` tests `../io_linux.rs` as its `tests` module: an open that
-  fails, for a missing interface or an invalid name, leaves no descriptor
-  behind. It counts them in a child process that runs this one test by its full
-  name, so a rename has to change the name there too. It needs `CAP_NET_RAW`,
-  with the same rule as `io_linux.rs`.
 - `frames.rs` tests `../mod.rs` as module `frame_tests`: what `dispatch_frame`
   does with a received frame, with no socket. A frame from a group (multicast or
   broadcast) source address is dropped and counted in `group_drops`; the payload
@@ -128,20 +116,6 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   interface no host has, and the test puts its own tasks where a binding's
   would be, on the loopback interface where the device must be there. A real binding
   is not covered here.
-- `io_macos.rs` tests `../io_macos.rs` as module `ioctl_tests`: each BPF
-  ioctl request number it checks equals the `<sys/ioccom.h>` encoding of its
-  `<net/bpf.h>` definition. The checks are `const` assertions, evaluated when
-  the test target compiles, so the macOS cross-check on Linux fails on a wrong
-  number. The encoder is also checked against two requests already in use on
-  a Mac, so it is not only agreeing with itself. Its run-time tests, which
-  only a Mac runs, need no root: the MAC address and MTU reads each report an
-  interface that is gone as absent, and both read `lo0`.
-- `bpf.rs` tests `../io_macos.rs` as its `tests` module: a read is split into
-  its frames, with runts and a header that claims more than was read skipped;
-  the `bpf_hdr` layout is the kernel's; and the shutdown pipe the reader thread
-  waits on reads as it should. Two more are `#[ignore]`d, since they open a BPF
-  device as root: the kernel grants more than its default buffer, and the drop
-  count of a bound descriptor can be read. Only a Mac runs any of it.
 
 ## Rules
 
@@ -164,6 +138,5 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 - A transport opens its socket, and reopens it after a recreate, in the
   calling thread's network namespace, so each test runs its whole body
   inside `testutil::in_netns` on a current-thread runtime built there.
-- macOS (BPF) is compiled by the cross-check and not run. A check on
-  `io_macos.rs` that must hold without a Mac is written as a `const`
-  assertion in `io_macos.rs` here, since only compilation reaches it.
+- On macOS these tests are compiled by the cross-check here and run by GitHub CI
+  only.

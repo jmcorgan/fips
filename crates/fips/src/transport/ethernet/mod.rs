@@ -18,6 +18,7 @@
 //! `fips_core::transport::presence`.
 
 pub mod addr;
+mod backend;
 pub mod io;
 pub mod stats;
 
@@ -33,6 +34,7 @@ use crate::config::EthernetConfig;
 use crate::time::TimerInstant;
 use crate::transport::medium;
 use crate::transport::watcher::LinkWatcher;
+use backend::CAN;
 use fips_core::transport::ethernet::{
     Beacon, BeaconFailed, Beacons, HEADER_LEN, Heard, MAX_NEIGHBOURS, Neighbours, Reads,
     UNBOUND_MTU, buffer_len, data_frame, destination, hear, payload_mtu,
@@ -116,13 +118,13 @@ impl Binding {
 
     /// The index of the device the binding is attached to, as the socket
     /// reports it now ([`PacketSocket::bound_index`]): -1 once its interface was
-    /// unregistered, whether it came back or not. With no socket held, the index
-    /// stored at bind stands in. `None` with no binding.
+    /// unregistered, whether it came back or not. With no socket held, or one that
+    /// cannot tell, the index stored at bind stands in. `None` with no binding.
     fn held_index(&self) -> Option<i64> {
         let stored = self.bound_index.load(Ordering::Relaxed);
-        (stored != 0).then(|| {
-            self.socket()
-                .map_or(i64::from(stored), |s| i64::from(s.get_ref().bound_index()))
+        (stored != 0).then(|| match self.socket() {
+            Some(s) if CAN.sees_unregister => i64::from(s.get_ref().bound_index()),
+            _ => i64::from(stored),
         })
     }
 
@@ -404,32 +406,24 @@ impl EthernetTransport {
 
     /// Query transport-local congestion indicators.
     ///
-    /// On Linux and macOS this is the one reader of the socket's kernel drop
-    /// count (`PACKET_STATISTICS`, `BIOCGSTATS`): each call takes the drops
-    /// since the last one into the stats total and reports the total. The
-    /// node's congestion sample calls it once a second. Drops on a socket
-    /// torn down between two calls are not counted. Elsewhere the transport
-    /// cannot see the kernel's drops and reports none.
+    /// This is the one reader of the socket's kernel drop count
+    /// (`PACKET_STATISTICS`, `BIOCGSTATS`): each call takes the drops since the
+    /// last one into the stats total and reports the total. The node's congestion
+    /// sample calls it once a second. Drops on a socket torn down between two calls
+    /// are not counted.
     pub fn congestion(&self) -> super::TransportCongestion {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            if let Some(socket) = self.binding.socket() {
-                match socket.get_ref().take_drops() {
-                    Ok(drops) => self.stats.record_kernel_drops(drops),
-                    Err(e) => trace!(
-                        transport_id = %self.transport_id,
-                        error = %e,
-                        "Could not read the socket's kernel drop count"
-                    ),
-                }
-            }
-            super::TransportCongestion {
-                recv_drops: Some(self.stats.kernel_drops.load(Ordering::Relaxed)),
+        if let Some(socket) = self.binding.socket() {
+            match socket.get_ref().take_drops() {
+                Ok(drops) => self.stats.record_kernel_drops(drops),
+                Err(e) => trace!(
+                    transport_id = %self.transport_id,
+                    error = %e,
+                    "Could not read the socket's kernel drop count"
+                ),
             }
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            super::TransportCongestion::default()
+        super::TransportCongestion {
+            recv_drops: Some(self.stats.kernel_drops.load(Ordering::Relaxed)),
         }
     }
 
@@ -496,13 +490,11 @@ impl EthernetTransport {
         // stopped.
         self.context().drive(Event::Stop)?;
 
-        // The loops of the binding are aborted and not awaited. Nor is the binder on
-        // macOS: on a current_thread runtime an aborted task cannot be polled while
-        // we are blocked on its `JoinHandle`, which deadlocks.
+        // The loops of the binding are aborted and not awaited. The binder is, where
+        // that is safe.
         if let Some(task) = self.binder_task.take() {
             task.abort();
-            #[cfg(not(target_os = "macos"))]
-            {
+            if CAN.waits_on_stop {
                 let _ = task.await;
             }
         }

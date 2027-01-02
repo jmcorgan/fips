@@ -5,8 +5,7 @@ interface under their own EtherType (default `0x2121`), with neighbors
 found by broadcast beacons. On Linux it uses an `AF_PACKET` /
 `SOCK_DGRAM` socket; on macOS a BPF device (`/dev/bpf*`). It works on
 Wi-Fi interfaces as on wired ones. The module is `transport::ethernet`,
-declared in `../mod.rs` for Linux and macOS only. (`io.rs` still defines
-empty Windows placeholder types, which that gate keeps from compiling.)
+declared in `../mod.rs` for Linux and macOS only.
 
 The node builds one `EthernetTransport` per `transports.ethernet` entry,
 hands it its public key for beacons and a channel for presence edges, and
@@ -91,23 +90,16 @@ The bytes are written and read by `fips_core::transport::ethernet`.
   (Linux only), `detach_tests`, `congestion_tests`, `medium_tests`,
   `frame_tests`, `mtu_tests`, `send_tests` and `loop_tests` (Linux only),
   `exit_tests`, `log_tests` and `tests` from `tests/`.
-- `io.rs`: the socket abstraction. It selects the platform `PacketSocket`
-  by `#[path]` (`io_linux.rs` or `io_macos.rs`, compiled as its child
-  module `platform`) and provides `AsyncPacketSocket`: an `AsyncFd`
-  wrapper on Linux, and on macOS a dedicated reader thread doing blocking
-  BPF reads into a channel. It also holds the interface queries the binder
-  uses: `interface_present` (by `getifaddrs`, `IFF_UP` only),
-  `interface_index`, `interface_carrier`, `interface_error`, which tells an
-  interface that has gone from a fault for both backends, and `send_frame`,
-  the macOS reader thread's channel send that wakes on shutdown.
-- `io_linux.rs`: the `AF_PACKET` socket: open, bind by device index,
-  interface MTU and MAC, the kernel drop counter, and the socket's bound
-  index, read back to tell a replaced device.
-- `io_macos.rs`: the BPF socket. BPF works on whole frames, so `send_to`
-  prepends the 14-byte Ethernet header and `recv_from` strips it, and one
-  read can return several frames chained by `bpf_hdr`, split by
-  `parse_next_frame`. The ioctl numbers and structure sizes are written
-  out and held by compile-time assertions. Its tests run on macOS only.
+- `backend/`: the sockets, one file for each mechanism: `AF_PACKET` on Linux and
+  BPF on macOS. Each states what it can do (`CAN`), where the two differ. Its
+  README describes it.
+- `io.rs`: what can be asked of an interface without a socket, spelled the same on
+  both platforms: `interface_present` (by `getifaddrs`, `IFF_UP` only),
+  `interface_index` and `interface_carrier`. It also holds what both backends read
+  an answer of the kernel by, `interface_error`, which tells an interface that has
+  gone from a fault, and `saturate_mtu`; and `send_frame`, the BPF reader thread's
+  channel send that wakes on shutdown. It re-exports `PacketSocket` and
+  `AsyncPacketSocket` from `backend/`, since this is their published path.
 - `addr.rs`: `parse_mac_string`, a colon-separated MAC to six bytes.
 - `stats.rs`: `EthernetStats` and the snapshot `show_transports` reports.
 - `tests/`: the unit tests kept out of the source files. Its README names
@@ -124,6 +116,8 @@ The bytes are written and read by `fips_core::transport::ethernet`.
   with the lock free, since on macOS the last drop waits for the reader thread.
 - `bind_now` fills the `Binding` before the machine hears of the bind, so the
   transport never reads as bound without a socket.
+- Nothing in `mod.rs` asks which platform it runs on. Where the sockets differ it
+  asks `backend::CAN`.
 - The transport object survives a detach. Configuration, `TransportId`
   and statistics persist; only the descriptor, its tasks and the neighbours heard
   through it go. Recovery from a dead socket is the binder's job: a task that
