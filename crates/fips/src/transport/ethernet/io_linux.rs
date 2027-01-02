@@ -95,6 +95,21 @@ impl PacketSocket {
         })
     }
 
+    /// A socket over a descriptor a test made, bound to no interface.
+    ///
+    /// Over a pipe every `recvfrom` and `sendto` fails with `ENOTSOCK`, which
+    /// is what a loop sees whose socket has died, without the privilege a real
+    /// one takes.
+    #[cfg(test)]
+    pub(crate) fn over(fd: OwnedFd) -> Self {
+        Self {
+            fd: fd.into_raw_fd(),
+            interface: "over".into(),
+            if_index: 0,
+            ethertype: 0,
+        }
+    }
+
     /// Get the interface index.
     pub fn if_index(&self) -> i32 {
         self.if_index

@@ -77,7 +77,8 @@ or the device it reads from is gone or replaced.
   whose source is a group address, since taking one as a peer would send
   link traffic to every host on the segment. It declares `rebind_tests`
   (Linux only), `detach_tests`, `congestion_tests`, `medium_tests`,
-  `frame_tests`, `mtu_tests`, `exit_tests` and `tests` from `tests/`.
+  `frame_tests`, `mtu_tests`, `send_tests` and `loop_tests` (Linux only),
+  `exit_tests` and `tests` from `tests/`.
 - `io.rs`: the socket abstraction. It selects the platform `PacketSocket`
   by `#[path]` (`io_linux.rs` or `io_macos.rs`, compiled as its child
   module `platform`) and provides `AsyncPacketSocket`: an `AsyncFd`

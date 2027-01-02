@@ -33,10 +33,19 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   then puts another in its place: reading the MAC address or the MTU reports
   the interface absent both times. A sixth sets the interface's MTU to 200:
   the start fails naming the least MTU, and a transport whose interface comes
-  back at 200 stays unbound until the MTU is raised to 1500.
+  back at 200 stays unbound, counting its failed binds, until the MTU is raised
+  to 1400, which ends that count, is the MTU the transport then reports, and lets
+  a packet of just that size in whole. A seventh takes the interface down and up:
+  the node is told of the binding, its end and the next one, once each, and the
+  transport reports two binds and no failed one. An eighth binds an interface
+  that `sysfs` calls a wired card, through a directory mounted over the real one,
+  and the transport reports that medium until it stops.
 - `detach.rs` tests `../mod.rs` as module `detach_tests`: a beacon buffered
   before the interface detaches is dropped with the binding, not left for
-  the next discovery tick to drain. It needs no root and runs in the normal
+  the next discovery tick to drain. A binder that begins with a binding the
+  start made tells the node once when its interface goes; a stop tells it once
+  if the interface was present and nothing if it was not; a drop tells it
+  nothing. A teardown ends every loop of its binding. It needs no root and runs in the normal
   test run: the transport names an interface no host has and is marked
   bound, so the binder's next probe takes the detach branch without a
   socket.
@@ -82,13 +91,30 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   `parse_mac_addr`, with no socket. A beacon or data frame from a group
   (multicast or broadcast) source address is dropped and counted in
   `group_drops`, and a send to a group destination is refused; the same
-  frames from a unicast source are buffered or delivered. It is the only
-  unprivileged test of the receive path, and runs in the normal test run.
+  frames from a unicast source are buffered or delivered. Every beacon counts
+  in `beacons_recv`, but one of another version, one with a bad key and any
+  with `listen` off is not buffered, and of 1025 senders the last is refused
+  and counted in `beacons_dropped`. An empty frame counts as nothing; an
+  unknown type or a malformed data frame counts as received and no more. One
+  test states the 3 bytes of the header; the other files reckon with
+  `HEADER_LEN`.
 - `mtu.rs` tests `../mod.rs` as module `mtu_tests`: the MTU of a binding is
-  the interface MTU less 3 or a smaller configured one; an interface MTU of
-  259 is the least accepted, and the refusal of a smaller one names the
-  interface, its MTU and 259; a transport that has never bound reports 1497.
-  It needs no socket.
+  the interface MTU less the frame header or a smaller configured one; an
+  interface MTU that leaves 256 bytes is the least accepted, and the refusal of
+  a smaller one names the interface, its MTU and that least one; a transport
+  that has never bound reports what a 1500-byte interface leaves. It needs no
+  socket.
+- `send.rs` tests `../mod.rs` as module `send_tests`, on Linux: a send on an
+  unbound transport is refused for the interface, then a frame over the MTU
+  for its size, with both numbers, and only then a bad address; none of them
+  moves a counter.
+- `loops.rs` tests `../mod.rs` as module `loop_tests`, on Linux and on a
+  paused clock: the receive loop waits 100, 200, 300 and 400 ms after its
+  first four errors in a row and ends at the fifth, and the beacon sender ends
+  at the third failure after its first beacon, whose own failure is not
+  counted. Ten errors with a frame after each do not end the receive loop, and each
+  is waited out for 100 ms. Both files use `PacketSocket::over`, a packet socket over a pipe:
+  it needs no privilege, and every read and send on it fails.
 - `exit.rs` tests `../mod.rs` as module `exit_tests`: `recv_task_finished`
   reports a transport only when its binder has ended and no receive loop
   runs, or its device is gone or replaced. The first case is asked through

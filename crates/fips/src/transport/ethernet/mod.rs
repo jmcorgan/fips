@@ -1708,6 +1708,14 @@ mod frame_tests;
 #[path = "tests/mtu.rs"]
 mod mtu_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/send.rs"]
+mod send_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/loops.rs"]
+mod loop_tests;
+
 #[cfg(test)]
 #[path = "tests/exit.rs"]
 mod exit_tests;

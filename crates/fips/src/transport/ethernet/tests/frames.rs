@@ -31,15 +31,20 @@ fn data_frame(payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// Run one frame through the dispatch with listening on, returning what it
-/// delivered and the discovery buffer's contents afterwards.
-fn dispatch(
-    frame: &[u8],
-    src: [u8; 6],
-) -> (Option<ReceivedPacket>, Vec<DiscoveredPeer>, EthernetStats) {
+/// What one frame came to: what it delivered, the discovery buffer's contents
+/// afterwards and the counters.
+type Heard = (Option<ReceivedPacket>, Vec<DiscoveredPeer>, EthernetStats);
+
+/// Run one frame through the dispatch with listening on.
+fn dispatch(frame: &[u8], src: [u8; 6]) -> Heard {
+    dispatch_listening(frame, src, true)
+}
+
+/// Run one frame through the dispatch.
+fn dispatch_listening(frame: &[u8], src: [u8; 6], listen: bool) -> Heard {
     let neighbors = NeighborBuffer::new(TransportId::new(1));
     let stats = EthernetStats::new();
-    let packet = dispatch_frame(frame, src, true, &neighbors, &stats, TransportId::new(1));
+    let packet = dispatch_frame(frame, src, listen, &neighbors, &stats, TransportId::new(1));
     (packet, neighbors.take(), stats)
 }
 
@@ -104,4 +109,103 @@ fn a_data_frame_from_a_unicast_source_is_delivered() {
 fn a_unicast_destination_is_accepted() {
     let mac = parse_mac_addr(&TransportAddr::from_bytes(&UNICAST)).unwrap();
     assert_eq!(mac, UNICAST);
+}
+
+/// The one place a test states the header's length as a number; the rest
+/// reckon with `HEADER_LEN`.
+#[test]
+fn the_header_before_a_payload_is_3_bytes() {
+    assert_eq!(HEADER_LEN, 3);
+    assert_eq!(data_frame(b"payload").len(), b"payload".len() + 3);
+}
+
+#[test]
+fn a_beacon_is_counted_but_not_buffered_with_listen_off() {
+    let beacon = build_beacon(&pubkey());
+    let (_, buffered, stats) = dispatch_listening(&beacon, UNICAST, true);
+    assert_eq!(buffered.len(), 1, "precondition: the beacon is a good one");
+    assert_eq!(stats.snapshot().beacons_recv, 1);
+
+    let (packet, buffered, stats) = dispatch_listening(&beacon, UNICAST, false);
+    assert!(packet.is_none());
+    assert!(
+        buffered.is_empty(),
+        "a transport that does not listen kept a neighbour"
+    );
+    assert_eq!(stats.snapshot().beacons_recv, 1);
+    assert_eq!(stats.snapshot().beacons_dropped, 0);
+}
+
+/// `beacons_recv` counts what came in under the beacon type, so a neighbour
+/// that speaks another version shows there and nowhere else.
+#[test]
+fn a_beacon_of_another_version_or_with_a_key_that_is_no_point_is_counted_but_not_buffered() {
+    let good = build_beacon(&pubkey());
+    let mut version = good;
+    version[1] = 0xff;
+    let mut key = good;
+    key[2..].fill(0xff);
+    for (what, beacon) in [
+        ("another version", &version[..]),
+        ("a key that is no point", &key[..]),
+        ("its last byte missing", &good[..good.len() - 1]),
+    ] {
+        let (packet, buffered, stats) = dispatch(beacon, UNICAST);
+        assert!(packet.is_none(), "{what}");
+        assert!(buffered.is_empty(), "{what}: buffered for dialing");
+        let counts = stats.snapshot();
+        assert_eq!(counts.beacons_recv, 1, "{what}");
+        assert_eq!(counts.beacons_dropped, 0, "{what}");
+    }
+}
+
+/// Every beacon is counted as received, and the one the full buffer refuses as
+/// dropped too.
+#[test]
+fn of_1025_neighbours_heard_1024_are_buffered_and_one_is_counted_as_dropped() {
+    let neighbors = NeighborBuffer::new(TransportId::new(1));
+    let stats = EthernetStats::new();
+    let beacon = build_beacon(&pubkey());
+    for n in 0..1025u16 {
+        let [high, low] = n.to_be_bytes();
+        let src = [0x02, 0, 0, 0, high, low];
+        let packet = dispatch_frame(&beacon, src, true, &neighbors, &stats, TransportId::new(1));
+        assert!(packet.is_none());
+    }
+    let counts = stats.snapshot();
+    assert_eq!(counts.beacons_recv, 1025);
+    assert_eq!(counts.beacons_dropped, 1);
+    assert_eq!(neighbors.take().len(), 1024);
+}
+
+/// What a frame is, its bytes, its source, and what it adds to `frames_recv`,
+/// `group_drops` and `beacons_recv`.
+type Counted<'a> = (&'static str, &'a [u8], [u8; 6], [u64; 3]);
+
+#[test]
+fn each_frame_is_counted_as_received_and_only_a_group_source_or_a_beacon_as_more() {
+    let data = data_frame(b"payload");
+    let truncated = &data[..data.len() - 1];
+    let cases: [Counted; 7] = [
+        ("empty", &[], UNICAST, [0, 0, 0]),
+        ("empty, from a group", &[], MULTICAST, [0, 0, 0]),
+        ("data", &data, UNICAST, [1, 0, 0]),
+        ("data, from a group", &data, MULTICAST, [1, 1, 0]),
+        ("unknown type", &[0x7f, 1, 2], UNICAST, [1, 0, 0]),
+        ("shorter than its header", &data[..2], UNICAST, [1, 0, 0]),
+        ("shorter than its length", truncated, UNICAST, [1, 0, 0]),
+    ];
+    for (what, frame, src, want) in cases {
+        let (packet, _, stats) = dispatch(frame, src);
+        let counts = stats.snapshot();
+        assert_eq!(
+            [counts.frames_recv, counts.group_drops, counts.beacons_recv],
+            want,
+            "{what}"
+        );
+        let bytes = if want[0] == 1 { frame.len() as u64 } else { 0 };
+        assert_eq!(counts.bytes_recv, bytes, "{what}");
+        assert_eq!(counts.frames_too_short, 0, "{what}");
+        assert_eq!(packet.is_some(), what == "data", "{what}");
+    }
 }

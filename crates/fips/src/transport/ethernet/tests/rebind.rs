@@ -433,6 +433,50 @@ fn a_bound_socket_whose_interface_was_deleted_or_replaced_reads_as_absent() {
     });
 }
 
+/// The node is told of a binding, of its end and of the next one, once each,
+/// and `show_transports` counts two binds and no failed one: an interface that
+/// is down is waited for, not tried.
+#[test]
+#[ignore = "needs root: creates network namespaces"]
+fn an_interface_taken_down_and_up_is_told_once_each_way_and_counts_as_no_failed_bind() {
+    BridgeNetns::new().run(|ns| async move {
+        let (mut node, _rx) = transport(1, NODE_IF, false);
+        let (tx, mut edges) = tokio::sync::mpsc::channel(8);
+        node.set_presence_tx(tx);
+        node.start_async()
+            .await
+            .expect("ethernet start (needs root in the netns)");
+        ns.ip(&["link", "set", NODE_IF, "down"]);
+        assert!(
+            reaches(&node, Presence::Absent).await,
+            "precondition: the interface went down"
+        );
+        // Long enough for the binder to ask twice more.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(
+            node.presence_state().attempts(),
+            0,
+            "an interface that is down was tried"
+        );
+        ns.ip(&["link", "set", NODE_IF, "up"]);
+        assert!(
+            reaches(&node, Presence::Present).await,
+            "not bound 30 s after the interface came up again"
+        );
+        // Past the next probe or two, which must add nothing.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        let handle = crate::transport::TransportHandle::Ethernet(node);
+        let shown = handle.interface_presence().expect("bound to an interface");
+        assert_eq!((shown.binds, shown.failed_attempts), (2, 0));
+        let mut told = Vec::new();
+        while let Ok(edge) = edges.try_recv() {
+            told.push(edge.present);
+        }
+        assert_eq!(told, [true, false, true]);
+    });
+}
+
 /// An interface too small to carry the least link MTU is refused at start,
 /// and one that comes back too small is left unbound and retried, so raising
 /// its MTU is enough to bring the transport back.
@@ -440,16 +484,17 @@ fn a_bound_socket_whose_interface_was_deleted_or_replaced_reads_as_absent() {
 #[ignore = "needs root: creates network namespaces"]
 fn an_interface_too_small_for_a_256_byte_link_is_not_bound_until_its_mtu_is_raised() {
     BridgeNetns::new().run(|ns| async move {
+        let least = (256 + HEADER_LEN).to_string();
         let (mut small, _rx) = transport(1, NODE_IF, false);
         ns.ip(&["link", "set", NODE_IF, "mtu", "200"]);
         let refused = small.start_async().await;
         assert!(
-            matches!(&refused, Err(TransportError::StartFailed(why)) if why.contains("259")),
+            matches!(&refused, Err(TransportError::StartFailed(why)) if why.contains(&least)),
             "a start on an interface of MTU 200: {refused:?}"
         );
 
         ns.ip(&["link", "set", NODE_IF, "mtu", "1500"]);
-        let (node, _rx) = start(2, NODE_IF, false).await;
+        let (node, mut rx) = start(2, NODE_IF, false).await;
         ns.ip(&["link", "set", NODE_IF, "down"]);
         assert!(
             reaches(&node, Presence::Absent).await,
@@ -463,12 +508,85 @@ fn an_interface_too_small_for_a_256_byte_link_is_not_bound_until_its_mtu_is_rais
             Presence::Present,
             "bound to an interface of MTU 200"
         );
+        assert!(
+            node.presence_state().attempts() >= 1,
+            "the binds the interface refused are not counted"
+        );
 
-        ns.ip(&["link", "set", NODE_IF, "mtu", "1500"]);
+        ns.ip(&["link", "set", NODE_IF, "mtu", "1400"]);
         assert!(
             reaches(&node, Presence::Present).await,
             "not bound 30 s after its MTU was raised"
         );
-        assert_eq!(node.mtu(), 1497);
+        assert_eq!(node.mtu(), 1400 - HEADER_LEN);
+        assert_eq!(
+            node.presence_state().attempts(),
+            0,
+            "a bind that worked ends the count of those that did not"
+        );
+
+        let (peer, _peer_rx) = start(3, PEER_IF, false).await;
+        let full = vec![0xa5; node.mtu().into()];
+        assert!(
+            delivered(
+                &peer,
+                ns.mac(NODE_IF),
+                &mut rx,
+                &full,
+                Duration::from_secs(10)
+            )
+            .await,
+            "a packet of the new MTU does not arrive whole"
+        );
     });
+}
+
+/// The path machine ranks a link's paths by the medium its transport reports. A
+/// veth has none that `sysfs` settles, so the test puts a directory of its own in
+/// the place of the one that lists the interfaces, where only its thread and the
+/// programs it runs see it.
+#[test]
+#[ignore = "needs root: creates network namespaces"]
+fn a_bound_transport_reports_the_medium_its_interface_has() {
+    BridgeNetns::new().run(|ns| async move {
+        let dir = std::env::temp_dir().join(format!("{}-sysfs", ns.0));
+        // What sysfs has for a network card: Ethernet frames, and hardware.
+        std::fs::create_dir_all(dir.join(NODE_IF).join("device")).unwrap();
+        std::fs::write(dir.join(NODE_IF).join("type"), "1\n").unwrap();
+        mount_over("/sys/class/net", &dir);
+
+        let (mut node, _rx) = start(1, NODE_IF, false).await;
+        let bound = node.medium();
+        node.stop_async().await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(bound, Medium::Wired);
+        assert_eq!(node.medium(), Medium::Unknown, "and no more once stopped");
+    });
+}
+
+/// Have `dir` appear at `target` for this thread and what it starts, and for
+/// nobody else.
+fn mount_over(target: &str, dir: &std::path::Path) {
+    use std::ffi::CString;
+    use std::ptr::null;
+    let c = |path: &str| CString::new(path).unwrap();
+    let (root, target, dir) = (c("/"), c(target), c(dir.to_str().unwrap()));
+    let ok = |call: &str, ret: libc::c_int| {
+        assert_eq!(ret, 0, "{call}: {}", std::io::Error::last_os_error());
+    };
+    // SAFETY: each path is a C string that outlives the calls, and the null
+    // pointers stand for arguments these calls do not read.
+    unsafe {
+        ok("unshare", libc::unshare(libc::CLONE_NEWNS));
+        let private = libc::MS_REC | libc::MS_PRIVATE;
+        let none = null::<libc::c_void>();
+        ok(
+            "mount --make-rprivate",
+            libc::mount(null(), root.as_ptr(), null(), private, none),
+        );
+        ok(
+            "mount --bind",
+            libc::mount(dir.as_ptr(), target.as_ptr(), null(), libc::MS_BIND, none),
+        );
+    }
 }
