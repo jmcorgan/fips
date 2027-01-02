@@ -869,6 +869,10 @@ impl Node {
         let Some(transport) = self.runtime.transports.get(&transport_id) else {
             return;
         };
+        act!(crate::node::order::Act::Connect {
+            on: transport_id,
+            to: remote_addr.clone(),
+        });
         match transport.connect(&remote_addr).await {
             Ok(()) => {
                 debug!(

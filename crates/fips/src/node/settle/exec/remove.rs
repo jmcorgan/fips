@@ -9,6 +9,8 @@
 
 use super::{Facts as Of, Run};
 use crate::node::diag::OrNone;
+#[cfg(test)]
+use crate::node::order::{Act, Inner};
 use crate::node::settle::table::{Cell, Row, Transition, cell};
 use crate::node::{AddrKey, Node};
 #[cfg(test)]
@@ -221,6 +223,7 @@ impl Node {
         // and its startup epoch, for the next link with the peer at that
         // epoch.
         if let Some((epoch, record)) = carried {
+            act!(Act::Inner(Inner::Filed));
             self.link_records.file(*node_addr, epoch, record);
         }
         self.run_link_outputs(node_addr, out);

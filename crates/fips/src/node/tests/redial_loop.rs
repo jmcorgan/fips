@@ -223,10 +223,10 @@ async fn a_master_peers_failover_after_its_session_has_rekeyed_has_its_own_traff
 /// fresh dial of A's identity at A's epoch, from a new address, that keeps
 /// its old session and sends session frames B cannot read, as the remote
 /// that moves its link to the other transport does.
-struct Looping {
-    pair: Pair,
+pub(super) struct Looping {
+    pub(super) pair: Pair,
     dialer: Option<Dialer>,
-    at: Option<(TransportId, TransportAddr)>,
+    pub(super) at: Option<(TransportId, TransportAddr)>,
     taps: Vec<tokio::sync::mpsc::UnboundedReceiver<ReceivedPacket>>,
     sidx: u32,
     counter: u64,
@@ -243,12 +243,12 @@ struct Looping {
     /// What reached that redial's address since the last redial began.
     to_held: Vec<ReceivedPacket>,
     /// The transport B holds A on, as the emulation last left it.
-    held_tid: TransportId,
+    pub(super) held_tid: TransportId,
 }
 
 /// Which transport an emulated redial comes from.
 #[derive(Clone, Copy, Debug)]
-enum Hop {
+pub(super) enum Hop {
     /// The one B does not hold A on.
     Alternate,
     /// The one B holds A on, at a new address.
@@ -267,7 +267,7 @@ impl Looping {
     /// A and B peered with `multipath`, then A held still, with B given a
     /// second transport; with `configure`, B holds A as a configured
     /// auto-connect peer. The emulated A sends no multipath capability.
-    async fn new(configure: bool, multipath: Multipath) -> Looping {
+    pub(super) async fn new(configure: bool, multipath: Multipath) -> Looping {
         let mut pair = Pair::new(multipath, true).await;
         second_transport(&mut pair.nodes[1], t2(), 1280);
         if configure {
@@ -432,7 +432,7 @@ impl Looping {
     /// The emulated A redials B from a new address on transport `tid`: a
     /// fresh msg1, B's msg2 read, and the first frame under it, which proves
     /// the redial. Whether B answered.
-    async fn redial(&mut self, tid: TransportId) -> bool {
+    pub(super) async fn redial(&mut self, tid: TransportId) -> bool {
         self.settle().await;
         self.held = self.dialer.take();
         self.to_held.clear();
@@ -465,6 +465,28 @@ impl Looping {
             self.held_tid = tid;
         }
         true
+    }
+
+    /// A fresh dial of B by the emulated A from a new address on transport
+    /// `tid`, for a test that hands B its packets itself: the msg1, the
+    /// address, what B sends there, and the dialer.
+    pub(super) fn fresh(
+        &mut self,
+        tid: TransportId,
+    ) -> (
+        Vec<u8>,
+        TransportAddr,
+        tokio::sync::mpsc::UnboundedReceiver<ReceivedPacket>,
+        Dialer,
+    ) {
+        let (at, rx) = super::spanning_tree::loopback_tap(tid);
+        self.sidx += 1;
+        let (dialer, msg1) = Dialer::new(
+            &self.pair.nodes[0].node,
+            &self.pair.nodes[1].node,
+            self.sidx,
+        );
+        (msg1, at, rx, dialer)
     }
 
     /// The emulated A redials B from a new address on transport `tid`, then
@@ -562,7 +584,7 @@ impl Looping {
 
     /// `secs` seconds with the emulated A sending what `talk` says once a
     /// second.
-    async fn talk(&mut self, secs: u64, talk: Talk) {
+    pub(super) async fn talk(&mut self, secs: u64, talk: Talk) {
         for s in 0..secs {
             match talk {
                 Talk::Unreadable => self.unreadable().await,
@@ -585,7 +607,13 @@ impl Looping {
     /// the transport `hop` picks against the one B holds A on, each
     /// followed by `talk`; stops at the first redial B does not answer, or
     /// once B no longer holds A. The redials answered.
-    async fn rounds(&mut self, rounds: usize, every: u64, talk: Talk, hop: Hop) -> usize {
+    pub(super) async fn rounds(
+        &mut self,
+        rounds: usize,
+        every: u64,
+        talk: Talk,
+        hop: Hop,
+    ) -> usize {
         let t1 = self.pair.nodes[1].transport_id;
         let mut answered = 0;
         for _ in 0..rounds {
@@ -609,7 +637,7 @@ impl Looping {
 
 /// What the emulated A sends between its redials.
 #[derive(Clone, Copy, Debug)]
-enum Talk {
+pub(super) enum Talk {
     /// A session frame B cannot read, once a second.
     Unreadable,
     /// The same, with B holding a session to A it has opened and A has not

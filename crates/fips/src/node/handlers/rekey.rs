@@ -11,6 +11,8 @@
 
 use crate::identity::OsEntropy;
 use crate::node::diag::{self, OrNone};
+#[cfg(test)]
+use crate::node::order::{Act, Inner};
 use crate::node::session::effect::RekeyNote;
 use crate::node::session::{SessionEvent, SessionInstant};
 use crate::node::settle::exec::Run;
@@ -719,9 +721,11 @@ impl Node {
         for output in out {
             match output {
                 LinkOutput::Bind { index, .. } => {
+                    act!(Act::Inner(Inner::Bound(index)));
                     self.peers_by_index.bind(index, *node_addr);
                 }
                 LinkOutput::Unbind { index, .. } => {
+                    act!(Act::Inner(Inner::Unbound(index)));
                     if !node_fault!(UnbindKept) {
                         self.peers_by_index.unbind(&index);
                     }
@@ -730,12 +734,14 @@ impl Node {
                     tag, index, recv, ..
                 } => self.delegate_link_epoch(node_addr, tag, index, recv),
                 LinkOutput::Revoke { index, .. } => {
+                    act!(Act::Inner(Inner::Revoked(index)));
                     #[cfg(unix)]
                     self.unregister_decrypt_worker_session(index);
                     #[cfg(not(unix))]
                     let _ = index;
                 }
                 LinkOutput::Release(lease) => {
+                    act!(Act::Inner(Inner::Freed(lease.index())));
                     let _ = self
                         .index_allocator
                         .free(SessionIndex::new(lease.release()));

@@ -21,6 +21,16 @@
 //! thread, so tests running side by side do not see each other's marks, and
 //! `Node` needs no field for them. What a worker or TUN thread does is not
 //! recorded. With two nodes in one test, arm the list around one call.
+//!
+//! A second list takes what the node does to a peer's connections: each
+//! packet sent, connection opened or closed and link marked as an active
+//! peer's, and each dial counted as failed, as an [`Act`]. [`act!`] writes one
+//! down where the node does it. Sends and closes are written by the loopback
+//! transport instead, so those of a node on another transport are not
+//! recorded, and a test adds the log lines of the same time
+//! (`tests/settle/orders.rs`), so that all of them are in one order. What the
+//! node changes only in what it holds itself, as it ends a peer or a handshake,
+//! is in the same list, each as an [`Inner`].
 
 #[cfg(test)]
 use crate::control::ControlMessage;
@@ -32,6 +42,8 @@ use crate::node::NodeState;
 use crate::node::lifecycle::supervisor::Child;
 #[cfg(test)]
 use crate::transport::PresenceTx;
+#[cfg(test)]
+use fips_core::transport::{TransportAddr, TransportId};
 #[cfg(test)]
 use std::cell::{Cell, RefCell};
 #[cfg(test)]
@@ -63,6 +75,85 @@ macro_rules! ordered {
     ($m:expr, $e:expr) => {
         $e
     };
+}
+
+/// Write down an [`Act`] in a test build. Nothing in any other.
+#[cfg(test)]
+macro_rules! act {
+    ($a:expr) => {
+        $crate::node::order::did(|| $a)
+    };
+}
+#[cfg(not(test))]
+macro_rules! act {
+    ($a:expr) => {};
+}
+
+/// Something the node did to a peer's connections, said, or changed in what it
+/// holds of the peer. What is done to a connection names the transport it was
+/// done on and the address it was done to.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    /// A packet was handed to the transport.
+    Send {
+        on: TransportId,
+        to: TransportAddr,
+        /// The phase its common prefix gives, if it parses.
+        phase: Option<u8>,
+        len: usize,
+        /// Whether the transport took it.
+        went: bool,
+    },
+    /// A connection was asked for.
+    Connect { on: TransportId, to: TransportAddr },
+    /// A connection was closed.
+    Close { on: TransportId, to: TransportAddr },
+    /// The pair was marked as the one that carries an active peer.
+    Mark { on: TransportId, to: TransportAddr },
+    /// That mark was taken off.
+    Unmark {
+        on: TransportId,
+        to: TransportAddr,
+        /// Whether the peer is gone, rather than on another pair.
+        gone: bool,
+    },
+    /// A dial of a peer that is not held was counted as failed.
+    DialFailed {
+        /// Whether that ended the peer's round of dials, so that a retry is
+        /// owed. It does not while another dial of the peer is open.
+        ended: bool,
+    },
+    /// Something only the node has was changed.
+    Inner(Inner),
+    /// A line was logged. Its fields are left out.
+    Line {
+        level: tracing::Level,
+        target: &'static str,
+        message: String,
+    },
+}
+
+/// A change of what the node holds of a peer or a handshake that nothing
+/// outside it sees, but for the decrypt workers it tells. An index is a session
+/// index.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Inner {
+    /// An index names a peer now.
+    Bound(u32),
+    /// It names none any more.
+    Unbound(u32),
+    /// The decrypt workers are to give up the session of an index.
+    Revoked(u32),
+    /// An index went back to the allocator with its lease.
+    Freed(u32),
+    /// The replay record of a closed link was kept for the next one.
+    Filed,
+    /// A link was dropped.
+    Link,
+    /// The entry of a handshake was dropped.
+    Entry,
 }
 
 /// One step, as a trace names it.
@@ -204,6 +295,8 @@ type Awaited = (Mark, Box<dyn FnOnce()>);
 thread_local! {
     /// The marks since [`arm`], or `None` while nothing is armed.
     static TRACE: RefCell<Option<Vec<Mark>>> = const { RefCell::new(None) };
+    /// The acts since [`watch`], or `None` while none are written down.
+    static ACTS: RefCell<Option<Vec<Act>>> = const { RefCell::new(None) };
     /// The closure [`on_lend`] installed, until a loop takes it.
     static LENDER: RefCell<Option<Lender>> = const { RefCell::new(None) };
     /// The closure [`on_presence`] installed, until a start takes it.
@@ -238,6 +331,30 @@ pub(crate) fn record(mark: Mark) {
     TRACE.with_borrow_mut(|trace| {
         if let Some(trace) = trace {
             trace.push(mark);
+        }
+    });
+}
+
+/// Start writing acts down, dropping whatever was written before.
+#[cfg(test)]
+pub(crate) fn watch() {
+    ACTS.set(Some(Vec::new()));
+}
+
+/// Stop writing acts down and return those since [`watch`], which a test must
+/// have called.
+#[cfg(test)]
+pub(crate) fn watched() -> Vec<Act> {
+    let acts = ACTS.take();
+    acts.expect("precondition: the acts are being written down")
+}
+
+/// Write down the act `make` builds, if acts are being written down.
+#[cfg(test)]
+pub(crate) fn did(make: impl FnOnce() -> Act) {
+    ACTS.with_borrow_mut(|acts| {
+        if let Some(acts) = acts {
+            acts.push(make());
         }
     });
 }

@@ -80,10 +80,14 @@ here bind to the host clock.
   the tick, of the receive loop's arms, and of a start and a stop. In a
   test build they write to a thread-local list that `tests/order.rs`
   compares with the written order; in any other, `mark!` is empty and
-  `ordered!` is the expression it wraps. The rest of the file (the marks,
-  the list, and what a test needs to make every arm of the loop ready)
-  exists only in test builds. `mod.rs` declares it first, so the macros
-  are in scope in every module here.
+  `ordered!` is the expression it wraps. `act!` does the same as `mark!` for
+  what is done to a peer's connections: each connect, mark and failed dial,
+  while the loopback transport writes down the sends and the closes, and for
+  what the node changes only in what it holds as a peer or a handshake ends
+  (`Inner`), and `tests/settle/orders.rs` compares them with its lists. The rest of the file
+  (the marks, the acts, the two lists, and what a test needs to make every arm
+  of the loop ready) exists only in test builds. `mod.rs` declares it first, so
+  the macros are in scope in every module here.
 - `work.rs`: the work queue, what is left to do of the event being handled. A
   part of the node that only decides returns the effects it asks for as a list,
   and `run` carries them out one at a time, handing each one's answer to the

@@ -365,21 +365,14 @@ async fn a_backward_wall_step_does_not_hold_a_tree_announce_past_its_interval() 
     );
 }
 
-/// A node holding a pending inbound handshake leg with its msg2 stored: a
-/// genuine msg1, stamped as intake stamps a received packet, whose msg2
-/// could not be sent, because the transport is on an interface no host has.
-/// The leg stays for the initiator's resend, as after an interface flap.
+/// An Ethernet transport `id` on an interface no host has, started: a send on
+/// it fails as one does while an interface is between two binds, which a
+/// handshake waits out.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-async fn pending_inbound_leg_holding_its_msg2() -> (Node, LinkId) {
+pub(super) async fn absent_ethernet(id: TransportId) -> crate::transport::TransportHandle {
     use crate::config::EthernetConfig;
-    use crate::proto::fmp::wire::build_msg1;
-    use crate::transport::TransportHandle;
     use crate::transport::ethernet::EthernetTransport;
 
-    let mut node = make_node_with(with_path(Config::new(), false));
-    let initiator = make_node_with(with_path(Config::new(), false));
-    let transport_id = TransportId::new(1);
-    node.supervisor.force(NodeState::Running);
     let config = EthernetConfig {
         interface: "fips-absent-x0".to_string(),
         ethertype: None,
@@ -395,13 +388,27 @@ async fn pending_inbound_leg_holding_its_msg2() -> (Node, LinkId) {
         role: crate::config::TransportRole::default(),
     };
     let (tx, _rx) = crate::transport::packet_channel(8);
-    let mut eth = EthernetTransport::new(transport_id, Some("lab".into()), config, tx);
+    let mut eth = EthernetTransport::new(id, Some("lab".into()), config, tx);
     eth.start_async()
         .await
         .expect("precondition: an absent interface is not a start failure");
-    node.runtime
-        .transports
-        .insert(transport_id, TransportHandle::Ethernet(eth));
+    crate::transport::TransportHandle::Ethernet(eth)
+}
+
+/// A node holding a pending inbound handshake leg with its msg2 stored: a
+/// genuine msg1, stamped as intake stamps a received packet, whose msg2
+/// could not be sent, because the transport is on an interface no host has.
+/// The leg stays for the initiator's resend, as after an interface flap.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn pending_inbound_leg_holding_its_msg2() -> (Node, LinkId) {
+    use crate::proto::fmp::wire::build_msg1;
+
+    let mut node = make_node_with(with_path(Config::new(), false));
+    let initiator = make_node_with(with_path(Config::new(), false));
+    let transport_id = TransportId::new(1);
+    node.supervisor.force(NodeState::Running);
+    let absent = absent_ethernet(transport_id).await;
+    node.runtime.transports.insert(transport_id, absent);
 
     let target = PeerIdentity::from_pubkey_full(node.identity().pubkey_full());
     let mut leg = outbound_leg(target, 1000);

@@ -9,6 +9,8 @@
 //! rebuilt after every step.
 
 use crate::node::Node;
+#[cfg(test)]
+use crate::node::order::{Act, Inner};
 use crate::node::settle::exec::{By, Removed};
 use crate::peer::{ActivePeer, PeerInstant};
 use crate::proto::settle::input::Input;
@@ -189,6 +191,7 @@ impl Node {
 
     /// Give `lease`'s index back to the allocator.
     pub(in crate::node) fn free_lease(&mut self, lease: crate::proto::rekey::IndexLease) {
+        act!(Act::Inner(Inner::Freed(lease.index())));
         let _ = self
             .index_allocator
             .free(fips_core::utils::index::SessionIndex::new(lease.release()));

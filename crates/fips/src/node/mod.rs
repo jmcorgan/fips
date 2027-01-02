@@ -3019,12 +3019,20 @@ impl Node {
     /// Entries a newer link has already claimed are left alone, since they no
     /// longer name this link.
     pub fn remove_link(&mut self, link_id: &LinkId) -> Option<Link> {
+        #[cfg(test)]
+        if self.links.contains_key(link_id) {
+            act!(order::Act::Inner(order::Inner::Link));
+        }
         self.links.close(&mut self.core, link_id)
     }
 
     /// Drop the handshake entry of `link`, if it has one: its handshake was
     /// promoted, given up or reaped.
     pub(in crate::node) fn remove_handshake(&mut self, link: LinkId) {
+        #[cfg(test)]
+        if self.handshakes.contains_key(&link) {
+            act!(order::Act::Inner(order::Inner::Entry));
+        }
         self.handshakes.drop(link);
     }
 
@@ -4739,14 +4747,19 @@ impl Node {
         let sent = transport.send_lane(lane, addr, data).await;
         if matches!(sent, Err(TransportError::NotConnected))
             && self.may_dial(link_id, transport.transport_id(), addr)
-            && let Err(e) = transport.connect(addr).await
         {
-            tracing::debug!(
-                link_id = %link_id,
-                remote_addr = %addr,
-                error = %e,
-                "Background connect not started"
-            );
+            act!(order::Act::Connect {
+                on: transport.transport_id(),
+                to: addr.clone(),
+            });
+            if let Err(e) = transport.connect(addr).await {
+                tracing::debug!(
+                    link_id = %link_id,
+                    remote_addr = %addr,
+                    error = %e,
+                    "Background connect not started"
+                );
+            }
         }
         sent
     }

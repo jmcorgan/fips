@@ -27,6 +27,7 @@ MoveKeepsOldPair	red	fips-mesh	node::tests::settle::links::a_crossed_dial_on_ano
 MoveKeepsOldPair	red	fips-mesh	node::tests::settle::links::a_crossed_dial_on_another_transport_keeps_an_index_entry_for_its_link_with_multipath_on	held-entry
 MoveAnnouncesFirst	red	fips-mesh	node::tests::control::test_api_connect_to_a_second_address_of_a_quiet_peer_dials_it_and_leaves_the_link_on_its_path	heartbeat must authenticate at node
 MoveAnnouncesFirst	red	fips-mesh	node::tests::rekey_parity::an_alternate_path_dial_on_an_aged_session_leaves_both_ends_able_to_authenticate	S receives L's heartbeat on its current session
+MoveAnnouncesFirst	red	fips-mesh	node::tests::settle::orders::a_won_crossing_moves_the_session
 MoveKeepsInboundLink	red	fips-mesh	node::tests::settle::crossing::crossed_tcp_dials_leave_the_smaller_node_on_the_link_it_dialed_smaller_first	link-cache
 MoveKeepsInboundLink	red	fips-core	proto::settle::table::tests::a_crossing_moves_the_smaller_node_and_retires_the_inbound_link	the inbound link is retired and its connection closed
 MoveKeepsInboundLink	red	fips-mesh	node::tests::settle::crossing::crossed_tcp_dials_leave_the_smaller_node_on_the_link_it_dialed_smaller_first_with_multipath_on	link-cache
@@ -186,7 +187,9 @@ NewPeerStartsRateLimited	red	fips-mesh	node::tests::settle::carry::a_peer_replac
 NewPeerStartsRateLimited	red	fips-mesh	node::tests::settle::table::promote::a_promotion_at_the_initiator_does_what_the_table_says
 DropInitiatorMark	red	fips-mesh	node::tests::settle::carry::the_ble_initiators_link_is_verified_before_any_responder_frame
 DropInitiatorMark	red	fips-mesh	node::tests::settle::table::promote::a_promotion_on_a_ble_link_marks_it_at_the_initiator_and_at_the_responders_first_frame
+DropInitiatorMark	red	fips-mesh	node::tests::settle::orders::a_msg2_that_promotes_marks_the_pair_before_the_announce
 RelinkClearsFirst	red	fips-mesh	node::tests::ble::an_inbound_claim_checked_while_its_peer_moves_links_is_still_declined	the newcomer claiming node 0 is declined as a duplicate
+RelinkClearsFirst	red	fips-mesh	node::tests::settle::orders::a_crossing_won_on_another_pair_marks_it_before_the_old_mark_goes
 TreeOnWall	red	fips-mesh	node::tests::settle::clock::a_backward_wall_step_does_not_hold_a_tree_announce_past_its_interval
 LoopingRootCounted	red	fips-core	proto::stp::tests::classify::a_parent_that_loops_on_a_smaller_root_leaves_the_node_under_a_peer_on_a_larger_one
 LoopingRootCounted	red	fips-core	proto::stp::tests::classify::a_root_beside_a_looping_path_to_a_smaller_root_takes_the_peer_that_offers_one
@@ -307,6 +310,7 @@ EpochAtCutover	red	fips-mesh	node::tests::rekey_parity::a_dial_from_a_restarted_
 ReleaseKeepsPairOpen	red	fips-mesh	node::tests::settle::table::paths::a_path_released_while_the_peer_sends_on_another_closes_its_connection_as_the_table_says_with_multipath_on
 ReleaseKeepsPairOpen	pass	fips-mesh	node::tests::settle::table::paths::a_path_released_while_the_peer_sends_on_it_keeps_its_connection_as_the_table_says_with_multipath_on
 ReleaseKeepsPairOpen	red	fips-mesh	node::tests::settle::readings::a_close_queued_with_nothing_on_its_pair_still_closes
+ReleaseKeepsPairOpen	red	fips-mesh	node::tests::settle::orders::a_released_path_has_its_connection_closed_in_the_same_step
 # DrainReadsNothing has no red line: no restart reaches the drain's re-check
 # of the close rule, since a restart is held as a leg and keeps its pair in
 # use through the teardown, so it queues no close for a pair the new link
@@ -334,6 +338,7 @@ UnbindKept	red	fips-mesh	node::tests::settle::table::remove::a_peer_whose_link_m
 AdminKeepsConnection	red	fips-mesh	node::tests::settle::table::remove::a_peer_the_operator_disconnects_is_removed_as_its_cells_say
 AdminKeepsConnection	red	fips-mesh	node::tests::settle::table::remove::a_peer_the_operator_disconnects_is_removed_as_its_cells_say_with_multipath_on
 AdminKeepsConnection	red	fips-mesh	node::tests::tcp::test_api_disconnect_closes_the_tcp_connection	the pooled TCP connection must not outlive the peer
+AdminKeepsConnection	red	fips-mesh	node::tests::settle::orders::an_operator_disconnect_notifies_first_and_closes_last
 CloseByPeerAddress	red	fips-mesh	node::tests::settle::crossing::a_reaped_dial_leaves_a_connection_another_dial_in_flight_uses
 CloseByPeerAddress	red	fips-mesh	node::tests::settle::crossing::a_reaped_dial_leaves_a_connection_another_dial_in_flight_uses_with_multipath_on
 CloseByPeerAddress	red	fips-mesh	node::tests::settle::crossing::a_reaped_ble_dial_leaves_the_channel_another_dial_in_flight_uses
@@ -829,6 +834,7 @@ RedialDropsIdentity	red	fips-mesh	node::tests::roam_rekey_unseen::a_rekey_msg1_f
 RedialDropsIdentity	red	fips-mesh	node::tests::roam_rekey_unseen::a_rekey_msg1_from_an_address_the_responder_has_not_seen_is_answered_as_a_redial_and_both_ends_keep_tree_filter_and_traffic_multipath_on
 RedialDropsIdentity	red	fips-mesh	node::tests::roam_redial::the_swap_keeps_the_redialers_tree_declaration_and_filter_and_the_responders_parent_when_the_redialer_was_its_parent
 RedialDropsIdentity	red	fips-mesh	node::tests::roam_redial::the_swap_keeps_the_redialers_tree_declaration_and_filter_and_the_responders_parent_when_the_redialer_was_its_parent_with_decrypt_workers
+RedialDropsIdentity	red	fips-mesh	node::tests::settle::orders::a_proven_redial_replaces_the_peer_without_touching_the_tree
 RedialNoSessionReopen	red	fips-mesh	node::tests::roam_gates::after_a_swap_end_to_end_traffic_flows_both_ways_on_a_reopened_session
 RedialNoSessionReopen	red	fips-mesh	node::tests::roam_gates::after_a_swap_end_to_end_traffic_flows_both_ways_on_a_reopened_session_with_decrypt_workers
 RedialNoSessionReopen	red	fips-mesh	node::tests::roam_rekey_unseen::a_rekey_msg1_from_an_address_the_responder_has_not_seen_keeps_end_to_end_traffic_flowing_both_ways_multipath_off
@@ -929,6 +935,7 @@ BarredRetried	red	fips-mesh	node::peering::reconcile::claim_tests::a_transport_n
 BarredRetried	red	fips-mesh	node::peering::reconcile::claim_tests::the_config_floor_does_not_dial_a_barred_auto_connect_peer
 RelayedCountsAsOwn	red	fips-mesh	node::tests::redial_loop::unreadable_frames_claiming_a_peer_relayed_by_a_transit_peer_while_its_redials_swap_on_one_transport_never_bar_it
 TripLegUnnoticed	red	fips-mesh	node::tests::redial_loop::a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unreadable_is_disconnected_and_refused_at_the_fourth	Disconnect on the refused redial's leg
+TripLegUnnoticed	red	fips-mesh	node::tests::settle::orders::a_redial_loop_notifies_on_both_links_before_either_closes
 TripHeldUnnoticed	red	fips-mesh	node::tests::redial_loop::a_peer_whose_redials_replace_its_peering_with_its_session_traffic_unreadable_is_disconnected_and_refused_at_the_fourth	Disconnect on the link B held A on
 FloorDialsBarred	red	fips-mesh	node::peering::reconcile::claim_tests::the_config_floor_does_not_dial_a_barred_auto_connect_peer
 BarredMsg2AsRestart	red	fips-mesh	node::tests::redial_loop::a_msg2_answering_our_dial_of_a_peer_barred_while_the_dial_was_in_flight_is_refused_as_barred

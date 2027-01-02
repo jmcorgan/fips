@@ -3,6 +3,8 @@
 //! on.
 
 use crate::node::Node;
+#[cfg(test)]
+use crate::node::order::Act;
 use fips_core::identity::NodeAddr;
 use fips_core::transport::{TransportAddr, TransportId};
 
@@ -41,11 +43,20 @@ impl Node {
                 && old != new
                 && let Some(transport) = self.runtime.transports.get(tid)
             {
+                act!(Act::Unmark {
+                    on: *tid,
+                    to: addr.clone(),
+                    gone: new.is_none(),
+                });
                 transport.clear_verified(addr, node, new.is_none()).await;
             }
             if let Some((tid, addr)) = &new
                 && let Some(transport) = self.runtime.transports.get(tid)
             {
+                act!(Act::Mark {
+                    on: *tid,
+                    to: addr.clone(),
+                });
                 transport.mark_verified(addr, node).await;
             }
             return;
@@ -53,12 +64,21 @@ impl Node {
         if let Some((tid, addr)) = &new
             && let Some(transport) = self.runtime.transports.get(tid)
         {
+            act!(Act::Mark {
+                on: *tid,
+                to: addr.clone(),
+            });
             transport.mark_verified(addr, node).await;
         }
         if let Some((tid, addr)) = &old
             && old != new
             && let Some(transport) = self.runtime.transports.get(tid)
         {
+            act!(Act::Unmark {
+                on: *tid,
+                to: addr.clone(),
+                gone: new.is_none(),
+            });
             transport.clear_verified(addr, node, new.is_none()).await;
         }
     }

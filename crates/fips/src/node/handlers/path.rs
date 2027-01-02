@@ -673,6 +673,10 @@ impl Node {
                     }
                 }
                 Output::Connect { to } => {
+                    act!(crate::node::order::Act::Connect {
+                        on: to.transport,
+                        to: to.addr.clone(),
+                    });
                     if let Some(transport) = self.runtime.transports.get(&to.transport)
                         && let Err(e) = transport.connect(&to.addr).await
                     {

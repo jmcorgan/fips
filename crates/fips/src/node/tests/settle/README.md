@@ -17,8 +17,9 @@ plain name runs multipath off, and its `_with_multipath_on` sibling runs it
 on. They are two tests and not one loop, since a pin that fails in a loop's
 first pass would never reach the second, and each pin has a line of its own
 in `testing/ignored-tests.txt`. `readings.rs` runs on, but for its one test
-named for off, and `cells.rs`'s heard crossing runs both ways. The other
-files run off, which is what they test.
+named for off, and `cells.rs`'s heard crossing runs both ways, as do those
+tests of `orders.rs` whose change can release a path. The other files run
+off, which is what they test.
 
 ## Files
 
@@ -299,6 +300,19 @@ files run off, which is what they test.
   acknowledged path Live, which `links-mirror` lets off for the active
   path alone; a record off its bundle fails the clause.
   Tests that need the audit to run carry `#[cfg(debug_assertions)]`.
+- `orders.rs`: the written order of what a node does to a peer's connections
+  in one step from a named state: a dial, its answer, a crossing, each way a
+  dial or an answer comes to nothing, each way a peer goes, a redial or a
+  restart's leg armed, proven, adopted, expired, given up or refused as a
+  loop, a rekey, and a path closed, released or offered. A test records every
+  packet sent, connection opened and closed, mark put on and taken off, failed
+  dial counted and line logged (`crates/fips/src/node/order.rs`) and compares
+  them, with the handshake counters that moved, with a list in the file. A
+  list that has to change means the behaviour changed. The lists of a peer that
+  goes or is replaced also have what nothing outside the node sees: each session
+  index bound, unbound, taken from the decrypt workers and freed, the closed
+  link's replay record filed, and each link and handshake entry dropped. A
+  close on Bluetooth is not recorded; `table/paths.rs` covers it.
 - `table/`: the transition table checked on real nodes. Its `mod.rs` is
   the harness: a reading of every row of a peer's state on one node
   (`Seen`), a writer that makes every row it can reach differ from a fresh

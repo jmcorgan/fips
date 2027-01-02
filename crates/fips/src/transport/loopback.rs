@@ -23,6 +23,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::{
     DiscoveredPeer, ReceivedPacket, Transport, TransportError, TransportState, TransportType,
 };
+use crate::node::order::{Act, did};
+use crate::proto::fmp::wire::CommonPrefix;
 use fips_core::transport::{TransportAddr, TransportId};
 
 /// Shared registry mapping each loopback address to the transport listening
@@ -245,6 +247,10 @@ impl LoopbackTransport {
 
     /// Record a `close_connection` call for `addr`.
     pub fn record_close(&self, addr: &TransportAddr) {
+        did(|| Act::Close {
+            on: self.transport_id,
+            to: addr.clone(),
+        });
         self.closed
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -279,6 +285,19 @@ impl LoopbackTransport {
         dest_addr: &TransportAddr,
         data: &[u8],
     ) -> Result<usize, TransportError> {
+        let sent = self.deliver(dest_addr, data);
+        did(|| Act::Send {
+            on: self.transport_id,
+            to: dest_addr.clone(),
+            phase: CommonPrefix::parse(data).map(|prefix| prefix.phase),
+            len: data.len(),
+            went: sent.is_ok(),
+        });
+        sent
+    }
+
+    /// The send of [`Self::send_async`], which waits for nothing.
+    fn deliver(&self, dest_addr: &TransportAddr, data: &[u8]) -> Result<usize, TransportError> {
         if self.unconnected.load(Ordering::Relaxed) {
             return Err(TransportError::NotConnected);
         }

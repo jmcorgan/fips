@@ -318,6 +318,35 @@ pub(crate) fn capture_logs_acting(
     (capture, guard)
 }
 
+/// Call `f` with the level, target and message of every line logged for the
+/// rest of the current scope, as it is logged and on the thread that logs it.
+///
+/// For a test that puts the lines in one order with something else it records.
+pub(crate) fn on_lines(
+    f: impl Fn(tracing::Level, &'static str, String) + Send + Sync + 'static,
+) -> tracing::subscriber::DefaultGuard {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    install_quiet_default();
+    tracing::subscriber::set_default(tracing_subscriber::registry().with(OnLine(f)))
+}
+
+/// The layer of [`on_lines`].
+struct OnLine<F>(F);
+
+impl<S, F> tracing_subscriber::Layer<S> for OnLine<F>
+where
+    S: tracing::Subscriber,
+    F: Fn(tracing::Level, &'static str, String) + 'static,
+{
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        let about = event.metadata();
+        (self.0)(*about.level(), about.target(), fields.message);
+    }
+}
+
 /// The layer of [`capture_logs_acting`].
 struct ActAt<F> {
     message: &'static str,

@@ -82,7 +82,9 @@ impl Node {
         if self.peers.contains_key(&node_addr) {
             return;
         }
-        if self.dial_round_open(&node_addr, ending) {
+        let ended = !self.dial_round_open(&node_addr, ending);
+        act!(crate::node::order::Act::DialFailed { ended });
+        if !ended {
             return;
         }
         let policy =
