@@ -214,7 +214,7 @@ async fn an_advert_that_arrives_after_an_operator_disconnect_is_not_dialed_when_
     node.initiate_peer_connections().await;
 
     let link = LinkId::new(7);
-    let index = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let index = node.peers.lease().unwrap();
     let now = Node::now_ms();
     let identity = seed_completed_connection_from(&mut node, link, &peer_id, now, |seed| {
         seed.with_our_index(index)

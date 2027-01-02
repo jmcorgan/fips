@@ -99,7 +99,6 @@ use crate::transport::tcp::TcpTransport;
 use crate::transport::tor::TorTransport;
 use crate::transport::udp::UdpTransport;
 use crate::transport::{Lane, Link, PacketRx, PacketTx, TransportError, TransportHandle};
-use crate::utils::index::IndexAllocator;
 use crate::{Config, ConfigError, Identity};
 use fips_core::cache::{Funding, Placed};
 use fips_core::identity::{IdentityError, NodeAddr, PeerIdentity};
@@ -512,9 +511,10 @@ pub struct Node {
     handshakes: settle::HandshakeMap,
 
     // === Peers (Active Phase) ===
-    /// The authenticated peers, by their verified address. Declared after
-    /// `runtime`, so that a node dropped without a stop drops its transports
-    /// before the peers with their connected sockets.
+    /// What the node holds of its peers: the authenticated peers, by their
+    /// verified address, the session indices that are out, and the next link's
+    /// number. Declared after `runtime`, so that a node dropped without a stop
+    /// drops its transports before the peers with their connected sockets.
     peers: settle::PeerTable,
 
     // === End-to-End Sessions ===
@@ -554,10 +554,6 @@ pub struct Node {
     /// its target. Stepped once per tick by `poll_probes`.
     probes: probes::Probes,
 
-    // === Counters ===
-    /// Next link ID to allocate.
-    next_link_id: u64,
-
     // === Node Statistics ===
     /// Handshake, MMP and transport counters; the sessions count their own, and
     /// the other families live on `metrics`.
@@ -572,8 +568,6 @@ pub struct Node {
     stats_history: stats_history::StatsHistory,
 
     // === Index-Based Session Dispatch ===
-    /// Allocator for session indices.
-    index_allocator: IndexAllocator,
     /// O(1) lookup: our_index → NodeAddr. Keyed by index alone: indices come
     /// from one global allocator, so a frame carrying a known `receiver_idx`
     /// resolves to its peer no matter which transport delivered it.
@@ -895,7 +889,7 @@ impl Node {
             coord_cache,
             links: settle::LinkTable::default(),
             handshakes: settle::HandshakeMap::default(),
-            peers: settle::PeerTable::default(),
+            peers: settle::PeerTable::new(),
             sessions: session::Sessions::new(setups, coords_response_interval_ms),
             identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
             tun_hold: TunHold::new(),
@@ -905,11 +899,9 @@ impl Node {
                 backlog: config.node.native_api.backlog,
                 max_flows: config.node.native_api.max_flows,
             }),
-            next_link_id: 1,
             stats: stats::NodeStats::new(),
             metrics,
             stats_history: stats_history::StatsHistory::new(),
-            index_allocator: IndexAllocator::new(),
             peers_by_index: settle::BindMap::default(),
             // Raw clock on purpose: these budgets gate only log lines and are read
             // with raw instants too.
@@ -2791,9 +2783,7 @@ impl Node {
 
     /// Allocate a new link ID.
     pub fn allocate_link_id(&mut self) -> LinkId {
-        let id = LinkId::new(self.next_link_id);
-        self.next_link_id += 1;
-        id
+        self.peers.next_link_id()
     }
 
     /// Add a link.
@@ -3271,8 +3261,9 @@ impl Node {
             msg1: msg1.unwrap_or_default(),
             lease: lease.unwrap_or_else(|| {
                 let index = fips_core::utils::index::SessionIndex::new(key.1);
-                if !self.index_allocator.is_allocated(index) {
-                    self.index_allocator
+                if !self.peers.indices().is_allocated(index) {
+                    self.peers
+                        .raw_indices()
                         .reserve(index)
                         .expect("precondition: a planted dial's index can be drawn");
                 }
@@ -3316,7 +3307,7 @@ impl Node {
         entry.set_conn_handshake_msg2(msg2.clone());
         let lease = entry
             .take_our_index()
-            .or_else(|| fips_core::proto::rekey::allocate(&mut self.index_allocator))
+            .or_else(|| self.peers.lease())
             .expect("precondition: an index is free for a planted answer");
         let peer = entry.conn_expected_identity().map(|i| *i.node_addr());
         let at = entry.conn_active_at();

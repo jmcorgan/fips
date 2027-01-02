@@ -100,7 +100,7 @@ async fn outbound_denied_at_msg2(
     let node_b_addr = *peer_b_identity.node_addr();
 
     let link_id_a = node_a.allocate_link_id();
-    let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
+    let our_index_a_lease = node_a.peers.lease().unwrap();
     let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake(

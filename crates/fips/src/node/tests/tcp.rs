@@ -1317,7 +1317,7 @@ async fn a_fresh_inbound_tcp_msg1_refused_for_want_of_a_session_index_closes_its
  {
     let mut b = make_test_node_tcp().await;
     let a = make_node();
-    b.node.index_allocator = crate::utils::index::IndexAllocator::with_max_attempts(0);
+    *b.node.peers.raw_indices() = crate::utils::index::IndexAllocator::with_max_attempts(0);
     let (mut stream, packet) = raw_msg1(&mut b, &a, a.startup_epoch()).await;
     let from = packet.remote_addr.clone();
 
@@ -1369,7 +1369,7 @@ async fn a_restart_msg1_over_tcp_refused_for_want_of_a_session_index_closes_its_
                 .expect("precondition: each bound index once");
         }
     }
-    b.node.index_allocator = none;
+    *b.node.peers.raw_indices() = none;
     let (mut stream, packet) = raw_msg1(&mut b, &initiator.node, epoch).await;
     let from = packet.remote_addr.clone();
 

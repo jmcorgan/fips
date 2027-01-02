@@ -20,7 +20,15 @@ drops its transports before the peers with their connected sockets;
 ## Files
 
 - `mod.rs`: `PeerTable`, its reads, and the writers of the peer map it passes on
-  (`install`, `take`, `get_mut`, `values_mut`, `iter_mut`).
+  (`install`, `take`, `get_mut`, `values_mut`, `iter_mut`), and the links'
+  numbers (`next_link_id`).
+- `machines.rs`: the session indices, and the steps of a peer's machines that
+  draw them or give them back. `lease` draws one and `free_lease`, the only way
+  back, takes one. `step_link` and `link_frame` step a held peer's rekey machine,
+  `with_session` builds a new peer's machines for the executor to install, and
+  `adopt_dial` moves a held peer onto another session, each lending the machines
+  the allocator for the call. The caller lends the rest (`Lent`), which is the
+  node's: its keys, its parameters, the facts of its transports.
 - `links.rs`: `LinkTable`, the node's links and the reverse lookup from a
   `(transport, address)` pair to the link at it, each writer taking the
   core (`Node.core`), whose records it reads and never writes outside a
@@ -109,6 +117,8 @@ drops its transports before the peers with their connected sockets;
 ## Rules for this level
 
 - A field of `PeerTable` is private, and has a line in the census.
+- The index allocator is handed to nothing outside the owner but by the tests'
+  `raw_indices`.
 - A way past the writers is for tests only: it is named `raw` or `raw_*`, is
   compiled under `cfg(test)`, and marks what it opens as planted.
   `crates/fips/src/node/tests/survivors.rs` scans for one that is not.

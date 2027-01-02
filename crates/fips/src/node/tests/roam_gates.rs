@@ -180,7 +180,7 @@ async fn an_admin_disconnect_of_the_held_peer_drops_its_pending_redial_and_a_lat
         b.redials.of(&a).is_none()
             && b.handshakes.get(&pending.link).is_none()
             && b.links.get(&pending.link).is_none()
-            && !b.index_allocator.is_allocated(pending.index),
+            && !b.peers.indices().is_allocated(pending.index),
         "defect: the pending redial outlived the disconnect"
     );
     pair.nodes[1]
@@ -215,13 +215,13 @@ async fn a_redial_from_an_identity_the_acl_denies_is_refused_before_an_index_is_
     pair.nodes[1].node.isolate_peer_acl_for_test(allow, deny);
     pair.nodes[1].node.reload_peer_acl().await;
     let was = counters(&pair);
-    let allocated = pair.nodes[1].node.index_allocator.count();
+    let allocated = pair.nodes[1].node.peers.indices().count();
     let a = pair.a_addr();
     detach(&mut pair).await;
     let mut most = allocated;
     for _ in 0..20 {
         pair.step().await;
-        most = most.max(pair.nodes[1].node.index_allocator.count());
+        most = most.max(pair.nodes[1].node.peers.indices().count());
     }
     let r = since(&counters(&pair), &was);
     assert!(

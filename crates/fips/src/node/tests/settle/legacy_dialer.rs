@@ -430,8 +430,8 @@ impl Device {
         let ours = node
             .get_peer(&self.addr(1 - at))
             .and_then(|p| p.our_index());
-        ours.is_some_and(|i| node.index_allocator.is_allocated(i))
-            && node.index_allocator.count() == 1
+        ours.is_some_and(|i| node.peers.indices().is_allocated(i))
+            && node.peers.indices().count() == 1
     }
 }
 
@@ -531,8 +531,8 @@ async fn reproduction(on: bool, c_smaller: bool) {
     assert!(
         d.indices_exact(S) && d.indices_exact(C),
         "each index allocator holds exactly its session's index: server {}, client {}",
-        d.nodes[S].node.index_allocator.count(),
-        d.nodes[C].node.index_allocator.count()
+        d.nodes[S].node.peers.indices().count(),
+        d.nodes[C].node.peers.indices().count()
     );
     if on {
         let sp = d.nodes[S].node.get_peer(&c).expect("held");

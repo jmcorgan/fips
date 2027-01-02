@@ -48,7 +48,7 @@ async fn a_cutover_during_a_drain_releases_the_draining_sessions_index() {
             .previous_our_index()
             .expect("precondition: the first session drains in the previous slot");
         assert!(
-            registered(&nodes[0], first) && nodes[0].node.index_allocator.is_allocated(first),
+            registered(&nodes[0], first) && nodes[0].node.peers.indices().is_allocated(first),
             "{second:?}: control: a draining previous session's index stays registered and allocated"
         );
         heartbeat(&mut nodes[0], &addr1).await;
@@ -126,7 +126,7 @@ async fn a_cutover_during_a_drain_releases_the_draining_sessions_index() {
             "{second:?}: the first session's index must not stay registered after both drains"
         );
         assert!(
-            !nodes[0].node.index_allocator.is_allocated(first),
+            !nodes[0].node.peers.indices().is_allocated(first),
             "{second:?}: the first session's index must not stay allocated after both drains"
         );
         cleanup_nodes(&mut nodes).await;

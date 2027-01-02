@@ -244,23 +244,21 @@ impl Node {
     }
 
     /// Step `node_addr`'s link rekey machine with `input` now, lending it
-    /// the node's index allocator and keys and the decrypt-worker fact.
-    /// `None` when no such peer is held.
+    /// the node's keys and the decrypt-worker fact. `None` when no such peer is held.
     pub(in crate::node) fn step_link(
         &mut self,
         node_addr: &NodeAddr,
         input: Input<'_, LinkProfile>,
     ) -> Option<LinkOutputs> {
         let workers = self.link_workers();
-        let peer = self.peers.get_mut(node_addr)?;
-        let out = peer.step_link(
+        let out = self.peers.step_link(
+            node_addr,
             peer_now(),
             input,
-            &mut self.index_allocator,
             &self.context.keys,
             workers,
             &mut self.open_buf,
-        );
+        )?;
         self.sync_epoch(node_addr);
         Some(out)
     }
@@ -277,16 +275,15 @@ impl Node {
         hint: FrameHint,
     ) -> Option<Framed<LinkProfile>> {
         let workers = self.link_workers();
-        let peer = self.peers.get_mut(node_addr)?;
-        let framed = peer.step_frame(
+        let framed = self.peers.link_frame(
+            node_addr,
             peer_now(),
             buf,
             hint,
-            &mut self.index_allocator,
             &self.context.keys,
             workers,
             &mut self.open_buf,
-        );
+        )?;
         self.sync_epoch(node_addr);
         Some(framed)
     }

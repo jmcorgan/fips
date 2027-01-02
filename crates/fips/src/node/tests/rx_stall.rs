@@ -443,7 +443,7 @@ fn dial_leg(node: &mut Node, addr: &TransportAddr, now_ms: u64, due_ms: u64) -> 
     let target = PeerIdentity::from_pubkey_full(Identity::generate().pubkey_full());
     let link_id = node.allocate_link_id();
     let mut leg = outbound_leg(target, now_ms);
-    let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_lease = node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let noise_msg1 = leg
         .start_handshake(
@@ -1045,7 +1045,7 @@ async fn arm_site(row: ReplySite, bh: &Blackhole) -> (Node, std::net::TcpStream,
                 .insert((tcp_id, link.clone()), link_id);
             // The index the node drew for the answer before it wrote the
             // msg2.
-            let lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+            let lease = node.peers.lease().unwrap();
             node.seed_handshake(
                 HandshakeSeed::inbound(link_id, 1000)
                     .with_our_index(lease)

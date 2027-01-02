@@ -95,14 +95,9 @@ const NODE: &[(&str, Held)] = &[
     ("native_hold", Exempt(HELD)),
     ("lookups", Facets(&[Facet::LookupBackoff])),
     ("probes", Exempt(BY_DEST)),
-    ("next_link_id", Exempt("an allocator's next value")),
     ("stats", Exempt(COUNTS)),
     ("metrics", Exempt(COUNTS)),
     ("stats_history", Exempt(COUNTS)),
-    (
-        "index_allocator",
-        Exempt("allocates the indices the rekey machine holds, whose row says when they go"),
-    ),
     ("peers_by_index", Table),
     ("index_budget", Exempt(LATCH)),
     ("version_budget", Exempt(LATCH)),
@@ -154,7 +149,14 @@ const NODE: &[(&str, Held)] = &[
 ];
 
 /// Every field of the peer table, with what holds it.
-const PEERS: &[(&str, Held)] = &[("peers", Table)];
+const PEERS: &[(&str, Held)] = &[
+    ("peers", Table),
+    (
+        "indices",
+        Exempt("allocates the indices the rekey machine holds, whose row says when they go"),
+    ),
+    ("next_link", Exempt("an allocator's next value")),
+];
 
 /// Every field of the node's probes, with what holds it.
 const PROBES: &[(&str, Held)] = &[
@@ -462,8 +464,8 @@ fn every_node_field_has_an_owner_and_the_scan_finds_a_planted_one() {
         "defect: a comment or a continuation line is read as a field"
     );
     assert_eq!(
-        gaps(&without(&NODE_SOURCE, "next_link_id"), "Node", NODE),
-        ["Node.next_link_id is listed and is not a field"],
+        gaps(&without(&NODE_SOURCE, "seq_origin"), "Node", NODE),
+        ["Node.seq_origin is listed and is not a field"],
         "defect: a removed field still listed is not found"
     );
 }

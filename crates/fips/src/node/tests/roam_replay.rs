@@ -146,7 +146,7 @@ async fn replay_expires(mp: Multipath, age_secs: u64, workers: bool) {
             && r.redials_proven == 0
             && r.redial_session_reopens == 0
             && gone_at.is_some_and(|t| (29_500..=30_500).contains(&t))
-            && !b.index_allocator.is_allocated(pending.index)
+            && !b.peers.indices().is_allocated(pending.index)
             && b.links.get(&pending.link).is_none()
             && !b.links.index().values().any(|link| *link == pending.link)
             && b.handshakes.get(&pending.link).is_none(),
@@ -320,7 +320,7 @@ fn exhaust(node: &mut Node) -> crate::utils::index::IndexAllocator {
                 .expect("precondition: each bound index once");
         }
     }
-    std::mem::replace(&mut node.index_allocator, none)
+    std::mem::replace(node.peers.raw_indices(), none)
 }
 
 /// Eight distinct captures that the ACL admits and no session index can be
@@ -341,7 +341,7 @@ async fn redials_refused_for_want_of_a_session_index_fill_the_redial_memory_and_
         replay(&mut pair, &tap.addr.clone(), data).await;
     }
     let refused = since(&counters(&pair), &was);
-    pair.nodes[1].node.index_allocator = saved;
+    *pair.nodes[1].node.peers.raw_indices() = saved;
     let mut ninth = Tap::new(&pair);
     let data = capture(&pair, 0xC0FF08);
     replay(&mut pair, &ninth.addr.clone(), data).await;
@@ -719,7 +719,7 @@ async fn a_redial_more_than_2_5_s_after_an_unproven_one_replaces_it_and_frees_it
     let (mut second, mut tap, answered) = second_redial(&mut pair, 6, 0xF2).await;
     let pending = pair.nodes[1].node.redials.of(&a);
     let b = &pair.nodes[1].node;
-    let freed = !b.index_allocator.is_allocated(old.index)
+    let freed = !b.peers.indices().is_allocated(old.index)
         && b.links.get(&old.link).is_none()
         && b.handshakes.get(&old.link).is_none();
     let msg2 = tap.msg2s.pop();

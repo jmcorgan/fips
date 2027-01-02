@@ -297,7 +297,7 @@ pub(in crate::node) fn index(node: &Node, step: &str) {
         "{step}: peers_by_index must map exactly the indices the link machines bind"
     );
     assert_eq!(
-        node.index_allocator.count(),
+        node.peers.indices().count(),
         leased,
         "{step}: the allocator must hold exactly the leased indices"
     );

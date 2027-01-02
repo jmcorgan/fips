@@ -1998,7 +1998,7 @@ async fn a_responder_retires_an_unadopted_rekey_and_the_next_rekey_completes() {
         "the retired pending index must be unregistered"
     );
     assert!(
-        !nodes[1].node.index_allocator.is_allocated(pending_idx),
+        !nodes[1].node.peers.indices().is_allocated(pending_idx),
         "the retired pending index must be freed"
     );
 

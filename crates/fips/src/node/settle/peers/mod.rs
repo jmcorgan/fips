@@ -1,21 +1,27 @@
 //! Everything the node holds of its peers, in one owner.
 //!
-//! [`PeerTable`] holds the authenticated peers. It decides and never acts: it
-//! opens no connection, sends nothing, reads no clock and logs nothing, and
-//! names no part of the node. What needs any of those is given to it, or is
-//! left to the caller.
+//! [`PeerTable`] holds the authenticated peers, the session indices that are
+//! out and the links' numbers. It decides and never acts: it opens no
+//! connection, sends nothing, reads no clock and logs nothing, and names no part
+//! of the node. What needs any of those is given to it, or is left to the
+//! caller. Two of its calls of an active peer, which build a peer and move one
+//! onto another session, have the peer read the peer clock itself.
 
 mod links;
+mod machines;
 mod maps;
 
 use std::ops::Deref;
 
 use crate::peer::ActivePeer;
+use crate::utils::index::IndexAllocator;
 use fips_core::identity::NodeAddr;
+use fips_core::transport::LinkId;
 
 pub(in crate::node) use links::{LinkTable, pair};
 #[cfg(test)]
 pub(in crate::node) use links::{Paths, recorded};
+pub(in crate::node) use machines::Lent;
 pub(in crate::node) use maps::{BindMap, HandshakeMap, PeerMap, Redial, RedialMap};
 
 /// The node's peers.
@@ -23,10 +29,14 @@ pub(in crate::node) use maps::{BindMap, HandshakeMap, PeerMap, Redial, RedialMap
 /// The peers are read through `Deref`, as the map they are in is. A change to
 /// one goes through [`PeerTable::get_mut`] and its like, and there is no
 /// `DerefMut`.
-#[derive(Default)]
 pub(in crate::node) struct PeerTable {
     /// The authenticated peers, by their verified address.
     peers: PeerMap,
+    /// The session indices that are out, each drawn for a handshake or a
+    /// rekey and given back when its lease goes.
+    indices: IndexAllocator,
+    /// The next link's number.
+    next_link: u64,
 }
 
 impl Deref for PeerTable {
@@ -47,6 +57,22 @@ impl<'a> IntoIterator for &'a PeerTable {
 }
 
 impl PeerTable {
+    /// The table of a node with no peers.
+    pub(in crate::node) fn new() -> Self {
+        Self {
+            peers: PeerMap::default(),
+            indices: IndexAllocator::new(),
+            next_link: 1,
+        }
+    }
+
+    /// A number no link of the node has had.
+    pub(in crate::node) fn next_link_id(&mut self) -> LinkId {
+        let id = LinkId::new(self.next_link);
+        self.next_link += 1;
+        id
+    }
+
     /// A promotion's new peer, replacing any peer held at `addr`.
     pub(in crate::node) fn install(&mut self, addr: NodeAddr, peer: ActivePeer) {
         self.peers.install(addr, peer);
@@ -74,6 +100,12 @@ impl PeerTable {
         &mut self,
     ) -> std::collections::hash_map::IterMut<'_, NodeAddr, ActivePeer> {
         self.peers.iter_mut()
+    }
+
+    /// The number [`PeerTable::next_link_id`] gives next (test builds only).
+    #[cfg(test)]
+    pub(in crate::node) fn next_link(&self) -> u64 {
+        self.next_link
     }
 
     /// The peer map itself, for a test that writes it past its writers.

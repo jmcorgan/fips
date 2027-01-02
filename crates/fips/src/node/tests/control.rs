@@ -1307,7 +1307,7 @@ fn plant_lost_dial(
 
     let link_id = node.allocate_link_id();
     let mut conn = outbound_leg(peer, dial_ms);
-    let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_lease = node.peers.lease().unwrap();
     let _ = conn
         .start_handshake(
             node.identity().keypair(),

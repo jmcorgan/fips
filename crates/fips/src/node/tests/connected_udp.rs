@@ -87,7 +87,7 @@ pub(super) fn promoted_peer_with_the_far_side_session(
     // from_pubkey_full, not from_pubkey: the ECDH needs the parity bit.
     let peer_identity = PeerIdentity::from_pubkey_full(peer_identity_full.pubkey_full());
 
-    let our_index_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_index_lease = node.peers.lease().unwrap();
     node.seed_handshake(
         HandshakeSeed::outbound(link_id, peer_identity, 1_000)
             .with_our_index(our_index_lease)

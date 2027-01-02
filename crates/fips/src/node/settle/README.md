@@ -31,6 +31,7 @@ field, at once.
 - `peers/`: `PeerTable`, the owner of what the node holds of its peers
   (`Node.peers`), and the map wrappers: the peers, the links with the lookup by
   pair, the handshakes in flight, the session indices and the pending redials.
+  It holds the index allocator and the next link's number too.
   It has a README of its own.
 - `params.rs`: `settle_params`, the settlement core's parameters for a
   node's configuration: the core's defaults with the handshake timeout,
@@ -127,7 +128,8 @@ field, at once.
   the settlement core's join, which only `crates/fips/src/peer/active.rs` asks for a
   change of machines, and only `exec/` asks the active peer, but for a
   crossing's move at its site and a redial proven on the held link at its
-  site (`handlers/redial.rs`'s `adopt_redial`). `tests/scans.rs` holds the
+  site (`handlers/redial.rs`'s `adopt_redial`), each through the method of the
+  same name of the peer table, which lends the machines its index allocator. `tests/scans.rs` holds the
   code to each, with its exemptions and their reasons.
   Its rule states what the code does today; a cell the code does not match is
   a wrong cell or a wrong site, and a change of what a transition does changes

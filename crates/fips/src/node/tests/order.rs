@@ -21,6 +21,7 @@ use crate::node::order::{Arm, Lent};
 use crate::node::order::{Mark, arm, take};
 #[cfg(unix)]
 use crate::testutil::{LogCapture, capture_logs_scoped};
+use crate::utils::index::IndexAllocator;
 #[cfg(unix)]
 use tracing::Level;
 
@@ -1127,7 +1128,7 @@ async fn a_failed_adoption_undoes_itself_in_the_written_order() {
     node.supervisor.force(NodeState::Running);
     // No session index can be allocated, so the dial that ends the adoption
     // fails.
-    node.index_allocator = IndexAllocator::with_max_attempts(0);
+    *node.peers.raw_indices() = IndexAllocator::with_max_attempts(0);
     let handoff = crate::node::handoff::EstablishedTraversal::new(
         "sess-order",
         make_node().npub(),

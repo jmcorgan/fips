@@ -232,7 +232,7 @@ async fn chartest_msg1_duplicate_pending_resends_stored_msg2() {
         .raw_index()
         .insert((transport_id, peer_addr.clone()), link_id);
     // The index the node drew for the answer before it wrote the msg2.
-    let lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let lease = node.peers.lease().unwrap();
     node.seed_handshake(
         HandshakeSeed::inbound(link_id, 1000)
             .with_our_index(lease)
@@ -364,7 +364,7 @@ async fn chartest_msg1_inbound_promote_defers_pending_outbound_to_same_identity(
     // different source address.
     let out_link = node.allocate_link_id();
     let out_addr = TransportAddr::from_string("10.0.0.9:2121");
-    let out_index_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let out_index_lease = node.peers.lease().unwrap();
     let out_index = fips_core::utils::index::SessionIndex::new(out_index_lease.index());
     node.seed_handshake(
         HandshakeSeed::outbound(out_link, sender_pid, 1000)
@@ -432,7 +432,7 @@ fn seed_dial(
     addr: &TransportAddr,
 ) -> (LinkId, SessionIndex) {
     let out_link = node.allocate_link_id();
-    let lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let lease = node.peers.lease().unwrap();
     let out_index = SessionIndex::new(lease.index());
     node.seed_handshake(
         HandshakeSeed::outbound(out_link, peer, 1000)
@@ -709,7 +709,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
 
     // A initiates to B.
     let link_a_out = node_a.allocate_link_id();
-    let out_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
+    let out_index_a_lease = node_a.peers.lease().unwrap();
     let out_index_a = fips_core::utils::index::SessionIndex::new(out_index_a_lease.index());
     node_a
         .seed_handshake(
@@ -746,7 +746,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
 
     // B initiates to A.
     let link_b_out = node_b.allocate_link_id();
-    let out_index_b_lease = fips_core::proto::rekey::allocate(&mut node_b.index_allocator).unwrap();
+    let out_index_b_lease = node_b.peers.lease().unwrap();
     let out_index_b = fips_core::utils::index::SessionIndex::new(out_index_b_lease.index());
     node_b
         .seed_handshake(
@@ -969,7 +969,7 @@ async fn chartest_msg1_rekey_responder_stores_pending_session() {
         p.our_index().unwrap()
     };
     assert!(node.peers_by_index.contains_key(&old_index.as_u32()));
-    let index_count_before = node.index_allocator.count();
+    let index_count_before = node.peers.indices().count();
 
     // Age the live session past the 30s rekey gate (test-only seam).
     node.get_peer_mut(&sender_addr)
@@ -1025,7 +1025,7 @@ async fn chartest_msg1_rekey_responder_stores_pending_session() {
         "new pending index registered"
     );
     assert_eq!(
-        node.index_allocator.count(),
+        node.peers.indices().count(),
         index_count_before + 1,
         "exactly one extra index allocated for the pending session"
     );
@@ -1075,7 +1075,7 @@ async fn chartest_msg1_rekey_dual_init_we_win_drops_their_msg1() {
         .test_backdate_session_established(Duration::from_secs(31));
     let rekey_index = arm_local_rekey(&mut node, &sender, &sender_addr, transport_id).await;
     assert!(node.get_peer(&sender_addr).unwrap().rekey_in_progress());
-    let index_count_before = node.index_allocator.count();
+    let index_count_before = node.peers.indices().count();
     // Our own rekey msg1 went out to the peer's socket; take it off.
     let mut buf = [0u8; 2048];
     let ours = timeout(Duration::from_millis(500), peer_sock.recv_from(&mut buf)).await;
@@ -1113,7 +1113,7 @@ async fn chartest_msg1_rekey_dual_init_we_win_drops_their_msg1() {
         "our rekey index still registered in peers_by_index"
     );
     assert_eq!(
-        node.index_allocator.count(),
+        node.peers.indices().count(),
         index_count_before,
         "no responder index allocated on the winner path"
     );
@@ -1212,7 +1212,7 @@ async fn chartest_msg1_rekey_dual_init_we_lose_becomes_responder() {
         "abandoned rekey index unregistered"
     );
     assert!(
-        !node.index_allocator.is_allocated(rekey_index),
+        !node.peers.indices().is_allocated(rekey_index),
         "abandoned rekey index freed"
     );
     assert!(
@@ -1265,12 +1265,12 @@ async fn abandoned_rekey_frees_its_index_and_clears_both_registries() {
         .our_index()
         .expect("the established peer holds a session index");
     let rekey_index = arm_local_rekey(&mut node, &sender, &sender_addr, transport_id).await;
-    let allocated_before = node.index_allocator.count();
+    let allocated_before = node.peers.indices().count();
 
     // Controls: without these the assertions after the abandon could pass
     // against state that was never set up.
     assert!(
-        node.index_allocator.is_allocated(rekey_index),
+        node.peers.indices().is_allocated(rekey_index),
         "control: the armed rekey holds an index"
     );
     assert!(
@@ -1291,11 +1291,11 @@ async fn abandoned_rekey_frees_its_index_and_clears_both_registries() {
     assert!(p.rekey_our_index().is_none());
 
     assert!(
-        !node.index_allocator.is_allocated(rekey_index),
+        !node.peers.indices().is_allocated(rekey_index),
         "the abandoned cycle must return its index"
     );
     assert_eq!(
-        node.index_allocator.count(),
+        node.peers.indices().count(),
         allocated_before - 1,
         "and must free exactly one"
     );
@@ -1308,7 +1308,7 @@ async fn abandoned_rekey_frees_its_index_and_clears_both_registries() {
     // untouched.
     assert_eq!(node.peer_count(), 1, "the session survives");
     assert!(
-        node.index_allocator.is_allocated(session_index),
+        node.peers.indices().is_allocated(session_index),
         "the established session's own index must not be freed"
     );
     assert!(

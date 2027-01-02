@@ -552,7 +552,7 @@ pub(super) fn pending_inbound(node: &mut Node, tid: TransportId, addr: &Transpor
     node.links.raw().insert(link_id, link);
     node.links.raw_index().insert((tid, addr.clone()), link_id);
     // The index the node drew for the answer before it wrote the msg2.
-    let lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let lease = node.peers.lease().unwrap();
     node.seed_handshake(
         HandshakeSeed::inbound(link_id, 1000)
             .with_our_index(lease)
@@ -687,8 +687,7 @@ async fn dial(from: &mut Side, to: &Side) -> (Vec<u8>, SessionIndex) {
     let tid = TransportId::new(1);
     let target = PeerIdentity::from_pubkey_full(to.node.identity().pubkey_full());
     let link_id = from.node.allocate_link_id();
-    let our_index_lease =
-        fips_core::proto::rekey::allocate(&mut from.node.index_allocator).unwrap();
+    let our_index_lease = from.node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_index_lease.index());
     from.node
         .seed_handshake(

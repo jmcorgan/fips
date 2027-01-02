@@ -386,9 +386,8 @@ pub(super) async fn start_link_rekey(node: &mut Node, peer: &NodeAddr) -> Sessio
     let local = node.session_node_keys();
     let out = node
         .peers
-        .get_mut(peer)
-        .expect("a held peer")
-        .start_rekey_now(crate::peer::peer_now(), &mut node.index_allocator, &local);
+        .start_rekey_now(peer, crate::peer::peer_now(), &local)
+        .expect("a held peer");
     node.run_link_step(peer, out).await;
     node.get_peer(peer)
         .unwrap()
@@ -420,7 +419,7 @@ pub(super) fn seed_completed_connection(
     transport_id: TransportId,
     current_time_ms: u64,
 ) -> PeerIdentity {
-    let our_index = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_index = node.peers.lease().unwrap();
     seed_completed_connection_with(node, link_id, current_time_ms, |seed| {
         seed.with_our_index(our_index)
             .with_their_index(SessionIndex::new(42))

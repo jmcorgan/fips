@@ -940,7 +940,7 @@ impl Node {
 
         // Allocate a session index for this handshake, as the lease the
         // promoted link's rekey machine takes over.
-        let our_lease = match fips_core::proto::rekey::allocate(&mut self.index_allocator) {
+        let our_lease = match self.peers.lease() {
             Some(lease) => lease,
             None => {
                 self.drop_unsent_dial(link_id, &(transport_id, remote_addr.clone()));

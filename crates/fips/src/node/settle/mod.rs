@@ -70,7 +70,7 @@ pub(in crate::node) use params::leg_params;
 #[cfg(test)]
 pub(in crate::node) use peers::recorded;
 pub(in crate::node) use peers::{
-    BindMap, HandshakeMap, LinkTable, PeerMap, PeerTable, Redial, RedialMap,
+    BindMap, HandshakeMap, Lent, LinkTable, PeerMap, PeerTable, Redial, RedialMap,
 };
 
 /// The settlement core's handshake legs as the node holds them, on the peer

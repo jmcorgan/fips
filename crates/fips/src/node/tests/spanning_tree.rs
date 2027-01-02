@@ -405,8 +405,7 @@ pub(super) async fn dial_at(
 
     let link_id = initiator.node.allocate_link_id();
 
-    let our_index_lease =
-        fips_core::proto::rekey::allocate(&mut initiator.node.index_allocator).unwrap();
+    let our_index_lease = initiator.node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_index_lease.index());
     initiator
         .node

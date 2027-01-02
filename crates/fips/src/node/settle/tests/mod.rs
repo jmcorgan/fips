@@ -16,6 +16,7 @@ mod census;
 mod defaults;
 mod links;
 mod owners;
+mod peers;
 mod plan;
 mod remove;
 mod scans;

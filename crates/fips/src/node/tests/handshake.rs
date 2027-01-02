@@ -55,7 +55,7 @@ async fn test_two_node_handshake_udp() {
     let link_id_a = node_a.allocate_link_id();
 
     // Allocate session index for A's outbound
-    let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
+    let our_index_a_lease = node_a.peers.lease().unwrap();
     let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
 
     node_a
@@ -286,7 +286,7 @@ async fn test_run_rx_loop_handshake() {
 
     let link_id_a = node_a.allocate_link_id();
 
-    let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
+    let our_index_a_lease = node_a.peers.lease().unwrap();
     let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake(
@@ -478,7 +478,7 @@ async fn test_cross_connection_both_initiate() {
 
     // Node A initiates to Node B
     let link_id_a_out = node_a.allocate_link_id();
-    let our_index_a_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
+    let our_index_a_lease = node_a.peers.lease().unwrap();
     let our_index_a = fips_core::utils::index::SessionIndex::new(our_index_a_lease.index());
     node_a
         .seed_handshake(
@@ -515,7 +515,7 @@ async fn test_cross_connection_both_initiate() {
 
     // Node B initiates to Node A
     let link_id_b_out = node_b.allocate_link_id();
-    let our_index_b_lease = fips_core::proto::rekey::allocate(&mut node_b.index_allocator).unwrap();
+    let our_index_b_lease = node_b.peers.lease().unwrap();
     let our_index_b = fips_core::utils::index::SessionIndex::new(our_index_b_lease.index());
     node_b
         .seed_handshake(
@@ -677,7 +677,7 @@ async fn test_stale_connection_cleanup() {
     let link_id = node.allocate_link_id();
 
     // Allocate session index and set transport info
-    let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_lease = node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     node.seed_handshake(
         HandshakeSeed::outbound(link_id, peer_identity, past_time_ms)
@@ -716,7 +716,7 @@ async fn test_stale_connection_cleanup() {
         node.pending_outbound()
             .contains_key(&(transport_id, our_index.as_u32()))
     );
-    assert_eq!(node.index_allocator.count(), 1);
+    assert_eq!(node.peers.indices().count(), 1);
 
     // The leg's last activity was its msg1, just now. Once the handshake
     // timeout has passed on the monotonic clock, the connection is cleaned
@@ -740,7 +740,7 @@ async fn test_stale_connection_cleanup() {
         "pending_outbound should be cleaned up"
     );
     assert_eq!(
-        node.index_allocator.count(),
+        node.peers.indices().count(),
         0,
         "Session index should be freed"
     );
@@ -769,7 +769,7 @@ async fn test_failed_connection_cleanup() {
         .unwrap_or(0);
     let link_id = node.allocate_link_id();
 
-    let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_lease = node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     node.seed_handshake(
         HandshakeSeed::outbound(link_id, peer_identity, now_ms)
@@ -823,7 +823,7 @@ async fn test_failed_connection_cleanup() {
     );
     assert_eq!(node.link_count(), 0, "Failed link should be removed");
     assert_eq!(
-        node.index_allocator.count(),
+        node.peers.indices().count(),
         0,
         "Session index should be freed"
     );
@@ -846,7 +846,7 @@ async fn test_msg1_stored_for_resend() {
         .unwrap_or(0);
     let mut conn = outbound_leg(peer_identity, now_ms);
 
-    let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_lease = node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let noise_msg1 = conn
@@ -877,7 +877,7 @@ async fn test_resend_scheduling() {
     let link_id = node.allocate_link_id();
     let mut conn = outbound_leg(peer_identity, now_ms);
 
-    let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_lease = node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let noise_msg1 = conn
@@ -951,7 +951,7 @@ async fn test_handshake_timeout_drive() {
     let dial_ms = 1000u64;
     let link_id = node.allocate_link_id();
     let mut conn = outbound_leg(peer_identity, dial_ms);
-    let our_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let our_lease = node.peers.lease().unwrap();
     let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
     let our_keypair = node.identity().keypair();
     let _ = conn
@@ -991,7 +991,7 @@ async fn test_handshake_timeout_drive() {
         0,
         "Timed-out leg reaped by the timer drive"
     );
-    assert_eq!(node.index_allocator.count(), 0, "Session index freed");
+    assert_eq!(node.peers.indices().count(), 0, "Session index freed");
     assert!(
         !node.handshakes.contains_key(&link_id),
         "Handshake entry dropped with the reaped connection"
@@ -2637,7 +2637,7 @@ mod dead_encrypt_worker {
         let peer_b = *peer_b_identity.node_addr();
         let peer_a = *PeerIdentity::from_pubkey_full(node_a.identity().pubkey_full()).node_addr();
         let link_id = node_a.allocate_link_id();
-        let our_lease = fips_core::proto::rekey::allocate(&mut node_a.index_allocator).unwrap();
+        let our_lease = node_a.peers.lease().unwrap();
         let our_index = fips_core::utils::index::SessionIndex::new(our_lease.index());
         node_a
             .seed_handshake(

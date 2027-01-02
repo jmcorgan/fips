@@ -12,6 +12,7 @@ use super::paths::{disabled, hand, loopback, loopback_mut, take_packets};
 use super::spanning_tree::{TestNode, cleanup_nodes, make_test_node_with_config};
 use super::*;
 use crate::config::PeerConfig;
+use crate::node::settle::exec::Ambient;
 use crate::proto::fmp::wire::{Msg1Header, build_msg1};
 use crate::transport::TransportType;
 use fips_core::transport::TransportId;
@@ -207,7 +208,7 @@ async fn a_failed_answer_is_swept_and_not_counted() {
     let header = Msg1Header::parse(&msg1).expect("a msg1 on the wire");
     let node = &mut nodes[0].node;
     let link = node.allocate_link_id();
-    let index = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let index = node.peers.lease().unwrap();
     node.seed_handshake(HandshakeSeed::inbound(link, 1000).with_our_index(index))
         .unwrap();
     let (keys, epoch) = (node.identity().keypair(), node.startup_epoch());
@@ -230,10 +231,44 @@ async fn a_failed_answer_is_swept_and_not_counted() {
         (
             node.handshakes.len(),
             counted(node, &b),
-            node.index_allocator.count()
+            node.peers.indices().count()
         ),
         (0, None, 0),
         "defect: the entries left, the rounds counted, and the indices held"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
+/// An answer whose promotion is refused before its session is taken gives back
+/// the session index its entry held, and its link and entry go.
+#[tokio::test]
+async fn a_refused_promotion_of_an_answer_frees_its_index() {
+    let mut nodes = configured_pair().await;
+    let (who, tid) = (identity(&nodes[1]), nodes[0].transport_id);
+    let at = nodes[1].addr.clone();
+    let node = &mut nodes[0].node;
+    let link = node.allocate_link_id();
+    let index = node.peers.lease().unwrap();
+    let ours = SessionIndex::new(index.index());
+    node.seed_handshake(HandshakeSeed::inbound(link, 1000).with_our_index(index))
+        .unwrap();
+    let ambient = Ambient {
+        verified_identity: who,
+        transport_id: tid,
+        remote_addr: at,
+        our_index: Some(ours),
+        now_ms: 1000,
+        is_outbound: false,
+        why: None,
+    };
+
+    let promoted = node.promote(link, &ambient).await;
+
+    assert!(!promoted, "precondition: no session, so no promotion");
+    assert_eq!(
+        (held(node), node.peers.indices().count()),
+        ([0; 4], 0),
+        "defect: what is left of the answer, and the indices held"
     );
     cleanup_nodes(&mut nodes).await;
 }
@@ -302,7 +337,7 @@ async fn a_refused_msg2_leaves_the_adopted_transport_to_the_sweep() {
 async fn a_read_msg1_and_every_dial_draw_a_link_id() {
     let mut nodes = configured_pair().await;
     let (tid, a) = (nodes[1].transport_id, nodes[0].addr.clone());
-    let drawn = |tn: &TestNode| tn.node.next_link_id;
+    let drawn = |tn: &TestNode| tn.node.peers.next_link();
     let noise = vec![0; fips_core::noise::HANDSHAKE_MSG1_SIZE];
     let unreadable = build_msg1(SessionIndex::new(7), &noise);
 

@@ -1269,7 +1269,7 @@ async fn swap_frees_the_old_link(workers: bool) {
     let state = (
         p.map(|p| p.link_id() != old_link),
         b.links.get(&old_link).is_none(),
-        !b.index_allocator.is_allocated(old_index),
+        !b.peers.indices().is_allocated(old_index),
         !b.peers_by_index.contains_key(&old_index.as_u32()),
         p.map(|p| p.path_match(tid, &old_addr)),
     );

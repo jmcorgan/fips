@@ -133,7 +133,7 @@ async fn test_failed_adopted_traversal_cleans_up_transport() {
     let (packet_tx, packet_rx) = packet_channel(64);
     node.runtime.inlets.stage_packets(packet_tx, packet_rx);
     node.supervisor.force(NodeState::Running);
-    node.index_allocator = IndexAllocator::with_max_attempts(0);
+    *node.peers.raw_indices() = IndexAllocator::with_max_attempts(0);
 
     let peer = make_node();
     let adopted_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -242,7 +242,7 @@ async fn a_failed_adoption_leaves_the_drop_sample_of_its_transport() {
     let mut node = lan_node().await;
     // No session index can be allocated, so the dial that ends the adoption
     // fails.
-    node.index_allocator = IndexAllocator::with_max_attempts(0);
+    *node.peers.raw_indices() = IndexAllocator::with_max_attempts(0);
     let handoff = EstablishedTraversal::new(
         "sess-sample",
         make_peer_identity().npub(),

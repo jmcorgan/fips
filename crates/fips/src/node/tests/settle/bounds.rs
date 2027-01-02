@@ -99,7 +99,7 @@ fn sizes(node: &Node, others: &[NodeAddr]) -> Vec<(&'static str, usize)> {
         ("links", node.links.len()),
         ("addr_to_link", node.links.index().len()),
         ("peers_by_index", node.peers_by_index.len()),
-        ("index_allocator", node.index_allocator.count()),
+        ("index_allocator", node.peers.indices().count()),
         ("link_records", node.link_records.len()),
         (
             "restart_dampener",

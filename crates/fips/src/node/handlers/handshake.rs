@@ -5,11 +5,12 @@ use crate::node::acl::PeerAclContext;
 use crate::node::diag::{self, HsLine, Msg1Path, OrNone, Shown, Withheld};
 use crate::node::handlers::path::NodeFacts;
 use crate::node::reject::{HandshakeReject, RejectReason};
+use crate::node::settle::Lent;
 use crate::node::settle::exec::{Ambient, By, Removed, Run, stamped};
 use crate::node::settle::params::settle_params;
 use crate::node::{Node, NodeError};
+use crate::peer::PathCaps;
 use crate::peer::handshake::{Handshake, HandshakeCrypto};
-use crate::peer::{LinkCaps, PathCaps};
 use crate::proto::fmp::ActiveBackoff;
 use crate::proto::fmp::rekey::ik::{Arrived, read_msg1};
 use crate::proto::fmp::wire::{Msg1Header, Msg2Header, build_msg2};
@@ -27,7 +28,7 @@ use fips_core::identity::NodeAddr;
 use fips_core::identity::PeerIdentity;
 use fips_core::node::rate_limit::Msg1Class;
 use fips_core::proto::path::Match;
-use fips_core::proto::rekey::{Arrival, Input, Reason, Route, allocate};
+use fips_core::proto::rekey::{Arrival, Input, Reason, Route};
 use fips_core::time::{Clock as _, Instant as _};
 use fips_core::transport::{LinkDirection, LinkId, TransportId};
 use fips_core::utils::index::{IndexError, SessionIndex};
@@ -1032,7 +1033,7 @@ impl Node {
 
         // Allocate our index, which the answer's leg holds until the
         // promotion takes it.
-        let Some(our_lease) = allocate(&mut self.index_allocator) else {
+        let Some(our_lease) = self.peers.lease() else {
             // No msg2, no promote; a held peer the msg1 restarts or replaces
             // is already torn down.
             warn!("Failed to allocate session index for inbound");
@@ -1506,17 +1507,20 @@ impl Node {
                     self.remove_handshake(link);
                 } else {
                     // An answered msg1's refused promotion drops the link and
-                    // its index entry, frees our index, drops the entry and
-                    // records the reject.
+                    // the handshake's entry, and records the reject. The entry
+                    // has a lease left only where the install was refused
+                    // before it took one.
                     warn!(
                         target: "fips::node::handlers::handshake",
                         link_id = %link,
                         error = %e,
                         "Failed to promote inbound connection"
                     );
+                    let entry = self.handshakes.get_mut(&link);
+                    let lease = entry.and_then(Handshake::take_our_index);
                     self.drop_handshake(link, None);
-                    if let Some(idx) = ambient.our_index {
-                        let _ = self.index_allocator.free(idx);
+                    if let Some(lease) = lease {
+                        self.free_lease(lease);
                     }
                     self.stats_mut()
                         .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
@@ -2390,26 +2394,31 @@ impl Node {
                     let _ = self.send_tree_announce_to_peer(&peer_node_addr).await;
                 }
 
-                if let Some(peer) = self.peers.get_mut(&peer_node_addr) {
-                    let suppressed = peer.replay_suppressed_count();
-                    // Read before the move, which may make the peering heard.
-                    let unheard = !peer.is_heard();
-                    let epoch = diag::epoch_tag(&outbound_session);
-                    // The peer's link machine is closed and rebuilt on the
-                    // outbound session: what it held is unbound and freed.
-                    // The peer is taken at the msg2's transport and source
-                    // address (FRC-1201), and the rebuilt
-                    // machine records the outbound index's binding on the
-                    // transport the msg2 came on. The path machine starts
-                    // again with that pair as the new link's original path
-                    // (FRC-1203), for a peer whose handshake the ACL has
-                    // passed; no probe is stepped here.
-                    let facts = NodeFacts {
-                        transports: &self.runtime.transports,
-                        denied: false,
-                    };
-                    let mut caps = LinkCaps {
-                        indices: &mut self.index_allocator,
+                let suppressed = self.peers.get(&peer_node_addr);
+                let suppressed = suppressed.map_or(0, |p| p.replay_suppressed_count());
+                let epoch = diag::epoch_tag(&outbound_session);
+                // The peer's link machine is closed and rebuilt on the
+                // outbound session: what it held is unbound and freed.
+                // The peer is taken at the msg2's transport and source
+                // address (FRC-1201), and the rebuilt
+                // machine records the outbound index's binding on the
+                // transport the msg2 came on. The path machine starts
+                // again with that pair as the new link's original path
+                // (FRC-1203), for a peer whose handshake the ACL has
+                // passed; no probe is stepped here.
+                let facts = NodeFacts {
+                    transports: &self.runtime.transports,
+                    denied: false,
+                };
+                let moved = self.peers.adopt_dial(
+                    &peer_node_addr,
+                    outbound_session,
+                    outbound_lease,
+                    header.sender_idx,
+                    (packet.transport_id, packet.remote_addr.clone()),
+                    link_id,
+                    own,
+                    Lent {
                         local: &local,
                         me,
                         params,
@@ -2419,26 +2428,13 @@ impl Node {
                             params: path_params,
                             facts: &facts,
                         },
-                    };
-                    let (out, paths) = peer.adopt_dial(
-                        outbound_session,
-                        outbound_lease,
-                        header.sender_idx,
-                        (packet.transport_id, packet.remote_addr.clone()),
-                        link_id,
-                        own,
-                        &mut caps,
-                    );
-                    // The machine was rebuilt exactly when the peer is on
-                    // the dial's index: every refused or failed move leaves
-                    // the old machine, or none, and hands the index back in
-                    // its outputs.
-                    let built = peer.our_index() == Some(outbound_our_index);
-                    let first_heard = unheard && peer.is_heard();
+                    },
+                );
+                let moved = moved.map_err(|lease| self.free_lease(lease));
+                if let Ok(moved) = moved {
                     // A rebuilt move holds the peer on the dial's link, and
                     // the link it left is the one torn down.
-                    let left =
-                        held_now.filter(|held| *held != link_id && peer.link_id() == link_id);
+                    let left = held_now.filter(|held| *held != link_id && moved.link == link_id);
 
                     // The rest of the move, in its order: the machines'
                     // outputs, the path feeds, the peer held on the dial's
@@ -2449,14 +2445,14 @@ impl Node {
                         crate::node::settle::table::Transition::Move {
                             dial: link_id,
                             own,
-                            built,
+                            built: moved.built,
                         },
                     );
                     run.prior = prior;
                     run.dial = Some(link_id);
                     let facts = run.crossing();
-                    facts.out = out;
-                    facts.paths = paths;
+                    facts.out = moved.out;
+                    facts.paths = moved.paths;
                     facts.ours = Some(outbound_our_index);
                     facts.theirs = Some(header.sender_idx);
                     facts.to = Some((packet.transport_id, packet.remote_addr.clone()));
@@ -2469,11 +2465,10 @@ impl Node {
                     facts.suppressed = suppressed;
                     facts.epoch = Some(epoch);
                     facts.msg1 = sent_msg1_digest;
-                    facts.first_heard = first_heard;
+                    facts.first_heard = moved.first_heard;
                     self.run(&mut run).await;
                     return;
                 }
-                self.free_lease(outbound_lease);
             } else {
                 // The core kept the peer on its inbound session (it pairs
                 // with the peer's outbound, which is the winning handshake),

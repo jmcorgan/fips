@@ -151,7 +151,7 @@ async fn steps(workers: bool) {
     audit(&nodes[0].node, "the peer's removal at node 0");
     audit(&nodes[1].node, "the peer's removal at node 1");
     assert_eq!(
-        nodes[0].node.index_allocator.count(),
+        nodes[0].node.peers.indices().count(),
         0,
         "control: no index outlives the peer"
     );

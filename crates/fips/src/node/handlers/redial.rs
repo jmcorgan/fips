@@ -66,10 +66,10 @@ use crate::node::diag::{self, HsLine, OrNone};
 use crate::node::handlers::handshake::Armed;
 use crate::node::handlers::path::NodeFacts;
 use crate::node::reject::{DataplaneReject, HandshakeReject, RejectReason};
-use crate::node::settle::Redial;
 use crate::node::settle::exec::plan::adopt;
 use crate::node::settle::exec::{Ambient, By, Removed, Run, stamped};
-use crate::peer::{LinkCaps, PathCaps};
+use crate::node::settle::{Lent, Redial};
+use crate::peer::PathCaps;
 use crate::proto::bloom::BloomFilter;
 use crate::proto::fmp::wire::{EncryptedHeader, build_msg2};
 use crate::proto::fmp::{ActiveBackoff, Disconnect, DisconnectReason, WireOutcome};
@@ -81,7 +81,6 @@ use crate::proto::stp::{ParentDeclaration, TreeCoordinate};
 use crate::transport::{Link, ReceivedPacket};
 use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{PathRef, PathState};
-use fips_core::proto::rekey::allocate;
 use fips_core::transport::{LinkDirection, LinkId};
 use fips_core::utils::index::SessionIndex;
 use std::time::Duration;
@@ -174,7 +173,7 @@ impl Node {
         }
         // Draw the leg's index, which the answer's leg holds until a
         // promotion takes it, and send its msg2; nothing is promoted.
-        let Some(our_lease) = allocate(&mut self.index_allocator) else {
+        let Some(our_lease) = self.peers.lease() else {
             warn!("Failed to allocate session index for a redial");
             self.unasked(no, true).await;
             self.stats_mut()
@@ -826,14 +825,12 @@ impl Node {
             transports: &self.runtime.transports,
             denied: false,
         };
-        let Some(p) = self.peers.get_mut(&peer) else {
+        let Some(held) = self.peers.get(&peer).map(|p| p.link_id()) else {
             self.free_lease(lease);
             self.retired_leg(link, closes).await;
             return;
         };
-        let held = p.link_id();
-        let mut caps = LinkCaps {
-            indices: &mut self.index_allocator,
+        let lent = Lent {
             local: &local,
             me,
             params,
@@ -844,16 +841,20 @@ impl Node {
                 facts: &facts,
             },
         };
-        let (lout, paths) =
-            p.adopt_dial(session, lease, theirs, to.clone(), held, false, &mut caps);
-        let built = p.our_index() == Some(ours);
-        if !built {
+        let moved =
+            self.peers
+                .adopt_dial(&peer, session, lease, theirs, to.clone(), held, false, lent);
+        let Ok(moved) = moved.map_err(|lease| self.free_lease(lease)) else {
+            self.retired_leg(link, closes).await;
+            return;
+        };
+        if !moved.built {
             debug!(
                 peer = %self.peer_display_name(&peer),
                 link_id = %link,
                 "Redial proven on the held link, but its session could not be adopted"
             );
-            self.run_link_outputs(&peer, lout);
+            self.run_link_outputs(&peer, moved.out);
             self.retired_leg(link, closes).await;
             return;
         }
@@ -862,12 +863,12 @@ impl Node {
             crate::node::settle::table::Transition::Move {
                 dial: held,
                 own: false,
-                built,
+                built: moved.built,
             },
         );
         let f = run.crossing();
-        f.out = lout;
-        f.paths = paths;
+        f.out = moved.out;
+        f.paths = moved.paths;
         f.ours = Some(ours);
         f.theirs = Some(theirs);
         f.to = Some(to);

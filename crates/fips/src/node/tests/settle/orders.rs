@@ -371,7 +371,7 @@ fn no_index(tn: &mut TestNode) {
             kept.expect("precondition: each bound index once");
         }
     }
-    tn.node.index_allocator = none;
+    *tn.node.peers.raw_indices() = none;
 }
 
 /// Replace `nodes[at]` by a node of the same identity and address that was

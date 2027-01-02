@@ -581,6 +581,20 @@ const SITES: &[(&str, &str, &str, &str)] = &[
          redial's session: the site calls it, then runs the adoption's \
          effects through the executor",
     ),
+    (
+        "node/settle/peers/machines.rs",
+        "adopt_dial",
+        "adopt_dial",
+        "the peer table's own, which the two sites above call: it lends the \
+         machines the index allocator and returns what the sites run",
+    ),
+    (
+        "node/settle/peers/machines.rs",
+        "with_session",
+        "with_session",
+        "the peer table's own, which the executor calls: it lends the machines \
+         the index allocator and returns the peer for the executor to install",
+    ),
 ];
 
 /// Each call in the code of `source` of the active peer's functions that
@@ -609,7 +623,8 @@ fn change_calls(source: &str) -> Vec<(usize, String, String)> {
 /// Only the active peer asks the settlement core's join to build, move or
 /// close a peer's machines, each change from its one function, and only
 /// the executor calls those functions in the node's code, but for the move,
-/// which its site calls before running the rest through the executor. The
+/// which its site calls before running the rest through the executor, and the
+/// peer table, whose method of the same name each of them goes through. The
 /// planted lines show the scan finds an `Event::Shift` built anywhere and a
 /// start or a stop in a function that calls the join, and not the
 /// supervisor's own start and stop, a thread's `.join()`, or a change named

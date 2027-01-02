@@ -19,9 +19,10 @@
 use super::plan::{Effect, plan};
 use super::{Removed, Run};
 use crate::node::handlers::path::NodeFacts;
+use crate::node::settle::Lent;
 use crate::node::settle::table::Transition;
 use crate::node::{AddrKey, Node, NodeError};
-use crate::peer::{ActivePeer, LinkCaps, LinkOutputs, PathCaps};
+use crate::peer::{ActivePeer, LinkOutputs, PathCaps};
 use crate::proto::fmp::wire::Msg1Header;
 use crate::proto::fmp::{EphemeralDigest, PromotionResult};
 use crate::proto::settle::input::Input;
@@ -321,8 +322,7 @@ impl Node {
             transports: &self.runtime.transports,
             denied: false,
         };
-        let mut caps = LinkCaps {
-            indices: &mut self.index_allocator,
+        let lent = Lent {
             local: &local,
             me,
             params,
@@ -333,28 +333,24 @@ impl Node {
                 facts: &facts,
             },
         };
-        ActivePeer::with_session(
+        let keyed = self.peers.with_session(
             verified_identity,
             link_id,
             current_time_ms,
             noise_session,
             our_index,
             their_index,
-            transport_id,
-            current_addr,
+            (transport_id, current_addr),
             link_stats,
             is_outbound,
             &mmp,
             remote_epoch,
             link,
-            &mut caps,
-        )
-        .map_err(|lease| {
-            self.free_lease(lease);
-            NodeError::PromotionFailed {
-                link_id,
-                reason: "session authenticated another key".into(),
-            }
+            lent,
+        );
+        keyed.ok_or_else(|| NodeError::PromotionFailed {
+            link_id,
+            reason: "session authenticated another key".into(),
         })
     }
 }

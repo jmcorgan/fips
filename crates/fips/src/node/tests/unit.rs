@@ -685,7 +685,7 @@ fn seed_held_identity_leg(
     remote: &Identity,
     current_time_ms: u64,
 ) -> (PeerIdentity, u32) {
-    let lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let lease = node.peers.lease().unwrap();
     let index = lease.index();
     let identity = seed_completed_connection_from(node, link_id, remote, current_time_ms, |seed| {
         seed.with_our_index(lease)
@@ -728,12 +728,13 @@ fn a_promotion_for_a_held_identity_is_refused_and_keeps_the_peer() {
         "peers_by_index holds the held peer's index and nothing else"
     );
     assert!(
-        node.index_allocator.is_allocated(held_index),
+        node.peers.indices().is_allocated(held_index),
         "the held peer's index stays allocated"
     );
     assert!(
         !node
-            .index_allocator
+            .peers
+            .indices()
             .is_allocated(SessionIndex::new(refused_index)),
         "the refused connection's index is freed"
     );
@@ -834,7 +835,7 @@ fn test_node_transport_management() {
 fn test_node_index_allocator_initialized() {
     let node = make_node();
     // Index allocator should be empty on creation
-    assert_eq!(node.index_allocator.count(), 0);
+    assert_eq!(node.peers.indices().count(), 0);
 }
 
 #[test]
@@ -844,7 +845,7 @@ fn test_node_pending_outbound_tracking() {
     let link_id = LinkId::new(1);
 
     // Allocate an index
-    let index = node.index_allocator.allocate().unwrap();
+    let index = node.peers.raw_indices().allocate().unwrap();
 
     // Track in pending_outbound: the dial's leg, on its link
     node.links.open(
@@ -868,9 +869,9 @@ fn test_node_pending_outbound_tracking() {
 
     // Clean up
     node.forget_dial_at(&(transport_id, index.as_u32()));
-    let _ = node.index_allocator.free(index);
+    let _ = node.peers.raw_indices().free(index);
 
-    assert_eq!(node.index_allocator.count(), 0);
+    assert_eq!(node.peers.indices().count(), 0);
     assert!(node.pending_outbound().is_empty());
 }
 
@@ -880,7 +881,7 @@ fn test_node_peers_by_index_tracking() {
     let node_addr = make_node_addr(42);
 
     // Allocate an index
-    let index = node.index_allocator.allocate().unwrap();
+    let index = node.peers.raw_indices().allocate().unwrap();
 
     // Track in peers_by_index
     node.peers_by_index.raw().insert(index.as_u32(), node_addr);
@@ -891,7 +892,7 @@ fn test_node_peers_by_index_tracking() {
 
     // Clean up
     node.peers_by_index.raw().remove(&index.as_u32());
-    let _ = node.index_allocator.free(index);
+    let _ = node.peers.raw_indices().free(index);
 
     assert!(node.peers_by_index.is_empty());
 }
@@ -968,7 +969,7 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
     // This simulates A having sent msg1 to B before B was running.
     let pending_link_id = LinkId::new(1);
     let pending_time_ms = 1000;
-    let pending_index_lease = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let pending_index_lease = node.peers.lease().unwrap();
     let pending_index = fips_core::utils::index::SessionIndex::new(pending_index_lease.index());
     let pending_addr = TransportAddr::from_string("10.0.0.2:2121");
     node.seed_handshake(
@@ -1008,7 +1009,7 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
     // Verify pending state
     assert_eq!(node.connection_count(), 1);
     assert_eq!(node.link_count(), 1);
-    assert_eq!(node.index_allocator.count(), 1);
+    assert_eq!(node.peers.indices().count(), 1);
 
     // --- Set up the completing inbound from B (link_id 2) ---
     // Simulate B's outbound arriving at A and completing the handshake.
@@ -1016,8 +1017,7 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
     let completing_link_id = LinkId::new(2);
     let completing_time_ms = 2000;
 
-    let completing_index_lease =
-        fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    let completing_index_lease = node.peers.lease().unwrap();
     node.seed_handshake(
         HandshakeSeed::outbound(completing_link_id, peer_b_identity, completing_time_ms)
             .with_our_index(completing_index_lease)
@@ -1058,7 +1058,7 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
 
     // Now 2 connections, 1 link (pending has link, completing doesn't yet need one for this test)
     assert_eq!(node.connection_count(), 2);
-    assert_eq!(node.index_allocator.count(), 2);
+    assert_eq!(node.peers.indices().count(), 2);
 
     // --- Promote the completing connection ---
     let result = node
@@ -1081,7 +1081,7 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
         "pending_outbound entry should still exist (awaiting msg2)"
     );
     assert_eq!(
-        node.index_allocator.count(),
+        node.peers.indices().count(),
         2,
         "Both indices should remain until msg2 cleanup"
     );
@@ -2502,7 +2502,7 @@ async fn a_failed_traversal_adoption_leaves_the_tun_mss_ceiling_where_it_was() {
     // The ceiling has to follow the undo back, not stay at the narrow value
     // the insert set.
     let (mut node, handoff) = make_node_with_wide_transport_and_narrow_handoff().await;
-    node.index_allocator = crate::utils::index::IndexAllocator::with_max_attempts(0);
+    *node.peers.raw_indices() = crate::utils::index::IndexAllocator::with_max_attempts(0);
 
     let result = node.adopt_established_traversal(handoff).await;
     assert!(
@@ -5405,7 +5405,7 @@ async fn test_failed_msg1_preparation_unwinds_the_dial_machine() {
         Handshake::new_outbound(peer_identity, LegStamp::at(1000)),
     );
     // Force the index allocation inside msg1 preparation to fail.
-    node.index_allocator = crate::utils::index::IndexAllocator::with_max_attempts(0);
+    *node.peers.raw_indices() = crate::utils::index::IndexAllocator::with_max_attempts(0);
 
     let result = node.prepare_outbound_msg1(link_id, transport_id, &remote_addr, peer_identity);
 

@@ -58,6 +58,9 @@ tests.
   an entry naming such a link, which is no inbound leg until the link is
   put in the map. The clause on real nodes is in
   `../../tests/settle/live.rs`.
+- `peers.rs`: the peer table: that links are numbered from one and no number is
+  given twice, and that an index it lent comes back from a session of another key
+  and from a move of a peer it does not hold.
 - `plan.rs`: each transition's plan against the statements its sites ran,
   in their order, written beside each effect; that every transition but a
   cutover has a list and every effect is in one; each announcing
@@ -95,7 +98,7 @@ tests.
   `crates/fips/src/peer/active.rs` asks the join for a change of machines, one function
   for each, and that only `../exec/` calls those functions in the node's
   code but for a crossing's move and a redial proven on the held link at
-  their sites; and that the settlement
+  their sites, and the peer table, which lends them the index allocator; and that the settlement
   core's gate constants, the rekey machine's parameters and constants and
   the node-address ordering (`cross_connection_winner`, and a comparison
   or `cmp` of a node address) appear in fips-mesh only on its exempt
