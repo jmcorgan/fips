@@ -4,20 +4,20 @@ use tokio::time::{Duration, timeout};
 
 #[tokio::test(start_paused = true)]
 async fn receive_error_backoff_yields_then_sleeps_and_resets() {
-    let mut backoff = ReceiveErrorBackoff::default();
+    let mut backoff = Reads::default();
 
     // Check both a new receive loop and one reset by a received datagram.
     for _ in 0..2 {
         let start = tokio::time::Instant::now();
         {
-            let mut retry = Box::pin(backoff.wait_after_error());
+            let mut retry = Box::pin(wait_after_error(&mut backoff));
             assert!(futures::poll!(retry.as_mut()).is_pending());
             assert!(futures::poll!(retry.as_mut()).is_ready());
         }
         assert_eq!(tokio::time::Instant::now(), start);
 
         for delay_ms in [100, 200, 400, 800, 1000, 1000] {
-            let mut retry = Box::pin(backoff.wait_after_error());
+            let mut retry = Box::pin(wait_after_error(&mut backoff));
             assert!(futures::poll!(retry.as_mut()).is_pending());
             tokio::time::advance(Duration::from_millis(delay_ms - 1)).await;
             assert!(futures::poll!(retry.as_mut()).is_pending());
@@ -25,7 +25,7 @@ async fn receive_error_backoff_yields_then_sleeps_and_resets() {
             assert!(futures::poll!(retry.as_mut()).is_ready());
         }
 
-        backoff.reset();
+        backoff.came();
     }
 }
 

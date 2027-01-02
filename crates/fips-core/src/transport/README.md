@@ -42,9 +42,10 @@ here, `fips_core::transport::...`; fips-mesh re-exports none of them but
 - `stream/`: what a transport that keeps a connection for each peer decides:
   connection keys, queue depths, inbound caps and deadlines, and the table of its
   connections. Hidden from the docs. Its README describes it.
-- `udp/`: what a transport over UDP decides about its datagrams: which address
-  families a socket can send to, and which address of a name it takes. Hidden from
-  the docs. Its README describes it.
+- `udp/`: what a transport over UDP decides about its datagrams: what a received
+  one is, how long to wait after a failed read, which address families a socket can
+  send to, and which address of a name it takes. Hidden from the docs. Its README
+  describes it.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants

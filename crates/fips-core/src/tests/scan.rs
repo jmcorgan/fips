@@ -273,7 +273,12 @@ fn host_words(source: &str) -> Vec<String> {
 fn what_the_transports_decide_has_no_clock_socket_log_or_platform_of_its_own() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/transport");
     let files = sources(&dir);
-    for want in ["ethernet/loops.rs", "presence/machine.rs", "stream/mod.rs"] {
+    for want in [
+        "ethernet/loops.rs",
+        "presence/machine.rs",
+        "stream/mod.rs",
+        "udp/classify.rs",
+    ] {
         assert!(files.contains(&dir.join(want)), "{want} is not read");
     }
     for path in files {

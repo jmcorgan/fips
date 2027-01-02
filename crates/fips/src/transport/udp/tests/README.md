@@ -1,13 +1,17 @@
 # UDP transport tests
 
-Unit tests for files in `crates/fips/src/transport/udp/`. `classify.rs`,
-`binder.rs` and `dns.rs` are each the test module of the source file of the same
-name one level up, declared from that file as
+Unit tests for files in `crates/fips/src/transport/udp/`. `binder.rs` and `dns.rs`
+are each the test module of the source file of the same name one level up, declared
+from that file as
 `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`. The others are declared from
-`../mod.rs`: `mod.rs` as a plain `mod tests;`, and `send.rs`, `recv.rs`, `log.rs` and
-`exit.rs` by path, as `send_tests`, `recv_tests`, `log_tests` and `exit_tests`. So
-each stays a child module of its source file and can reach that file's private
-items.
+`../mod.rs`: `mod.rs` as a plain `mod tests;`, and `send.rs`, `recv.rs`,
+`classify.rs`, `log.rs` and `exit.rs` by path, as `send_tests`, `recv_tests`,
+`classify_tests`, `log_tests` and `exit_tests`. So each stays a child module of its
+source file and can reach that file's private items.
+
+What a datagram is, how the waits after failed reads grow and which address family a
+socket sends to are decided in `fips_core::transport::udp` and tested there. The
+tests here show that the transport asks and does as it is told.
 
 - `mod.rs`: tests for `mod.rs`. Starting, stopping and sending through an
   instance on the loopback: delivery each way, a burst in order, the packet
@@ -50,17 +54,14 @@ items.
   limits, by which socket the held ones go out, before and after a restart,
   and a transport whose socket is away.
 
-- `classify.rs`: tests for `classify.rs`, the datagram classification hook.
-  The default filter discards the two reserved punch-packet prefixes and
-  passes everything else; a classifier registered with an instance decides
-  in its place. Each receive path is checked to apply the classifier it was
+- `classify.rs`: tests for `mod.rs`, the datagram classification hook.
+  Each receive path is checked to apply the classifier it was
   given: a started instance, an adopted instance, the receive loop itself
   and, on Linux and macOS, a per-peer connected socket's drain thread. The
   tests register a classifier that discards only datagrams starting `0xAA`,
   so a registered classifier can be told apart from the default filter.
   A started and an adopted instance with no classifier are checked to
-  keep both punch packets from FMP. Being a child of `classify`, the
-  module also reaches the receive loop, which is private to `mod.rs`.
+  keep both punch packets from FMP.
 
 - `binder.rs`: tests for `binder.rs`, Linux only. An instance whose
   interface is missing starts with no socket and reports the interface

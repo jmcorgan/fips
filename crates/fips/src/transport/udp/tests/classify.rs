@@ -1,9 +1,5 @@
 use super::*;
 use crate::transport::packet_channel;
-use crate::transport::udp::{UdpStats, UdpTransport, udp_receive_loop};
-use fips_core::transport::TransportId;
-use std::sync::Arc;
-use std::time::Duration;
 use tokio::time::timeout;
 
 const PROBE: [u8; 8] = [0x4E, 0x50, 0x54, 0x43, 0, 0, 0, 1];
@@ -56,25 +52,6 @@ async fn deliver(
         got.push(p.data);
     }
     got
-}
-
-#[test]
-fn the_default_filter_discards_punch_packets_and_passes_everything_else() {
-    assert_eq!(classify(None, &PROBE), DatagramClass::Discard);
-    assert_eq!(classify(None, &ACK), DatagramClass::Discard);
-    assert_eq!(classify(None, &PROBE[..4]), DatagramClass::Discard);
-    assert_eq!(classify(None, &PROBE[..3]), DatagramClass::Fmp);
-    assert_eq!(classify(None, FMP), DatagramClass::Fmp);
-    assert_eq!(classify(None, &[]), DatagramClass::Fmp);
-}
-
-#[test]
-fn a_registered_classifier_decides_in_place_of_the_default_filter() {
-    assert_eq!(
-        classify(Some(discard_marked), MARKED),
-        DatagramClass::Discard
-    );
-    assert_eq!(classify(Some(discard_marked), &PROBE), DatagramClass::Fmp);
 }
 
 #[tokio::test]

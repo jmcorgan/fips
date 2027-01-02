@@ -13,18 +13,19 @@ pub(crate) use io::{ConnectedPeerSocket, PeerRecvDrain, open_connected_fd};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod binder;
 mod binding;
-mod classify;
 mod dns;
 mod stats;
 use super::resolve_socket_addr_for;
 use crate::config::UdpConfig;
 use binding::{Binding, Opener};
-use classify::classify;
+#[doc(inline)]
 pub use classify::{Classifier, DatagramClass};
 #[cfg(test)]
 pub(crate) use dns::TestResolver;
 use fips_core::transport::mtu::fits;
-use fips_core::transport::udp::reaches;
+pub(crate) use fips_core::transport::udp::buffer_len as recv_buffer_len;
+use fips_core::transport::udp::classify::{Heard, hear};
+use fips_core::transport::udp::{Reads, classify, reaches};
 use io::{AsyncUdpSocket, UdpRawSocket};
 pub(crate) use stats::UdpStats;
 use std::collections::HashMap;
@@ -37,10 +38,6 @@ use tracing::{debug, info, trace, warn};
 
 /// DNS cache TTL for hostname resolution (60 seconds).
 const DNS_CACHE_TTL: Duration = Duration::from_secs(60);
-
-/// Avoid spinning on persistent socket errors while still retrying recovery.
-const RECV_ERROR_BACKOFF_MIN: Duration = Duration::from_millis(100);
-const RECV_ERROR_BACKOFF_MAX: Duration = Duration::from_secs(1);
 
 /// Upper bound on the number of hostnames the DNS cache holds at once.
 ///
@@ -664,36 +661,13 @@ impl Drop for UdpTransport {
     }
 }
 
-/// Let isolated errors retry promptly, but bound persistent-error retries.
-/// Windows can report an ICMP port-unreachable as a single receive error.
-#[derive(Default)]
-struct ReceiveErrorBackoff {
-    next_delay: Option<Duration>,
-}
-
-impl ReceiveErrorBackoff {
-    fn reset(&mut self) {
-        self.next_delay = None;
+/// Wait as long as `reads` says after a read that failed. Where it says none, other
+/// tasks still run first.
+async fn wait_after_error(reads: &mut Reads) {
+    match reads.failed() {
+        Some(wait) => tokio::time::sleep(wait).await,
+        None => tokio::task::yield_now().await,
     }
-
-    async fn wait_after_error(&mut self) {
-        match self.next_delay {
-            Some(delay) => {
-                self.next_delay = Some((delay * 2).min(RECV_ERROR_BACKOFF_MAX));
-                tokio::time::sleep(delay).await;
-            }
-            None => {
-                self.next_delay = Some(RECV_ERROR_BACKOFF_MIN);
-                tokio::task::yield_now().await;
-            }
-        }
-    }
-}
-
-/// Bytes of receive buffer per datagram on the wildcard listen socket: the
-/// local MTU and 100 bytes of headroom for a peer configured a little larger.
-pub(crate) fn recv_buffer_len(mtu: u16) -> usize {
-    mtu as usize + 100
 }
 
 /// Drop a datagram the kernel cut short to fit its receive buffer.
@@ -720,6 +694,35 @@ pub(crate) fn drop_truncated(
     truncated
 }
 
+/// Count a datagram that the shared socket gave, and return whether it goes to the
+/// node. One that was cut short counts as that and not as a receive; one that is
+/// discarded counts as a receive.
+#[inline]
+fn admit(
+    data: &[u8],
+    cut: bool,
+    classifier: Option<Classifier>,
+    stats: &UdpStats,
+    transport_id: TransportId,
+    remote_addr: SocketAddr,
+) -> bool {
+    let (heard, len) = (hear(data, cut, classifier), data.len());
+    if drop_truncated(heard == Heard::Cut, stats, transport_id, &remote_addr, len) {
+        return false;
+    }
+    stats.record_recv(len);
+    if heard == Heard::Discard {
+        trace!(
+            transport_id = %transport_id,
+            remote_addr = %remote_addr,
+            bytes = len,
+            "Dropping stray punch probe/ack on UDP transport"
+        );
+        return false;
+    }
+    true
+}
+
 /// UDP receive loop - runs as a spawned task.
 ///
 /// Drains the kernel UDP queue in 32-packet bursts via `recvmmsg` (Linux) or
@@ -736,7 +739,7 @@ async fn udp_receive_loop(
     classifier: Option<Classifier>,
 ) {
     debug!(transport_id = %transport_id, "UDP receive loop starting");
-    let mut error_backoff = ReceiveErrorBackoff::default();
+    let mut reads = Reads::default();
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
@@ -764,27 +767,23 @@ async fn udp_receive_loop(
                 .await
             {
                 Ok((count, kernel_drops)) => {
-                    error_backoff.reset();
+                    reads.came();
                     stats.set_kernel_drops(kernel_drops as u64);
                     for i in 0..count {
                         let len = lens[i];
                         let Some(remote_addr) = addrs[i] else {
                             continue;
                         };
-                        if drop_truncated(truncated[i], &stats, transport_id, &remote_addr, len) {
-                            continue;
-                        }
-                        stats.record_recv(len);
-
                         // Peek before swap — punch probes / acks are
                         // discarded without consuming a buffer move.
-                        if classify(classifier, &backing[i][..len]) == DatagramClass::Discard {
-                            trace!(
-                                transport_id = %transport_id,
-                                remote_addr = %remote_addr,
-                                bytes = len,
-                                "Dropping stray punch probe/ack on UDP transport"
-                            );
+                        if !admit(
+                            &backing[i][..len],
+                            truncated[i],
+                            classifier,
+                            &stats,
+                            transport_id,
+                            remote_addr,
+                        ) {
                             continue;
                         }
 
@@ -823,7 +822,7 @@ async fn udp_receive_loop(
                         error = %e,
                         "UDP receive error"
                     );
-                    error_backoff.wait_after_error().await;
+                    wait_after_error(&mut reads).await;
                 }
             }
         }
@@ -836,20 +835,16 @@ async fn udp_receive_loop(
         loop {
             match socket.recv_from(&mut buf).await {
                 Ok((len, remote_addr, kernel_drops, truncated)) => {
-                    error_backoff.reset();
+                    reads.came();
                     stats.set_kernel_drops(kernel_drops as u64);
-                    if drop_truncated(truncated, &stats, transport_id, &remote_addr, len) {
-                        continue;
-                    }
-                    stats.record_recv(len);
-
-                    if classify(classifier, &buf[..len]) == DatagramClass::Discard {
-                        trace!(
-                            transport_id = %transport_id,
-                            remote_addr = %remote_addr,
-                            bytes = len,
-                            "Dropping stray punch probe/ack on UDP transport"
-                        );
+                    if !admit(
+                        &buf[..len],
+                        truncated,
+                        classifier,
+                        &stats,
+                        transport_id,
+                        remote_addr,
+                    ) {
                         continue;
                     }
 
@@ -879,7 +874,7 @@ async fn udp_receive_loop(
                         error = %e,
                         "UDP receive error"
                     );
-                    error_backoff.wait_after_error().await;
+                    wait_after_error(&mut reads).await;
                 }
             }
         }
@@ -946,6 +941,10 @@ fn cache_store(
 // ============================================================================
 // Tests
 // ============================================================================
+
+#[cfg(test)]
+#[path = "tests/classify.rs"]
+mod classify_tests;
 
 #[cfg(test)]
 #[path = "tests/exit.rs"]

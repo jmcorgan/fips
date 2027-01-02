@@ -30,19 +30,30 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   size, and only then resolves the address and sends. A family
   mismatch (an IPv4 socket sending to an IPv6 address) is refused by
   `fips_core::transport::udp::reaches` rather than by the kernel's
-  `EAFNOSUPPORT`. The receive loop
-  reads batches of up to 32 datagrams where the platform allows (see
-  `io/`), classifies each and forwards the rest in arrival order, backing
-  off between 100 ms and 1 s on repeated receive errors. Hostname
-  addresses go through a cache (`DNS_CACHE_TTL` 60 s, at most
-  `DNS_CACHE_MAX_ENTRIES` 256 names). `congestion()` reports the kernel
-  drop counter. `accept_connections()` is false under `outbound_only`,
-  otherwise the configured value; the node's handshake handler is the
-  gate that consults it. `recv_task_finished` tells the node when nothing
-  receives here any more: the receive loop has ended or its interface has
-  gone, and the binder that would replace the socket, if there is one, has
-  ended too. Its tests are `mod.rs`, `send.rs`, `recv.rs`,
-  `log.rs` and `exit.rs` in `tests/`.
+  `EAFNOSUPPORT`.
+
+  The receive loop reads batches of up to 32 datagrams where the platform
+  allows (see `io/`), counts each and forwards in arrival order those that
+  `admit` lets through: what each one is,
+  `fips_core::transport::udp::classify::hear` says, and how long to wait after
+  a failed read, its `Reads` (none after the first, then 100 ms up to 1 s).
+  The default filter there discards the two reserved punch-packet prefixes
+  (`fips_core::utils::punch`), and every instance the node creates or adopts
+  uses it, with or without Nostr rendezvous. A `Classifier` (a plain `fn`, so
+  the receive loop and every drain thread can copy it) registered with
+  `set_classifier` decides in its place, and must discard those prefixes
+  itself. `Classifier` and `DatagramClass` are re-exported here from
+  `fips-core`.
+
+  Hostname addresses go through a cache (`DNS_CACHE_TTL` 60 s, at most
+  `DNS_CACHE_MAX_ENTRIES` 256 names). `congestion()` reports the kernel drop
+  counter. `accept_connections()` is false under `outbound_only`, otherwise
+  the configured value; the node's handshake handler is the gate that consults
+  it. `recv_task_finished` tells the node when nothing receives here any more:
+  the receive loop has ended or its interface has gone, and the binder that
+  would replace the socket, if there is one, has ended too. Its tests are
+  `mod.rs`, `send.rs`, `recv.rs`, `classify.rs`, `log.rs` and `exit.rs` in
+  `tests/`.
 - `binding.rs`: `Binding`, the slot the instance's socket and receive
   loop live in, which every reader takes the socket from at the time it
   needs it, and `Opener`, the one routine that opens a socket (on the
@@ -59,13 +70,6 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   transport. A failed bind on a present interface is logged once and
   retried with `fips_core::transport::presence::bind_backoff`; a failed bind at start on a
   present interface still fails the start.
-- `classify.rs`: what happens to each received datagram before FMP sees
-  it, `Fmp` or `Discard`. The default filter discards the two reserved
-  punch-packet prefixes (`fips_core::utils::punch`), and every instance
-  the node creates or adopts uses it, with or without Nostr rendezvous. A
-  `Classifier` (a plain `fn`, so the receive loop and every drain thread
-  can copy it) registered with `set_classifier` decides in its place, and
-  must discard those prefixes itself.
 - `dns.rs`: hostname resolution off the caller's task. Every caller of
   the send and resolve paths runs on the node's receive loop, so a lookup
   runs in a spawned task and the caller that started it waits at most
