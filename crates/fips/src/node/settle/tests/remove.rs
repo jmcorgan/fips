@@ -7,11 +7,18 @@ use std::path::Path;
 
 /// Code that takes a peer out of the map other than the removal routine,
 /// as `(file, function, why it is not a removal)`.
-const EXEMPT: &[(&str, &str, &str)] = &[(
-    "node/mod.rs",
-    "remove_peer",
-    "a public method every caller of which is a test, which hands the peer back unremoved",
-)];
+const EXEMPT: &[(&str, &str, &str)] = &[
+    (
+        "node/mod.rs",
+        "remove_peer",
+        "a public method every caller of which is a test, which hands the peer back unremoved",
+    ),
+    (
+        "node/settle/peers/mod.rs",
+        "take",
+        "the peer table's own writer, which the removal routine calls",
+    ),
+];
 
 /// Each `peers.take` in the code of `source`, as `(line, function)`: the
 /// function is the last one whose `fn` came before it.
@@ -37,7 +44,7 @@ fn takes(source: &str) -> Vec<(usize, String)> {
 }
 
 /// Outside the executor, nothing in the node's code takes a peer out of
-/// the peer map but the one listed exemption, and inside it only the
+/// the peer map but the listed exemptions, and inside it only the
 /// removal routine does, once: so a disconnect, a dead or orphaned link, a
 /// replacement, an ended link and the operator's disconnect all go through
 /// it. The planted lines show the scan finds a take in code, names the

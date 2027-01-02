@@ -341,7 +341,7 @@ impl Node {
         self.resync();
         let input = Input::Released {
             link: no,
-            pair: super::super::links::pair(key),
+            pair: super::super::peers::pair(key),
             keep,
         };
         let out = self.core.step(input, Self::settle_now());

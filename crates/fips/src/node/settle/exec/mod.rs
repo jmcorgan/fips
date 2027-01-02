@@ -23,7 +23,7 @@ pub(in crate::node) mod plan;
 mod remove;
 
 pub(in crate::node) use install::Ambient;
-pub(in crate::node) use links::{PathSteps, pathed};
+pub(in crate::node) use links::{PathSteps, pathed, stamped};
 pub(in crate::node) use remove::{By, Removed};
 
 use crate::node::settle::table::Transition;

@@ -93,8 +93,9 @@ that stays on its link, and runs `ADOPT`.
   end of a redial's leg drop an adopted transport at once, and every other
   end leaves it to the sweep of unused ones. A peer's removal and a crossing
   have their own statements, in `remove.rs` and `cross.rs`.
-- `links.rs`: the feed of the settlement core's link records, which the
-  link table keeps beside its own: `pathed`, which runs what a step of a
+- `links.rs`: `stamped`, which gives a link its creation time before it goes
+  into the link table; and the feed of the settlement core's link records, which
+  the link table keeps beside its own: `pathed`, which runs what a step of a
   link's bundle returned through the core's join, each output followed by
   the core input it stands for, for the path machine's executor in
   `../../handlers/path.rs`; `Node::roamed`, which tells the join of a

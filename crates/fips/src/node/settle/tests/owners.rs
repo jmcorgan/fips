@@ -58,6 +58,13 @@ const OWNERS: &[Owner] = &[
         name: "Sessions",
         effects: Some("SessionEffect"),
     },
+    Owner {
+        file: "node/settle/peers/mod.rs",
+        dir: Some("node/settle/peers"),
+        host: None,
+        name: "PeerTable",
+        effects: None,
+    },
 ];
 
 /// Every source in an owner's directory is read, so that a file added there is

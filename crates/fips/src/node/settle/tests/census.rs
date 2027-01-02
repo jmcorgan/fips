@@ -2,8 +2,9 @@
 //! closed.
 //!
 //! Every field of `Node`, of the probes, of the sessions, of the supervisor, of
-//! the names, of the path driver, and of the runtime and its parts is listed
-//! here with what holds it: one of this module's per-peer map wrappers, the facets of the
+//! the names, of the peer table, of the path driver, and of the runtime and its
+//! parts is listed here with what holds it: one of this module's per-peer map
+//! wrappers, the facets of the
 //! transition table whose rows it holds, or an exemption with its reason. The
 //! fields of an owner in `fips-core` are listed in `fips_core::scan` in the
 //! same way and read against its source by that crate's tests; here its facets
@@ -59,6 +60,15 @@ const OPEN_BUF: &str =
     "working memory a rekey machine opens one frame into; it means nothing between calls";
 const FROM_FILES: &str = "loaded from the configuration and its files, not from a peering";
 
+/// The map wrappers of this module the peer table can hold.
+const WRAPPERS: &[&str] = &[
+    "PeerMap",
+    "LinkTable",
+    "HandshakeMap",
+    "BindMap",
+    "RedialMap",
+];
+
 /// Every field of `Node`, with what holds it.
 const NODE: &[(&str, Held)] = &[
     ("context", Exempt(NODE_WIDE)),
@@ -77,7 +87,7 @@ const NODE: &[(&str, Held)] = &[
         Facets(&[Facet::Verified, Facet::Connection, Facet::Bootstrap]),
     ),
     ("handshakes", Table),
-    ("peers", Table),
+    ("peers", Facets(&[])),
     ("sessions", Facets(&[Facet::Session])),
     ("identity_cache", Facets(&[Facet::Identity])),
     ("tun_hold", Exempt(HELD)),
@@ -142,6 +152,9 @@ const NODE: &[(&str, Held)] = &[
     ),
     ("open_buf", Exempt(OPEN_BUF)),
 ];
+
+/// Every field of the peer table, with what holds it.
+const PEERS: &[(&str, Held)] = &[("peers", Table)];
 
 /// Every field of the node's probes, with what holds it.
 const PROBES: &[(&str, Held)] = &[
@@ -343,6 +356,7 @@ const SETTERS: &[&str] = &[
 static NODE_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../mod.rs")));
 static SUPERVISOR_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../lifecycle/supervisor.rs")));
+static PEERS_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../peers/mod.rs")));
 static PROBES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../probes.rs")));
 static SESSIONS_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../session/table/mod.rs")));
@@ -475,7 +489,7 @@ fn a_dropped_node_drops_its_transports_before_its_peers() {
         drops_before(&NODE_SOURCE, "runtime", "peers"),
         "defect: Node declares its peers before its runtime"
     );
-    let planted = plant(&NODE_SOURCE, "Node", "    early: settle::PeerMap,");
+    let planted = plant(&NODE_SOURCE, "Node", "    early: settle::PeerTable,");
     assert!(
         !drops_before(&planted, "runtime", "early"),
         "defect: peers declared before the runtime are not found"
@@ -536,7 +550,8 @@ fn every_path_driver_field_has_an_owner() {
 
 #[test]
 fn every_field_of_the_parts_of_the_node_has_an_owner_and_the_scan_finds_a_planted_one() {
-    let parts: [(&str, &str, List); 14] = [
+    let parts: [(&str, &str, List); 15] = [
+        (&PEERS_SOURCE, "PeerTable", PEERS),
         (&PROBES_SOURCE, "Probes", PROBES),
         (&SESSIONS_SOURCE, "Sessions", SESSIONS),
         (&SUPERVISOR_SOURCE, "Supervisor", SUPERVISOR),
@@ -608,6 +623,7 @@ fn an_owner_in_the_core_and_the_field_that_holds_it_name_the_same_facets() {
 #[test]
 fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
     for (outer, field, inner) in [
+        (("Node", NODE), "peers", ("PeerTable", PEERS)),
         (("Node", NODE), "probes", ("Probes", PROBES)),
         (("Node", NODE), "sessions", ("Sessions", SESSIONS)),
         (("Node", NODE), "supervisor", ("Supervisor", SUPERVISOR)),
@@ -659,6 +675,7 @@ fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
 fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_table() {
     for (field, held) in NODE
         .iter()
+        .chain(PEERS)
         .chain(PROBES)
         .chain(SESSIONS)
         .chain(SUPERVISOR)
@@ -696,12 +713,23 @@ fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_ta
         // The settlement core's table is no map wrapper: it holds the link
         // records the link table's index is derived from, the handshake
         // legs, keyed by the link table's numbers, the restart gates'
-        // facets and the peers it holds.
-        let wrapper = ty.starts_with("settle::") && ty != "settle::Core";
+        // facets and the peers it holds. Nor is the peer table, whose own
+        // fields are asked below.
+        let wrapper =
+            ty.starts_with("settle::") && !["settle::Core", "settle::PeerTable"].contains(&ty);
         assert_eq!(
             wrapper,
             matches!(listed, Some(Table)),
             "defect: Node.{field}, of type {ty}, is a map wrapper of this module \
+             exactly when the census says the table holds it"
+        );
+    }
+    for (_, field, ty) in fields(&PEERS_SOURCE, "PeerTable") {
+        let listed = PEERS.iter().find(|(f, _)| *f == field);
+        assert_eq!(
+            WRAPPERS.contains(&ty),
+            matches!(listed, Some((_, Table))),
+            "defect: PeerTable.{field}, of type {ty}, is a map wrapper of this module \
              exactly when the census says the table holds it"
         );
     }

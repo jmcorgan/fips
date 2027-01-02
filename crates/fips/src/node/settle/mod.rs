@@ -2,12 +2,13 @@
 //! change to a held peer does to each piece of its state, and in [`exec`]
 //! what the node runs for a change, in its order.
 //!
-//! Each map is a field of `Node` whose type is a wrapper with a private
-//! inner map. The wrapper derefs to the map for every read, and `&wrapper`
-//! iterates it, but there is no `DerefMut`: a write goes through one of the
-//! wrapper's named methods, one per event that changes the map, each
-//! transcribing the statements the event's sites wrote before. A field
-//! borrow stays a field borrow, so two maps can still be borrowed at once.
+//! Each map is a field of `Node`, or of the peer table [`PeerTable`], whose
+//! type is a wrapper with a private inner map. The wrapper derefs to the map
+//! for every read, and `&wrapper` iterates it, but there is no `DerefMut`: a
+//! write goes through one of the wrapper's named methods, one per event that
+//! changes the map, each transcribing the statements the event's sites wrote
+//! before. A field borrow stays a field borrow, so two maps can still be
+//! borrowed at once.
 //!
 //! Under `cfg(test)` each wrapper also hands a test its inner map through
 //! `raw`, which marks the map as written past its writers.
@@ -57,20 +58,20 @@ macro_rules! reads {
 pub(in crate::node) mod audit;
 mod decide;
 pub(in crate::node) mod exec;
-mod links;
-mod maps;
 pub(in crate::node) mod params;
+mod peers;
 pub(crate) mod table;
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 pub(in crate::node) use decide::{current, held};
-pub(in crate::node) use links::LinkTable;
-#[cfg(test)]
-pub(in crate::node) use links::recorded;
-pub(in crate::node) use maps::{BindMap, HandshakeMap, PeerMap, Redial, RedialMap};
 pub(in crate::node) use params::leg_params;
+#[cfg(test)]
+pub(in crate::node) use peers::recorded;
+pub(in crate::node) use peers::{
+    BindMap, HandshakeMap, LinkTable, PeerMap, PeerTable, Redial, RedialMap,
+};
 
 /// The settlement core's handshake legs as the node holds them, on the peer
 /// clock's instants and keyed by the link table's numbers. The transition

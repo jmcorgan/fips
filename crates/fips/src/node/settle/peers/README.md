@@ -1,0 +1,115 @@
+# crates/fips/src/node/settle/peers
+
+What the node holds of its peers, and the one owner of it, `PeerTable`
+(`Node.peers`). The README of the level above says how the settlement core and the
+executor use it, and states the rules for every map wrapper.
+
+`PeerTable` is an owner: it only decides. It opens, sends and closes nothing,
+reads no clock, logs nothing and does not name `Node`; what needs one of those
+is handed to it or left to its caller. `../tests/owners.rs` scans every file
+here for that. The scan goes by names, so it does not see that some methods of
+the active peer read the peer clock themselves (`crates/fips/src/peer/active.rs`).
+
+The peers are read as the map they are in: `PeerTable` derefs to `PeerMap` and
+that to the `HashMap`, and `&table` iterates. There is no `DerefMut`.
+
+`Node` declares `peers` after its runtime, so that a node dropped without a stop
+drops its transports before the peers with their connected sockets;
+`../tests/census.rs` holds it there.
+
+## Files
+
+- `mod.rs`: `PeerTable`, its reads, and the writers of the peer map it passes on
+  (`install`, `take`, `get_mut`, `values_mut`, `iter_mut`).
+- `links.rs`: `LinkTable`, the node's links and the reverse lookup from a
+  `(transport, address)` pair to the link at it, each writer taking the
+  core (`Node.core`), whose records it reads and never writes outside a
+  test: `bind` and `open` add a link the core numbered or opened, which its
+  caller has stamped with its creation time (`stamped` in `../exec/links.rs`),
+  `close`
+  and `forget` drop one the core retired, `held`, the path driver's
+  `follow`, `claimed` and `unclaimed`, and `stepped` rebuild the lookup
+  after a step of the core; `turned` gives a link the direction the core's
+  record of it took (`Output::Turned`, at a peer's adoption of a rekey
+  answer sent on its msg1's connection); `get_mut`; `index` for reads of
+  the lookup, and under `cfg(test)` `raw_index`, and `hold`, `claim`,
+  `unclaim` and `mirror` for a test that drives the table alone, writing
+  the records as the core would. Its doc carries the warning about the
+  lookup's key form. `used` is the node's close rule,
+  asked of the core's records (`Links::in_use`): whether a live link other
+  than the one closing uses a pair, a held link by the Live or acknowledged
+  paths of its record and a handshake leg by its setup pair. `Node::in_use`
+  asks it for every close site, the connect's and the drain's, and
+  `Node::close_unused` closes a link's setup pair only when it answers no;
+  `Node::close_pair` asks the same with another link excepted, for a
+  move's close of its dial's own connection with the link it left excepted
+  (`Node::close_setup`), for a msg1, a redial's among them, that the late
+  ACL or index exhaustion refuses after the answer is asked for, and for a
+  dial whose answer the restart gates refuse, with the dial's own link
+  excepted.
+  The lookup is
+  derived from the settlement core's record of each link (`Links`), kept
+  under the core's number for it (`no`): opened and retired with the link,
+  held for a promoted peer (`held`, from `../exec/install.rs` and
+  `../exec/cross.rs`), and fed what the link's bundle reports by a step of the
+  core (`pathed_core` in `../exec/links.rs`), after which `stepped` rebuilds
+  it. The node's handshake legs (the core's `Legs` in `Node.core`, keyed by
+  the same numbers) are run at the peers' timers by `Node::core_tick` in
+  `../decide.rs`, which `../../handlers/timeout.rs` calls from `run_legs` under
+  `drive_peer_timers`: the resends due, and each leg past its deadline
+  reaped, its record retired by the close rule, which names the connections
+  to close, and the index rebuilt after. `Node::reap` is the same reap of
+  one leg, which the stale-connection sweep (`check_timeouts`, through
+  `reap_answers`) asks of each answer's leg. It names each live link at its setup
+  pair, unless the bundle released the path there, and at each Live or
+  acknowledged path of its record, the newest link where several use a pair.
+  The table keeps it as a cache that every writer rebuilds; `derived`
+  computes it afresh for the audit. `placement` reads where a msg1 from a
+  pair stands among the core's records (`Links::placement`), which answers
+  the node's attribution questions: whether a link owns the pair
+  (`is_established_link_msg1`, the msg1 rate limiter's class and the
+  admission of a transport that accepts no new handshakes), the identity a
+  waived msg1 is to prove (`msg1_waiver`), and whether a msg1 or a rekey
+  msg2 is on a held peer's link (`link_arrival`); `id` gives the link the
+  core numbers, for the identity a handshake leg expects. Under
+  `cfg(test)` it carries the node's
+  audit count; `raw_index`, whose entries are put back at every rebuild
+  until their link closes, and which every rebuild also names in the
+  core's records (`Links::name`), so the records answer for the lookup the
+  test wrote; `plant_entry` and `plant_path`, writes past
+  the table, to its lookup and to a core record, that do not mark it, for
+  the tests that the audit catches each; and `resync`, which writes into the
+  core's records what a test changed past the writers: a record for each
+  link a test put in the map itself, for each index entry a test wrote
+  naming a link with no record, and for the link of each peer a test
+  planted on a link the map lacks, at the pair the peer is at; and each
+  named peer's bundle paths and whether its bundle found it capable.
+  `Node::resync`
+  calls it at the head of each msg1 and msg2 and before each read of the
+  close rule, so a test that changes a bundle and then drives the node needs
+  no call of its own. `recorded` gives the paths a peer's bundle holds as the
+  feed tells them, which the resync writes.
+- `maps.rs`: `HandshakeMap`, the node's entries for the handshakes in
+  flight, each one's Noise crypto and the bookkeeping the core's leg does
+  not hold (`add`, `ensure`, `drop`, `get_mut`), an entry dropped when its
+  handshake is promoted, given up or reaped; `PeerMap`,
+  the authenticated peers (`install`, `take`, and `get_mut`, `values_mut`
+  and `iter_mut` for a change to a peer that leaves the map as it is); and
+  `BindMap`, our session indices and the peer each names (`bind`, `unbind`).
+- `RedialMap`, in `maps.rs`: a cache of the settlement core's pending
+  redials, one per held identity at most, each naming the inbound link its
+  leg runs on and the index its msg2 named, for the dataplane's lookup by
+  index and the tests. `Node::stepped` rebuilds it from the core after
+  every step; nothing else writes it. The memory of the msg1 ephemerals
+  that armed a redial is the core's restart gates'. The `redial-leg` clause
+  holds each entry to an answer leg for that identity and index, an index
+  no peer is bound to, on an open link whose handshake entry still holds
+  its crypto for the msg1 this node answered.
+
+## Rules for this level
+
+- A field of `PeerTable` is private, and has a line in the census.
+- A way past the writers is for tests only: it is named `raw` or `raw_*`, is
+  compiled under `cfg(test)`, and marks what it opens as planted.
+  `crates/fips/src/node/tests/survivors.rs` scans for one that is not.
+- The unit tests are in `../tests/`.

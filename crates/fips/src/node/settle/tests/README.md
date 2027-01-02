@@ -18,8 +18,9 @@ tests.
   `../table.rs` denies wildcard arms and holds none, with `wildcard_arms` and
   `denies_wildcards` for another file that does the same. It is a child module
   of `../table.rs`, declared there with `#[path]`, as `node::settle::table::tests`.
-- `census.rs`: every field of `Node`, of its probes, of its sessions, of the
-  supervisor, of its names, of the path driver, and of the node's runtime and its parts, each with
+- `census.rs`: every field of `Node`, of its peer table, of its probes, of its
+  sessions, of the supervisor, of its names, of the path driver, and of the
+  node's runtime and its parts, each with
   what holds it (a map wrapper of this module, the facets of the table whose
   rows it holds, or an exemption with its reason), read against the structs'
   source; that every facet has a field and every map wrapper is the table's;
@@ -69,7 +70,7 @@ tests.
   planned here too.
 - `remove.rs`: that every way the node removes a peer runs the one removal
   routine of `../exec/remove.rs`, by a scan of the node's code outside its
-  tests for a peer taken out of the peer map, with its one exemption and a
+  tests for a peer taken out of the peer map, with its exemptions and a
   planted line.
 - `owners.rs`: that an owner, a part of the node that only decides and asks for
   the rest through the work queue (`../../work.rs`), has no `async` code, clock

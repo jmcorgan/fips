@@ -512,9 +512,10 @@ pub struct Node {
     handshakes: settle::HandshakeMap,
 
     // === Peers (Active Phase) ===
-    /// Authenticated peers.
-    /// Indexed by NodeAddr (verified identity).
-    peers: settle::PeerMap,
+    /// The authenticated peers, by their verified address. Declared after
+    /// `runtime`, so that a node dropped without a stop drops its transports
+    /// before the peers with their connected sockets.
+    peers: settle::PeerTable,
 
     // === End-to-End Sessions ===
     /// The end-to-end encrypted sessions, with who may open one and what they
@@ -894,7 +895,7 @@ impl Node {
             coord_cache,
             links: settle::LinkTable::default(),
             handshakes: settle::HandshakeMap::default(),
-            peers: settle::PeerMap::default(),
+            peers: settle::PeerTable::default(),
             sessions: session::Sessions::new(setups, coords_response_interval_ms),
             identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
             tun_hold: TunHold::new(),
@@ -2802,7 +2803,7 @@ impl Node {
                 max: self.max_links(),
             });
         }
-        self.links.open(&mut self.core, link);
+        self.links.open(&mut self.core, settle::exec::stamped(link));
         Ok(())
     }
 

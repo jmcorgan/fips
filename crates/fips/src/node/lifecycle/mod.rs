@@ -21,7 +21,7 @@ use crate::node::acl::PeerAclContext;
 use crate::node::handoff::{BootstrapHandoffResult, EstablishedTraversal};
 #[cfg(test)]
 use crate::node::order::Mark;
-use crate::node::settle::exec::Removed;
+use crate::node::settle::exec::{Removed, stamped};
 use crate::nostr::{BootstrapEvent, NostrRendezvous, RendezvousDriver};
 use crate::peer::handshake::{DialOrigin, Handshake, HandshakeCrypto};
 use crate::proto::fmp::wire::build_msg1;
@@ -818,7 +818,7 @@ impl Node {
             debug_assert!(false, "a dial's connect opened no link: {out:?}");
             return Err(NodeError::ConnectionNotFound(link_id));
         };
-        self.links.bind(&mut self.core, link, no);
+        self.links.bind(&mut self.core, stamped(link), no);
 
         // The dial's handshake entry, made at dial and keyed by the same
         // `link_id` as the (soon-to-be-built) connection. It carries no

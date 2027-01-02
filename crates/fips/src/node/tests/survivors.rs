@@ -550,7 +550,7 @@ fn no_name_the_crossed_dial_fix_replaced_survives_and_the_scan_finds_a_planted_o
         "node/mod.rs",
         "node/settle/exec/cross.rs",
         "node/settle/exec/plan.rs",
-        "node/settle/links.rs",
+        "node/settle/peers/links.rs",
         "node/handlers/timeout.rs",
     ] {
         assert!(files.iter().any(|p| p.ends_with(want)), "{want} is scanned");
@@ -627,8 +627,8 @@ fn no_map_wrapper_opens_its_map_to_production_writes_and_the_scan_finds_a_plante
     // The scan reaches the wrappers and the macro their reads come from.
     for want in [
         "node/settle/mod.rs",
-        "node/settle/maps.rs",
-        "node/settle/links.rs",
+        "node/settle/peers/maps.rs",
+        "node/settle/peers/links.rs",
     ] {
         assert!(files.iter().any(|p| p.ends_with(want)), "{want} is scanned");
     }
@@ -673,7 +673,7 @@ fn no_name_of_the_deleted_peer_control_machine_survives_and_the_scan_finds_each_
         "node/handlers/handshake.rs",
         "node/handlers/redial.rs",
         "node/lifecycle/mod.rs",
-        "node/settle/maps.rs",
+        "node/settle/peers/maps.rs",
         "node/settle/exec/install.rs",
         "peer/handshake.rs",
         "peer/active.rs",

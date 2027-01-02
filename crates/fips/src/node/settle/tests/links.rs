@@ -6,7 +6,7 @@
 use super::*;
 use crate::Identity;
 use crate::node::Node;
-use crate::node::settle::links::Paths;
+use crate::node::settle::peers::Paths;
 use crate::node::settle::recorded;
 use crate::node::tests::keyed_peer;
 use crate::peer::peer_now;

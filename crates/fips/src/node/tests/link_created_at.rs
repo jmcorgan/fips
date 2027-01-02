@@ -4,8 +4,11 @@
 //! link detail renders it as the link's age. A link the node opens through
 //! its own dial path, and the link it opens for an inbound msg1, must carry a
 //! real creation time, not 0, in the on-loop answer and in the entity
-//! snapshot the off-loop answer is rendered from.
+//! snapshot the off-loop answer is rendered from. So must the link of a pending
+//! redial and one a caller adds. The link table stamps nothing itself: each
+//! place that adds a link does.
 
+use super::roam_redial::{Multipath, Pair, arm_from_tap};
 use super::*;
 use crate::node::tests::spanning_tree::{cleanup_nodes, drain_all_packets, make_test_node};
 
@@ -56,4 +59,31 @@ async fn show_links_reports_a_creation_time_for_dialled_and_answered_links() {
         }
     }
     cleanup_nodes(&mut nodes).await;
+}
+
+#[tokio::test]
+async fn show_links_reports_a_creation_time_for_a_pending_redials_link_and_an_added_one() {
+    let mut pair = Pair::new(Multipath::Off, true).await;
+    pair.run(60).await;
+    let before = Node::now_ms();
+    let _tap = arm_from_tap(&mut pair, 0xD1A1).await;
+    let node = &mut pair.nodes[1].node;
+    let id = node.allocate_link_id();
+    node.add_link(Link::connectionless(
+        id,
+        TransportId::new(9),
+        TransportAddr::from_string("added"),
+        LinkDirection::Outbound,
+        std::time::Duration::from_millis(100),
+    ))
+    .expect("the node takes one more link");
+    for (view, reply) in show_links_both_renders(node) {
+        let stamps = stamps(&reply);
+        assert_eq!(stamps.len(), 3, "precondition: the held link and two more");
+        let fresh = stamps.iter().filter(|stamp| **stamp >= before).count();
+        assert!(
+            fresh >= 2 && !stamps.contains(&0),
+            "defect: a link added since {before} has no creation time {view}: {stamps:?}"
+        );
+    }
 }

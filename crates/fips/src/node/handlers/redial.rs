@@ -68,7 +68,7 @@ use crate::node::handlers::path::NodeFacts;
 use crate::node::reject::{DataplaneReject, HandshakeReject, RejectReason};
 use crate::node::settle::Redial;
 use crate::node::settle::exec::plan::adopt;
-use crate::node::settle::exec::{Ambient, By, Removed, Run};
+use crate::node::settle::exec::{Ambient, By, Removed, Run, stamped};
 use crate::peer::{LinkCaps, PathCaps};
 use crate::proto::bloom::BloomFilter;
 use crate::proto::fmp::wire::{EncryptedHeader, build_msg2};
@@ -190,7 +190,7 @@ impl Node {
             LinkDirection::Inbound,
             Duration::from_millis(self.config().node.base_rtt_ms),
         );
-        self.links.bind(&mut self.core, opened, no);
+        self.links.bind(&mut self.core, stamped(opened), no);
         // A pending redial older than the slot's floor gives way to this
         // one: the core abandons its leg at this answer. Its link is read
         // first, while the cache still names it.

@@ -5,7 +5,7 @@ use crate::node::acl::PeerAclContext;
 use crate::node::diag::{self, HsLine, Msg1Path, OrNone, Shown, Withheld};
 use crate::node::handlers::path::NodeFacts;
 use crate::node::reject::{HandshakeReject, RejectReason};
-use crate::node::settle::exec::{Ambient, By, Removed, Run};
+use crate::node::settle::exec::{Ambient, By, Removed, Run, stamped};
 use crate::node::settle::params::settle_params;
 use crate::node::{Node, NodeError};
 use crate::peer::handshake::{Handshake, HandshakeCrypto};
@@ -1050,7 +1050,7 @@ impl Node {
             LinkDirection::Inbound,
             Duration::from_millis(self.config().node.base_rtt_ms),
         );
-        self.links.bind(&mut self.core, link, no);
+        self.links.bind(&mut self.core, stamped(link), no);
         let wire_msg2 = build_msg2(our_index, their_index, &wire.msg2_payload);
         // The answer's leg, the settlement core's: the msg1 answered, the
         // framed msg2 a resend of that msg1 draws while the connection is

@@ -11,16 +11,28 @@
 //! anything until the core decides the index and the close rule; the live
 //! audit holds them to each held link's bundle.
 
-use super::super::links::pair;
+use super::super::peers::pair;
 use crate::identity::OsEntropy;
 use crate::node::{AddrKey, Node};
 use crate::peer::{LinkProfile, PeerBundle, PeerClock, PeerInstant, UdpSlot};
 use crate::proto::settle::input::Input;
 use crate::proto::settle::join::{self, Event, Joined, Step, join};
 use crate::proto::settle::links::{LinkNo, Proven};
+use crate::transport::Link;
 use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Outputs, PathRef};
 use fips_core::transport::LinkId;
+
+/// `link` as it goes into the link table, with the wall time it was created
+/// at: the dial, the answered msg1 and the redial build it with none, and
+/// `show_links` publishes the time as `created_at_ms`. The table reads no
+/// clock, so whoever adds a link asks for this right before.
+pub(in crate::node) fn stamped(mut link: Link) -> Link {
+    if link.created_at() == 0 {
+        link.set_created_at(crate::time::wall_ms());
+    }
+    link
+}
 
 /// What the core's join says of one step of a link's bundle: each output,
 /// and after it the core input it stands for, if any.
