@@ -111,8 +111,9 @@ jobs:
           usesh: true
           sync: rsync
           copyback: true
-          # The fips-mesh crate's lib-test rustc peaks at 5.8 GiB on Linux; at 6144 it was killed with SIGKILL.
-          mem: 10240
+          # The fips-mesh crate's lib-test rustc peaks at 5.8 GiB on Linux; at 6144 it was killed with SIGKILL,
+          # and at 10240 too once the crate's tests had grown in v0.7 development.
+          mem: 13312
           envs: "SOURCE_DATE_EPOCH CARGO_TERM_COLOR FREEBSD_PACKAGE_VERSION FREEBSD_CARGO_CACHE"
           # pkg has no deadline of its own, and the action leaves `prepare`
           # unbounded. In November 2026 one run spent its whole 30-minute job
@@ -251,7 +252,9 @@ jobs:
             JOINT_TESTS="proto::settle::tests::joint::"
             skips=""
             for t in $BLACKHOLE_TESTS $JOINT_TESTS; do skips="$skips --skip $t"; done
-            CARGO_BUILD_JOBS=1 cargo test --no-run
+            # `time -l` prints the largest resident size of any compiler, so that
+            # the log of each run shows how near the build came to the limit.
+            CARGO_BUILD_JOBS=1 /usr/bin/time -l cargo test --no-run
             # Each name here is a filter, and libtest takes one that matches
             # nothing without a word: a renamed test would run in the first
             # pass, without the settings it needs, and no longer in the
