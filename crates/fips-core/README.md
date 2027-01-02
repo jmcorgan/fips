@@ -43,6 +43,9 @@ a user of the `fips` library names as `fips_core::...` or
   beacon and when to give up a socket that keeps failing; and, for any transport,
   the least MTU and whether a packet is too large for it. Hidden and for the
   transports only too;
+- `transport::udp`, what a transport over UDP decides about its datagrams: which
+  address families a socket can send to, and which address of a name it takes.
+  Hidden and for the transports only too;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an
   alias over `OsEntropy`;
@@ -424,7 +427,7 @@ in any release:
   node's identity cache, path MTUs, rate limiters and statistics history
   (`node`), the per-address limiter (`proto::rate_limit`),
   `transport::ethernet`, `transport::framing`, `transport::mtu`,
-  `transport::presence`, `transport::stream`,
+  `transport::presence`, `transport::stream`, `transport::udp`,
   `utils::bound_log`, `utils::counts`, `utils::hash`, `utils::onlink`,
   `utils::punch` and `utils::routable`, and single items elsewhere, such as the Noise
   session's worker hand-outs. `#[doc(hidden)]` is a convention: the

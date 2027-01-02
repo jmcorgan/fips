@@ -61,11 +61,13 @@ second channel.
   time for `show_transports`.
 - `resolve_socket_addr_for` and `resolve_socket_addrs`: name resolution
   for the IP transports, preferring an answer in the local socket's family
-  because a DNS64 resolver sorts a synthesized IPv6 answer first.
+  because a DNS64 resolver sorts a synthesized IPv6 answer first. Which answer
+  that is, `fips_core::transport::udp::pick` decides.
 - `udp_dial_addr`: the address a UDP socket reaches a remote at, `None` where
   it cannot send to that family. A dual-stack `[::]` socket reaches an IPv4
   remote at its IPv4-mapped address. The node chooses the instance for a
-  numeric address with it.
+  numeric address with it. It is `fips_core::transport::udp::dial_addr` under
+  the name the node uses.
 
 ## Files
 

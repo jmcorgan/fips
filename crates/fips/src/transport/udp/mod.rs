@@ -16,7 +16,7 @@ mod binding;
 mod classify;
 mod dns;
 mod stats;
-use super::{family_name, resolve_socket_addr_for};
+use super::resolve_socket_addr_for;
 use crate::config::UdpConfig;
 use binding::{Binding, Opener};
 use classify::classify;
@@ -24,6 +24,7 @@ pub use classify::{Classifier, DatagramClass};
 #[cfg(test)]
 pub(crate) use dns::TestResolver;
 use fips_core::transport::mtu::fits;
+use fips_core::transport::udp::reaches;
 use io::{AsyncUdpSocket, UdpRawSocket};
 pub(crate) use stats::UdpStats;
 use std::collections::HashMap;
@@ -541,23 +542,13 @@ impl UdpTransport {
         let Some(socket_addr) = self.send_target(addr, data).await? else {
             return Ok(data.len());
         };
-        // An IPv4 socket cannot send to an IPv6 address: sendto fails with
-        // EAFNOSUPPORT ("Address family not supported by protocol"), which
-        // says nothing about which side is wrong. Say it here instead. The
-        // other direction is left to the kernel, since a dual-stack IPv6
-        // socket can send to an IPv4 address.
         let bound = self.binding.get().ok_or(TransportError::NotStarted)?;
-        let local = bound.local_addr;
-        if local.is_ipv4() && socket_addr.is_ipv6() {
+        // Refused here with both ends named; the kernel would only say that the
+        // family is not supported.
+        reaches(bound.local_addr, socket_addr).map_err(|e| {
             self.stats.record_send_error();
-            return Err(TransportError::InvalidAddress(format!(
-                "{} is {} but this transport is bound to {} ({})",
-                socket_addr,
-                family_name(socket_addr),
-                local,
-                family_name(local)
-            )));
-        }
+            TransportError::InvalidAddress(e.to_string())
+        })?;
         match bound.socket.send_to(data, &socket_addr).await {
             Ok(bytes_sent) => {
                 self.stats.record_send(bytes_sent);

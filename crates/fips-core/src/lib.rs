@@ -27,7 +27,7 @@
 //!   datagrams, rate limiters and statistics history (`node`), the
 //!   per-address limiter (`proto::rate_limit`), `transport::ethernet`,
 //!   `transport::framing`, `transport::mtu`, `transport::presence`,
-//!   `transport::stream`, `utils::bound_log`, `utils::counts`,
+//!   `transport::stream`, `transport::udp`, `utils::bound_log`, `utils::counts`,
 //!   `utils::hash`, `utils::onlink`, `utils::punch`, `utils::routable` and
 //!   `utils::verdict`, and single items elsewhere, such as the Noise
 //!   session's worker hand-outs. The compiler does not stop another crate

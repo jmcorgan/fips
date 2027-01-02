@@ -47,6 +47,9 @@ use fips_core::identity::NodeAddr;
 /// Defined in fips-core, for the rules there that sort frames by it.
 pub use fips_core::transport::Lane;
 use fips_core::transport::mtu::TooLarge;
+/// The address a UDP socket sends to in order to reach a remote.
+pub(crate) use fips_core::transport::udp::dial_addr as udp_dial_addr;
+use fips_core::transport::udp::pick;
 use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
 #[cfg(test)]
 use loopback::LoopbackTransport;
@@ -1681,20 +1684,14 @@ impl PartialEq for LiveStats {
 /// `hostname:port` and performs async DNS resolution via the system
 /// resolver.
 ///
-/// Of the resolver's answers, the first in `local`'s address family is
-/// taken; when none is in that family, or `local` is `None`, the first
-/// answer is. The resolver's order is not ours to choose: on a DNS64/NAT64
-/// network, such as an IPv6-only mobile carrier, a name with only an A
-/// record comes back with a synthesized AAAA sorted first, and a socket
-/// bound to `0.0.0.0` cannot send to it (the kernel answers EAFNOSUPPORT).
-/// The fallback to the first answer keeps a dual-stack `[::]` socket able to
-/// reach a name that has only an A record.
+/// Of the resolver's answers, `pick` takes the first in `local`'s address
+/// family, or the first of all when none is in it or `local` is `None`.
 pub(crate) async fn resolve_socket_addr_for(
     addr: &TransportAddr,
     local: Option<SocketAddr>,
 ) -> Result<SocketAddr, TransportError> {
     let results: Vec<SocketAddr> = resolve_socket_addrs(addr).await?.collect();
-    pick_for_family(&results, local).ok_or_else(|| {
+    pick(&results, local).ok_or_else(|| {
         TransportError::InvalidAddress(format!("DNS resolution returned no addresses for {}", addr))
     })
 }
@@ -1711,50 +1708,6 @@ pub(crate) async fn resolve_socket_addrs(
     tokio::net::lookup_host(s).await.map_err(|e| {
         TransportError::InvalidAddress(format!("DNS resolution failed for {}: {}", s, e))
     })
-}
-
-/// The first of `results` in `local`'s address family, or the first of all
-/// when none is in that family or there is no socket to match.
-fn pick_for_family(results: &[SocketAddr], local: Option<SocketAddr>) -> Option<SocketAddr> {
-    local
-        .and_then(|local| {
-            results
-                .iter()
-                .copied()
-                .find(|r| r.is_ipv4() == local.is_ipv4())
-        })
-        .or_else(|| results.first().copied())
-}
-
-/// The address a UDP socket bound at `local` sends to in order to reach
-/// `remote`, or `None` when it cannot send to that family. `only_v6` is the
-/// socket's `IPV6_V6ONLY`.
-///
-/// A socket on the IPv6 wildcard without `IPV6_V6ONLY` is dual-stack: it
-/// reaches an IPv4 peer at the IPv4-mapped form of its address, which is also
-/// what its receive side names the peer by.
-pub(crate) fn udp_dial_addr(
-    local: SocketAddr,
-    only_v6: bool,
-    remote: SocketAddr,
-) -> Option<SocketAddr> {
-    match (local, remote) {
-        (SocketAddr::V4(_), SocketAddr::V4(_)) | (SocketAddr::V6(_), SocketAddr::V6(_)) => {
-            Some(remote)
-        }
-        (SocketAddr::V6(local), SocketAddr::V4(remote))
-            if local.ip().is_unspecified() && !only_v6 =>
-        {
-            let mapped = remote.ip().to_ipv6_mapped();
-            Some(SocketAddr::new(mapped.into(), remote.port()))
-        }
-        _ => None,
-    }
-}
-
-/// "IPv4" / "IPv6", for messages.
-pub(crate) fn family_name(addr: SocketAddr) -> &'static str {
-    if addr.is_ipv4() { "IPv4" } else { "IPv6" }
 }
 
 // ============================================================================
@@ -1776,28 +1729,6 @@ mod exit_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The resolver's order is not ours: a DNS64 answer sorts the synthesized
-    /// AAAA first. A bound socket gets an answer of its own family when there
-    /// is one, and the first answer otherwise, as a caller with no socket does.
-    #[test]
-    fn pick_for_family_prefers_the_bound_sockets_family() {
-        let v6: SocketAddr = "[64:ff9b::c000:201]:2121".parse().unwrap();
-        let v4: SocketAddr = "192.0.2.1:2121".parse().unwrap();
-        let dns64_order = [v6, v4];
-        let bound_v4: SocketAddr = "0.0.0.0:37259".parse().unwrap();
-        let bound_v6: SocketAddr = "[::]:37259".parse().unwrap();
-
-        assert_eq!(pick_for_family(&dns64_order, Some(bound_v4)), Some(v4));
-        assert_eq!(pick_for_family(&dns64_order, Some(bound_v6)), Some(v6));
-        assert_eq!(pick_for_family(&dns64_order, None), Some(v6));
-        // No answer in the socket's family: the first one, as before. A
-        // dual-stack `[::]` socket can still send to an A-only name.
-        assert_eq!(pick_for_family(&[v4], Some(bound_v6)), Some(v4));
-        assert_eq!(pick_for_family(&[v6], Some(bound_v4)), Some(v6));
-        assert_eq!(pick_for_family(&[], Some(bound_v4)), None);
-        assert_eq!(pick_for_family(&[], None), None);
-    }
 
     #[test]
     fn test_transport_id() {

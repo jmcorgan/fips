@@ -20,5 +20,7 @@ pub mod presence;
 #[doc(hidden)]
 pub mod stream;
 mod types;
+#[doc(hidden)]
+pub mod udp;
 
 pub use types::{Lane, LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
