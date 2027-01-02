@@ -100,7 +100,9 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   in `beacons_recv`, but one of another version, one with a bad key and any
   with `listen` off is not buffered, and of 1025 senders the last is refused
   and counted in `beacons_dropped`. An empty frame counts as nothing; an
-  unknown type or a malformed data frame counts as received and no more. One
+  unknown type or a malformed data frame counts as received and no more. What a
+  frame is taken for is logged at trace in fixed words, and beacons refused for
+  want of room at `warn` once at the first and again at the tenth. One
   test states the 3 bytes of the header; the other files reckon with
   `HEADER_LEN`.
 - `mtu.rs` tests `../mod.rs` as module `mtu_tests`: the MTU of a binding is
@@ -111,15 +113,18 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   socket.
 - `send.rs` tests `../mod.rs` as module `send_tests`, on Linux: a send on an
   unbound transport is refused for the interface, then a frame over the MTU
-  for its size, with both numbers, and only then a bad address; none of them
-  moves a counter.
+  for its size, with both numbers, and only then a bad address, in words that say
+  what is wrong with it; none of them moves a counter.
 - `loops.rs` tests `../mod.rs` as module `loop_tests`, on Linux and on a
   paused clock: the receive loop waits 100, 200, 300 and 400 ms after its
   first four errors in a row and ends at the fifth, and the beacon sender ends
   at the third failure after its first beacon, whose own failure is not
-  counted. Ten errors with a frame after each do not end the receive loop, and each
-  is waited out for 100 ms. Both files use `PacketSocket::over`, a packet socket over a pipe:
-  it needs no privilege, and every read and send on it fails.
+  counted. Each logs the first error of a streak and that it gave up. Ten errors
+  with a frame after each do not end the receive loop, and each is waited out for
+  100 ms. Of three beacons that go out, the last two are traced. Both files use
+  `PacketSocket::over`, a packet socket over a pipe:
+  it needs no privilege, and every read and send on it fails. Where one has to
+  succeed, it is over a datagram or a stream socket of the loopback network.
 - `exit.rs` tests `../mod.rs` as module `exit_tests`: the binder's look reads a
   binding as running only while both its loops run, and `recv_task_finished`
   reports a transport only when its binder has ended and no receive loop

@@ -209,3 +209,102 @@ fn each_frame_is_counted_as_received_and_only_a_group_source_or_a_beacon_as_more
         assert_eq!(packet.is_some(), what == "data", "{what}");
     }
 }
+
+/// Every line logged while `f` runs, as its target and then its level, text and
+/// fields.
+fn logged(f: impl FnOnce()) -> Vec<String> {
+    let ((), logs) = crate::testutil::capture_logs(f);
+    let targets = logs.records().into_iter().map(|(_, target, _)| target);
+    targets
+        .zip(logs.lines())
+        .map(|(target, line)| format!("{target} {line}"))
+        .collect()
+}
+
+#[test]
+fn what_a_frame_is_taken_for_is_logged_at_trace_in_these_words() {
+    let data = data_frame(b"payload");
+    let beacon = build_beacon(&pubkey());
+    let cases: [(&str, &[u8], [u8; 6], &str); 6] = [
+        (
+            "data",
+            &data,
+            UNICAST,
+            "Ethernet data frame received transport_id=transport:1 \
+             remote_mac=02:11:22:33:44:55 bytes=7",
+        ),
+        (
+            "data, from a group",
+            &data,
+            MULTICAST,
+            "Frame from a group source address, dropping transport_id=transport:1 \
+             remote_mac=01:00:5e:00:00:01",
+        ),
+        (
+            "shorter than its header",
+            &data[..2],
+            UNICAST,
+            "Data frame too short (2 bytes), ignoring",
+        ),
+        (
+            "shorter than its length",
+            &data[..data.len() - 1],
+            UNICAST,
+            "Data frame length field (7) exceeds available bytes (6), ignoring",
+        ),
+        (
+            "beacon",
+            &beacon,
+            UNICAST,
+            "Neighbor beacon received transport_id=transport:1 remote_mac=02:11:22:33:44:55",
+        ),
+        (
+            "unknown type",
+            &[0x7f, 1, 2],
+            UNICAST,
+            "Unknown frame type, dropping transport_id=transport:1 frame_type=127",
+        ),
+    ];
+    for (what, frame, src, text) in cases {
+        let lines = logged(|| drop(dispatch(frame, src)));
+        let want = format!("fips::transport::ethernet TRACE message={text}");
+        assert_eq!(lines, [want], "{what}");
+    }
+    for (what, frame) in [
+        ("empty", &[][..]),
+        ("a beacon cut short", &beacon[..beacon.len() - 1]),
+    ] {
+        let lines = logged(|| drop(dispatch(frame, UNICAST)));
+        assert_eq!(lines, [] as [String; 0], "{what}");
+    }
+}
+
+/// Anything on the segment can cause refusals, so it must not choose how much is
+/// logged of them.
+#[test]
+fn a_look_for_neighbours_tells_of_refused_beacons_at_the_first_and_the_tenth_only() {
+    let neighbors = NeighborBuffer::new(TransportId::new(1));
+    let stats = EthernetStats::new();
+    let beacon = build_beacon(&pubkey());
+    let hear = |n: u16| {
+        let [high, low] = n.to_be_bytes();
+        let src = [0x02, 0, 0, 0, high, low];
+        dispatch_frame(&beacon, src, true, &neighbors, &stats, TransportId::new(1));
+    };
+    for refused in 0..=12 {
+        (0..1024).for_each(hear);
+        if refused > 0 {
+            hear(1024);
+        }
+        let want: &[String] = match refused {
+            1 | 10 => &[format!(
+                "fips::transport::ethernet::neighbor WARN message=discovery buffer full, \
+                 beacons from unseen neighbors refused transport_id=transport:1 \
+                 dropped={refused} cap=1024"
+            )],
+            _ => &[],
+        };
+        let lines = logged(|| drop(neighbors.take()));
+        assert_eq!(lines, want, "after {refused} refusals");
+    }
+}

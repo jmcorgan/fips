@@ -2,11 +2,12 @@
 //! binder learns that it died.
 //!
 //! The socket is a packet socket over a pipe, so every read and every send on
-//! it fails at once, or over a datagram socket, whose reads fail and succeed as
-//! the test says. Linux only, for that reason, and it needs no privilege.
+//! it fails at once. Where a read or a send has to succeed, it is over a socket of
+//! the loopback network. Linux only, for that reason, and it needs no privilege.
 //! The clock is Tokio's and paused, so it stands at the loop's own next wait.
 
 use super::*;
+use crate::testutil::{LogCapture, capture_logs_scoped};
 use secp256k1::{Secp256k1, SecretKey};
 use tokio::time::advance;
 
@@ -26,6 +27,18 @@ async fn settle() {
     }
 }
 
+/// The level, the text and the fields of every line logged, each from the
+/// transport's own target.
+fn logged(logs: &LogCapture) -> Vec<String> {
+    for (_, target, message) in logs.records() {
+        assert_eq!(
+            target, "fips::transport::ethernet",
+            "the target of {message}"
+        );
+    }
+    logs.lines()
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_receive_loop_waits_longer_after_each_error_and_ends_at_the_fifth_in_a_row() {
     let (read, mut write) = std::io::pipe().unwrap();
@@ -34,6 +47,7 @@ async fn the_receive_loop_waits_longer_after_each_error_and_ends_at_the_fifth_in
     let first = socket.recv_from(&mut [0; 8]).await;
     assert!(first.is_err(), "precondition: a read fails: {first:?}");
 
+    let (logs, _guard) = capture_logs_scoped();
     let stats = Arc::new(EthernetStats::new());
     let (tx, _rx) = crate::transport::packet_channel(8);
     let id = TransportId::new(1);
@@ -62,6 +76,17 @@ async fn the_receive_loop_waits_longer_after_each_error_and_ends_at_the_fifth_in
     assert_eq!(stats.snapshot().recv_errors, 5);
     assert!(task.is_finished(), "still reading after 5 errors in a row");
     assert_eq!(stats.snapshot().frames_recv, 0);
+    assert_eq!(
+        logged(&logs),
+        [
+            "DEBUG message=Ethernet receive loop starting transport_id=transport:1",
+            "WARN message=Ethernet receive error transport_id=transport:1 \
+             error=receive failed: Socket operation on non-socket (os error 88)",
+            "WARN message=Ethernet receive loop giving up on this socket; handing back \
+             to the interface binder transport_id=transport:1 errors=5",
+            "DEBUG message=Ethernet receive loop stopped transport_id=transport:1",
+        ]
+    );
 }
 
 /// A read fails on a datagram socket after a send to a port that nobody has, and
@@ -131,6 +156,7 @@ async fn the_beacon_sender_ends_at_the_third_failure_after_the_first_beacon_whic
 
     let key = SecretKey::from_slice(&[0x42; 32]).unwrap();
     let key = key.public_key(&Secp256k1::new()).x_only_public_key().0;
+    let (logs, _guard) = capture_logs_scoped();
     let stats = Arc::new(EthernetStats::new());
     let task = tokio::spawn(beacon_sender_loop(
         socket,
@@ -154,4 +180,60 @@ async fn the_beacon_sender_ends_at_the_third_failure_after_the_first_beacon_whic
         "still sending after 3 failures in a row"
     );
     assert_eq!(stats.snapshot().beacons_sent, 0);
+    assert_eq!(
+        logged(&logs),
+        [
+            "DEBUG message=Beacon sender starting transport_id=transport:1 interval_secs=10",
+            "WARN message=Failed to send initial beacon transport_id=transport:1 \
+             error=send failed: Socket operation on non-socket (os error 88)",
+            "WARN message=Failed to send beacon transport_id=transport:1 \
+             error=send failed: Socket operation on non-socket (os error 88)",
+            "INFO message=Beacon socket looks dead; handing back to the interface binder \
+             transport_id=transport:1 consecutive_errors=3",
+            "DEBUG message=Beacon sender stopped transport_id=transport:1",
+        ]
+    );
+}
+
+/// A send on a stream ignores the address it is given, so a beacon goes out here as
+/// on a working packet socket.
+#[tokio::test(start_paused = true)]
+async fn each_beacon_that_goes_out_is_counted_and_all_but_the_first_are_traced() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let ours = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    ours.set_nonblocking(true).unwrap();
+    let (_theirs, _) = listener.accept().unwrap();
+    let socket = Arc::new(PacketSocket::over(ours.into()).into_async().unwrap());
+    let first = socket.send_to(b"x", &ETHERNET_BROADCAST).await;
+    assert!(first.is_ok(), "precondition: a send succeeds: {first:?}");
+
+    let key = SecretKey::from_slice(&[0x42; 32]).unwrap();
+    let key = key.public_key(&Secp256k1::new()).x_only_public_key().0;
+    let (logs, _guard) = capture_logs_scoped();
+    let stats = Arc::new(EthernetStats::new());
+    let task = tokio::spawn(beacon_sender_loop(
+        socket,
+        key,
+        10,
+        stats.clone(),
+        TransportId::new(1),
+    ));
+    settle().await;
+    for sent in [1, 2, 3] {
+        assert_eq!(stats.snapshot().beacons_sent, sent);
+        if sent < 3 {
+            advance(Duration::from_secs(10)).await;
+            settle().await;
+        }
+    }
+    assert_eq!(stats.snapshot().send_errors, 0);
+    task.abort();
+    assert_eq!(
+        logged(&logs),
+        [
+            "DEBUG message=Beacon sender starting transport_id=transport:1 interval_secs=10",
+            "TRACE message=Beacon sent transport_id=transport:1",
+            "TRACE message=Beacon sent transport_id=transport:1",
+        ]
+    );
 }

@@ -67,3 +67,30 @@ async fn a_frame_over_the_mtu_on_an_unbound_transport_is_refused_for_the_interfa
     );
     assert_eq!(counters(&eth), before);
 }
+
+#[tokio::test]
+async fn a_send_to_an_address_that_is_no_hosts_mac_is_refused_and_told_why() {
+    let eth = up(true);
+    let before = counters(&eth);
+    let cases: [(&[u8], &str); 5] = [
+        (&[1, 2, 3], "expected 6-byte MAC, got 3 bytes"),
+        (b"192.168.1.1:2121", "expected 6-byte MAC, got 16 bytes"),
+        (&[0; 6], "destination MAC is all zeros"),
+        (
+            &[0xff; 6],
+            "destination MAC ff:ff:ff:ff:ff:ff is a group address",
+        ),
+        (
+            &[0x01, 0x00, 0x5e, 0x00, 0x00, 0x01],
+            "destination MAC 01:00:5e:00:00:01 is a group address",
+        ),
+    ];
+    for (addr, want) in cases {
+        let refused = eth.send_async(&TransportAddr::from_bytes(addr), b"x").await;
+        let Err(TransportError::InvalidAddress(why)) = refused else {
+            panic!("{addr:?}: {refused:?}");
+        };
+        assert_eq!(why, want);
+    }
+    assert_eq!(counters(&eth), before);
+}
