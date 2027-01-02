@@ -4,8 +4,11 @@ use crate::testutil::capture_logs_scoped;
 use crate::transport::packet_channel;
 use crate::transport::udp::UdpTransport;
 use crate::transport::udp::io::UdpRawSocket;
+use fips_core::time::Instant as _;
 use fips_core::transport::TransportId;
+use fips_core::transport::udp::names::{MAX_HELD, TTL};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
@@ -38,6 +41,23 @@ fn addr_b() -> SocketAddr {
     "198.51.100.2:2121".parse().unwrap()
 }
 
+/// `age` after `t0`.
+fn after(t0: TimerInstant, age: Duration) -> TimerInstant {
+    t0.checked_add(age).expect("the clock reaches that far")
+}
+
+/// When an address found at `t0` has just stopped being current.
+fn just_expired(t0: TimerInstant) -> TimerInstant {
+    after(t0, TTL + Duration::from_secs(1))
+}
+
+/// Have `key` known at `addr` since `since`.
+fn seed(state: &StdMutex<DnsState>, key: &TransportAddr, addr: SocketAddr, since: TimerInstant) {
+    let names = &mut lock(state).names;
+    names.ask(since, key);
+    names.answered(since, key, Some(addr));
+}
+
 /// An empty cache with nothing in flight.
 fn new_state() -> Arc<StdMutex<DnsState>> {
     Arc::new(StdMutex::new(DnsState::default()))
@@ -52,12 +72,12 @@ async fn bounded<T>(fut: impl Future<Output = T>) -> T {
 
 /// Whether a lookup for `key` still has its in-flight record.
 fn inflight(state: &Arc<StdMutex<DnsState>>, key: &TransportAddr) -> bool {
-    lock(state).inflight.contains_key(key)
+    lock(state).names.held(key).is_some()
 }
 
 /// How many datagrams are held on the lookup for `key`.
 fn held_len(state: &Arc<StdMutex<DnsState>>, key: &TransportAddr) -> usize {
-    lock(state).inflight.get(key).map_or(0, |p| p.held.len())
+    lock(state).names.held(key).unwrap_or(0)
 }
 
 /// A resolver that never answers, counting its calls.
@@ -121,9 +141,15 @@ async fn cold_miss_with_a_hung_resolver_returns_pending_within_the_cold_wait() {
     let st = new_state();
     let calls = Arc::new(AtomicUsize::new(0));
     let start = tokio::time::Instant::now();
-    let got = bounded(resolve_with(&st, &name(1), Instant::now(), hung(&calls))).await;
+    let got = bounded(resolve_with(
+        &st,
+        &name(1),
+        TimerInstant::now(),
+        hung(&calls),
+    ))
+    .await;
     assert!(matches!(got, Resolve::Pending), "got {got:?}");
-    assert!(start.elapsed() <= DNS_COLD_WAIT);
+    assert!(start.elapsed() <= COLD_WAIT);
     assert!(
         inflight(&st, &name(1)),
         "the name should be marked in flight"
@@ -135,9 +161,9 @@ async fn cold_miss_with_a_hung_resolver_returns_pending_within_the_cold_wait() {
 #[tokio::test(start_paused = true)]
 async fn stale_entry_is_served_within_the_cold_wait_while_its_refresh_hangs() {
     let st = new_state();
-    let t0 = Instant::now();
-    lock(&st).entries.insert(name(2), (addr_a(), t0));
-    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+    let t0 = TimerInstant::now();
+    seed(&st, &name(2), addr_a(), t0);
+    let now = just_expired(t0);
     let calls = Arc::new(AtomicUsize::new(0));
 
     let start = tokio::time::Instant::now();
@@ -146,7 +172,7 @@ async fn stale_entry_is_served_within_the_cold_wait_while_its_refresh_hangs() {
         matches!(got, Resolve::Stale(a) if a == addr_a()),
         "got {got:?}"
     );
-    assert!(start.elapsed() <= DNS_COLD_WAIT);
+    assert!(start.elapsed() <= COLD_WAIT);
     assert!(inflight(&st, &name(2)), "the refresh should be in flight");
 
     let start = tokio::time::Instant::now();
@@ -165,11 +191,23 @@ async fn stale_entry_is_served_within_the_cold_wait_while_its_refresh_hangs() {
 async fn second_cold_miss_while_a_lookup_is_in_flight_returns_pending_without_waiting() {
     let st = new_state();
     let calls = Arc::new(AtomicUsize::new(0));
-    let first = bounded(resolve_with(&st, &name(3), Instant::now(), hung(&calls))).await;
+    let first = bounded(resolve_with(
+        &st,
+        &name(3),
+        TimerInstant::now(),
+        hung(&calls),
+    ))
+    .await;
     assert!(matches!(first, Resolve::Pending), "got {first:?}");
 
     let start = tokio::time::Instant::now();
-    let second = bounded(resolve_with(&st, &name(3), Instant::now(), hung(&calls))).await;
+    let second = bounded(resolve_with(
+        &st,
+        &name(3),
+        TimerInstant::now(),
+        hung(&calls),
+    ))
+    .await;
     assert!(matches!(second, Resolve::Pending), "got {second:?}");
     assert_eq!(start.elapsed(), Duration::ZERO);
     run_spawned().await;
@@ -186,17 +224,23 @@ async fn lookup_that_outlasts_the_cold_wait_fills_the_cache_for_the_next_send() 
     let slow = move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
         async move {
-            tokio::time::sleep(DNS_COLD_WAIT * 2).await;
+            tokio::time::sleep(COLD_WAIT * 2).await;
             Ok(addr_a())
         }
     };
-    let first = bounded(resolve_with(&st, &name(4), Instant::now(), slow)).await;
+    let first = bounded(resolve_with(&st, &name(4), TimerInstant::now(), slow)).await;
     assert!(matches!(first, Resolve::Pending), "got {first:?}");
 
-    tokio::time::sleep(DNS_COLD_WAIT * 2).await;
+    tokio::time::sleep(COLD_WAIT * 2).await;
     run_spawned().await;
 
-    let next = bounded(resolve_with(&st, &name(4), Instant::now(), hung(&calls))).await;
+    let next = bounded(resolve_with(
+        &st,
+        &name(4),
+        TimerInstant::now(),
+        hung(&calls),
+    ))
+    .await;
     assert!(
         matches!(next, Resolve::Addr(a) if a == addr_a()),
         "got {next:?}"
@@ -213,7 +257,7 @@ async fn healthy_resolver_answers_the_first_send_and_is_cached() {
     let first = bounded(resolve_with(
         &st,
         &name(5),
-        Instant::now(),
+        TimerInstant::now(),
         instant(&calls, Ok(addr_a())),
     ))
     .await;
@@ -221,7 +265,13 @@ async fn healthy_resolver_answers_the_first_send_and_is_cached() {
         matches!(first, Resolve::Addr(a) if a == addr_a()),
         "got {first:?}"
     );
-    let second = bounded(resolve_with(&st, &name(5), Instant::now(), hung(&calls))).await;
+    let second = bounded(resolve_with(
+        &st,
+        &name(5),
+        TimerInstant::now(),
+        hung(&calls),
+    ))
+    .await;
     assert!(
         matches!(second, Resolve::Addr(a) if a == addr_a()),
         "got {second:?}"
@@ -234,9 +284,9 @@ async fn healthy_resolver_answers_the_first_send_and_is_cached() {
 #[tokio::test(start_paused = true)]
 async fn failed_refresh_keeps_serving_the_stale_address() {
     let st = new_state();
-    let t0 = Instant::now();
-    lock(&st).entries.insert(name(6), (addr_a(), t0));
-    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+    let t0 = TimerInstant::now();
+    seed(&st, &name(6), addr_a(), t0);
+    let now = just_expired(t0);
     let calls = Arc::new(AtomicUsize::new(0));
 
     let start = tokio::time::Instant::now();
@@ -251,11 +301,11 @@ async fn failed_refresh_keeps_serving_the_stale_address() {
         matches!(got, Resolve::Addr(a) if a == addr_a()),
         "got {got:?}"
     );
-    assert!(start.elapsed() < DNS_COLD_WAIT);
+    assert!(start.elapsed() < COLD_WAIT);
     assert!(!inflight(&st, &name(6)), "no record should remain");
     assert_eq!(
-        lock(&st).entries.get(&name(6)),
-        Some(&(addr_a(), t0)),
+        lock(&st).names.known(&name(6)),
+        Some((addr_a(), t0)),
         "the stale entry should be kept with its old stamp"
     );
 }
@@ -270,7 +320,7 @@ async fn inflight_marker_is_cleared_when_the_resolver_panics() {
         counter.fetch_add(1, Ordering::SeqCst);
         async move { boom() }
     };
-    let got = bounded(resolve_with(&st, &name(7), Instant::now(), panicking)).await;
+    let got = bounded(resolve_with(&st, &name(7), TimerInstant::now(), panicking)).await;
     match got {
         Resolve::Failed(TransportError::SendFailed(m)) => {
             assert!(m.ends_with(" failed"), "message was {m:?}")
@@ -283,30 +333,11 @@ async fn inflight_marker_is_cleared_when_the_resolver_panics() {
     let _ = bounded(resolve_with(
         &st,
         &name(7),
-        Instant::now(),
+        TimerInstant::now(),
         instant(&calls, failure),
     ))
     .await;
     assert_eq!(calls.load(Ordering::SeqCst), 2, "a new lookup should start");
-}
-
-/// The cache sweep must not remove an expired entry that is still a fallback.
-#[tokio::test(start_paused = true)]
-async fn dns_cache_store_keeps_entries_inside_the_stale_limit() {
-    let t0 = Instant::now();
-    let mut entries = HashMap::new();
-    entries.insert(name(80), (addr_a(), t0));
-    cache_store(
-        &mut entries,
-        name(81),
-        addr_b(),
-        t0 + super::super::DNS_CACHE_TTL * 2,
-        DNS_CACHE_MAX_ENTRIES,
-    );
-    assert!(
-        entries.contains_key(&name(80)),
-        "an entry inside the stale limit is a fallback and must not be swept"
-    );
 }
 
 /// A fast failure reaches the caller unchanged and caches nothing, so the
@@ -319,7 +350,7 @@ async fn cold_miss_whose_lookup_fails_inside_the_cold_wait_returns_the_resolver_
     let got = bounded(resolve_with(
         &st,
         &name(9),
-        Instant::now(),
+        TimerInstant::now(),
         instant(&calls, Err(TransportError::InvalidAddress(NXDOMAIN.into()))),
     ))
     .await;
@@ -327,15 +358,15 @@ async fn cold_miss_whose_lookup_fails_inside_the_cold_wait_returns_the_resolver_
         Resolve::Failed(TransportError::InvalidAddress(m)) => assert_eq!(m, NXDOMAIN),
         other => panic!("expected the resolver's own error, got {other:?}"),
     }
-    assert!(start.elapsed() < DNS_COLD_WAIT);
+    assert!(start.elapsed() < COLD_WAIT);
     assert!(!inflight(&st, &name(9)), "no record should remain");
-    assert!(!lock(&st).entries.contains_key(&name(9)), "nothing cached");
+    assert!(lock(&st).names.known(&name(9)).is_none(), "nothing cached");
 
     let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
     let _ = bounded(resolve_with(
         &st,
         &name(9),
-        Instant::now(),
+        TimerInstant::now(),
         instant(&calls, failure),
     ))
     .await;
@@ -361,7 +392,7 @@ async fn resolve_for_off_task_returns_the_pending_error_within_the_cold_wait_and
     }));
     let key = TransportAddr::from("peer.invalid:1".to_string());
 
-    for (round, bound) in [(1, DNS_COLD_WAIT), (2, Duration::ZERO)] {
+    for (round, bound) in [(1, COLD_WAIT), (2, Duration::ZERO)] {
         let start = tokio::time::Instant::now();
         match bounded(transport.resolve_for_off_task(&key)).await {
             Err(TransportError::SendFailed(m)) => {
@@ -381,10 +412,7 @@ async fn resolve_for_off_task_returns_the_pending_error_within_the_cold_wait_and
     run_spawned().await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(
-        lock(&transport.dns_cache)
-            .inflight
-            .get(&key)
-            .is_none_or(|p| p.held.is_empty()),
+        held_len(&transport.dns_cache, &key) == 0,
         "an off-task resolve must not hold anything"
     );
 }
@@ -394,9 +422,9 @@ async fn resolve_for_off_task_returns_the_pending_error_within_the_cold_wait_and
 #[tokio::test(start_paused = true)]
 async fn stale_entry_with_a_healthy_resolver_returns_the_new_address_on_the_first_call() {
     let st = new_state();
-    let t0 = Instant::now();
-    lock(&st).entries.insert(name(20), (addr_a(), t0));
-    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+    let t0 = TimerInstant::now();
+    seed(&st, &name(20), addr_a(), t0);
+    let now = just_expired(t0);
     let calls = Arc::new(AtomicUsize::new(0));
 
     let start = tokio::time::Instant::now();
@@ -411,11 +439,11 @@ async fn stale_entry_with_a_healthy_resolver_returns_the_new_address_on_the_firs
         matches!(got, Resolve::Addr(a) if a == addr_b()),
         "got {got:?}"
     );
-    assert!(start.elapsed() < DNS_COLD_WAIT);
+    assert!(start.elapsed() < COLD_WAIT);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(!inflight(&st, &name(20)), "no record should remain");
     assert_eq!(
-        lock(&st).entries.get(&name(20)).map(|(a, _)| *a),
+        lock(&st).names.known(&name(20)).map(|(a, _)| a),
         Some(addr_b()),
         "the entry should now hold the new address"
     );
@@ -427,7 +455,7 @@ async fn stale_entry_with_a_healthy_resolver_returns_the_new_address_on_the_firs
 async fn an_address_is_past_each_of_its_ages_at_the_limit_itself() {
     let st = new_state();
     let calls = Arc::new(AtomicUsize::new(0));
-    let t0 = Instant::now();
+    let t0 = TimerInstant::now();
     let (ttl, limit) = (Duration::from_secs(60), Duration::from_secs(3600));
     let tick = Duration::from_millis(1);
     for (n, age, want) in [
@@ -436,8 +464,8 @@ async fn an_address_is_past_each_of_its_ages_at_the_limit_itself() {
         (32, limit - tick, "stale"),
         (33, limit, "unknown"),
     ] {
-        lock(&st).entries.insert(name(n), (addr_a(), t0));
-        let got = match bounded(resolve_with(&st, &name(n), t0 + age, hung(&calls))).await {
+        seed(&st, &name(n), addr_a(), t0);
+        let got = match bounded(resolve_with(&st, &name(n), after(t0, age), hung(&calls))).await {
             Resolve::Addr(a) if a == addr_a() => "current",
             Resolve::Stale(a) if a == addr_a() => "stale",
             Resolve::Pending => "unknown",
@@ -545,7 +573,7 @@ async fn datagram_held_during_a_pending_lookup_is_sent_when_the_lookup_completes
     let got = capped(resolve_with(
         &st,
         &name(10),
-        Instant::now(),
+        TimerInstant::now(),
         gated(&gate, Ok(rx_addr)),
     ))
     .await;
@@ -553,7 +581,7 @@ async fn datagram_held_during_a_pending_lookup_is_sent_when_the_lookup_completes
 
     let sink = Sink::new(socket, stats.clone());
     assert_eq!(
-        hold(&st, &name(10), Instant::now(), b"held", sink, None),
+        hold(&st, &name(10), TimerInstant::now(), b"held", sink, None),
         Hold::Held
     );
     assert!(
@@ -580,7 +608,7 @@ async fn held_datagrams_are_dropped_and_counted_when_the_lookup_fails() {
     let got = capped(resolve_with(
         &st,
         &name(11),
-        Instant::now(),
+        TimerInstant::now(),
         gated(&gate, failure),
     ))
     .await;
@@ -588,7 +616,7 @@ async fn held_datagrams_are_dropped_and_counted_when_the_lookup_fails() {
     for data in [&b"one"[..], &b"two"[..]] {
         let sink = Sink::new(socket.clone(), stats.clone());
         assert_eq!(
-            hold(&st, &name(11), Instant::now(), data, sink, None),
+            hold(&st, &name(11), TimerInstant::now(), data, sink, None),
             Hold::Held
         );
     }
@@ -616,26 +644,33 @@ async fn hold_refuses_past_the_per_name_cap() {
     let got = capped(resolve_with(
         &st,
         &name(12),
-        Instant::now(),
+        TimerInstant::now(),
         gated(&gate, Ok(rx_addr)),
     ))
     .await;
     assert!(matches!(got, Resolve::Pending), "got {got:?}");
 
-    for n in 0..DNS_HOLD_MAX {
+    for n in 0..MAX_HELD {
         let sink = Sink::new(socket.clone(), stats.clone());
         assert_eq!(
-            hold(&st, &name(12), Instant::now(), &[n as u8], sink, None),
+            hold(&st, &name(12), TimerInstant::now(), &[n as u8], sink, None),
             Hold::Held,
             "datagram {n}"
         );
     }
     let sink = Sink::new(socket.clone(), stats.clone());
     assert_eq!(
-        hold(&st, &name(12), Instant::now(), b"one too many", sink, None),
+        hold(
+            &st,
+            &name(12),
+            TimerInstant::now(),
+            b"one too many",
+            sink,
+            None
+        ),
         Hold::Full
     );
-    assert_eq!(held_len(&st, &name(12)), DNS_HOLD_MAX);
+    assert_eq!(held_len(&st, &name(12)), MAX_HELD);
     gate.notify_one();
 }
 
@@ -649,14 +684,14 @@ async fn hold_after_the_lookup_has_finished_returns_the_address_or_gone() {
     let got = capped(resolve_with(
         &st,
         &name(13),
-        Instant::now(),
+        TimerInstant::now(),
         instant(&calls, Ok(addr_a())),
     ))
     .await;
     assert!(matches!(got, Resolve::Addr(_)), "got {got:?}");
     let sink = Sink::new(socket.clone(), stats.clone());
     assert_eq!(
-        hold(&st, &name(13), Instant::now(), b"x", sink, None),
+        hold(&st, &name(13), TimerInstant::now(), b"x", sink, None),
         Hold::Resolved(addr_a())
     );
 
@@ -664,16 +699,48 @@ async fn hold_after_the_lookup_has_finished_returns_the_address_or_gone() {
     let got = capped(resolve_with(
         &st,
         &name(130),
-        Instant::now(),
+        TimerInstant::now(),
         instant(&calls, failure),
     ))
     .await;
     assert!(matches!(got, Resolve::Failed(_)), "got {got:?}");
     let sink = Sink::new(socket, stats);
     assert_eq!(
-        hold(&st, &name(130), Instant::now(), b"x", sink, None),
+        hold(&st, &name(130), TimerInstant::now(), b"x", sink, None),
         Hold::Gone
     );
+}
+
+/// A send whose lookup has failed by the time it is held is told so, and not that
+/// the lookup still runs.
+#[tokio::test]
+async fn a_send_whose_lookup_has_failed_meanwhile_is_told_that_it_failed() {
+    let st = new_state();
+    let (socket, _, stats) = sender();
+    let key = name(37);
+    let hold = |data| {
+        let sink = Sink::new(socket.clone(), stats.clone());
+        let hold = hold(&st, &key, TimerInstant::now(), data, sink, None);
+        outcome(hold.target(None), &key).map_err(|e| e.to_string())
+    };
+    let gate = Arc::new(Notify::new());
+    let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
+    let got = capped(resolve_with(
+        &st,
+        &key,
+        TimerInstant::now(),
+        gated(&gate, failure),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+    assert_eq!(hold(b"A"), Ok(None));
+    let pending = hold(b"A").expect_err("a repeat is refused");
+    assert!(pending.ends_with("still pending"), "{pending}");
+
+    gate.notify_one();
+    finished(&st, &key).await;
+    let failed = hold(b"A").expect_err("no lookup runs, and there is no address");
+    assert!(failed.ends_with("failed"), "{failed}");
 }
 
 /// A hold judges an address by the same age as the question before it.
@@ -681,15 +748,15 @@ async fn hold_after_the_lookup_has_finished_returns_the_address_or_gone() {
 async fn hold_finds_an_address_current_only_under_the_ttl() {
     let st = new_state();
     let (socket, _, stats) = sender();
-    let t0 = Instant::now();
+    let t0 = TimerInstant::now();
     let ttl = Duration::from_secs(60);
-    lock(&st).entries.insert(name(34), (addr_a(), t0));
+    seed(&st, &name(34), addr_a(), t0);
     for (age, want) in [
         (ttl - Duration::from_millis(1), Hold::Resolved(addr_a())),
         (ttl, Hold::Gone),
     ] {
         let sink = Sink::new(socket.clone(), stats.clone());
-        assert_eq!(hold(&st, &name(34), t0 + age, b"x", sink, None), want);
+        assert_eq!(hold(&st, &name(34), after(t0, age), b"x", sink, None), want);
     }
 }
 
@@ -705,7 +772,7 @@ async fn held_datagrams_go_out_by_the_socket_of_the_first_one_held() {
     let got = capped(resolve_with(
         &st,
         &name(35),
-        Instant::now(),
+        TimerInstant::now(),
         gated(&gate, Ok(rx_addr)),
     ))
     .await;
@@ -716,7 +783,7 @@ async fn held_datagrams_go_out_by_the_socket_of_the_first_one_held() {
     ] {
         let sink = Sink::new(socket, stats.clone());
         assert_eq!(
-            hold(&st, &name(35), Instant::now(), data, sink, None),
+            hold(&st, &name(35), TimerInstant::now(), data, sink, None),
             Hold::Held
         );
     }
@@ -742,11 +809,11 @@ async fn a_resolver_that_panics_after_a_hold_sends_and_counts_nothing() {
         opened.notified().await;
         boom()
     };
-    let got = capped(resolve_with(&st, &name(36), Instant::now(), panicking)).await;
+    let got = capped(resolve_with(&st, &name(36), TimerInstant::now(), panicking)).await;
     assert!(matches!(got, Resolve::Pending), "got {got:?}");
     let sink = Sink::new(socket, stats.clone());
     assert_eq!(
-        hold(&st, &name(36), Instant::now(), b"held", sink, None),
+        hold(&st, &name(36), TimerInstant::now(), b"held", sink, None),
         Hold::Held
     );
 
@@ -766,14 +833,14 @@ async fn drop_held_discards_datagrams_so_the_completed_lookup_sends_nothing() {
     let got = capped(resolve_with(
         &st,
         &name(14),
-        Instant::now(),
+        TimerInstant::now(),
         gated(&gate, Ok(rx_addr)),
     ))
     .await;
     assert!(matches!(got, Resolve::Pending), "got {got:?}");
     let sink = Sink::new(socket, stats.clone());
     assert_eq!(
-        hold(&st, &name(14), Instant::now(), b"held", sink, None),
+        hold(&st, &name(14), TimerInstant::now(), b"held", sink, None),
         Hold::Held
     );
 
@@ -796,19 +863,19 @@ async fn hold_refuses_a_repeat_of_held_bytes_as_pending_and_does_not_grow_the_li
     let got = capped(resolve_with(
         &st,
         &name(18),
-        Instant::now(),
+        TimerInstant::now(),
         gated(&gate, Ok(rx_addr)),
     ))
     .await;
     assert!(matches!(got, Resolve::Pending), "got {got:?}");
     let sink = Sink::new(socket.clone(), stats.clone());
     assert_eq!(
-        hold(&st, &name(18), Instant::now(), b"msg1", sink, None),
+        hold(&st, &name(18), TimerInstant::now(), b"msg1", sink, None),
         Hold::Held
     );
     let sink = Sink::new(socket.clone(), stats.clone());
     assert_eq!(
-        hold(&st, &name(18), Instant::now(), b"msg1", sink, None),
+        hold(&st, &name(18), TimerInstant::now(), b"msg1", sink, None),
         Hold::Duplicate
     );
     assert_eq!(held_len(&st, &name(18)), 1);
@@ -826,24 +893,24 @@ async fn hold_refuses_a_repeat_of_held_bytes_as_pending_and_does_not_grow_the_li
     let got = capped(resolve_with(
         &st,
         &name(180),
-        Instant::now(),
+        TimerInstant::now(),
         gated(&gate, Ok(other_addr)),
     ))
     .await;
     assert!(matches!(got, Resolve::Pending), "got {got:?}");
-    for n in 0..DNS_HOLD_MAX {
+    for n in 0..MAX_HELD {
         let sink = Sink::new(socket.clone(), other_stats.clone());
         assert_eq!(
-            hold(&st, &name(180), Instant::now(), &[n as u8], sink, None),
+            hold(&st, &name(180), TimerInstant::now(), &[n as u8], sink, None),
             Hold::Held
         );
     }
     let sink = Sink::new(socket, other_stats);
     assert_eq!(
-        hold(&st, &name(180), Instant::now(), &[0u8], sink, None),
+        hold(&st, &name(180), TimerInstant::now(), &[0u8], sink, None),
         Hold::Duplicate
     );
-    assert_eq!(held_len(&st, &name(180)), DNS_HOLD_MAX);
+    assert_eq!(held_len(&st, &name(180)), MAX_HELD);
     gate.notify_one();
 }
 
@@ -855,10 +922,10 @@ async fn stale_part(
     old: SocketAddr,
     gate: &Arc<Notify>,
     answer: Result<SocketAddr, TransportError>,
-) -> (Instant, Instant) {
-    let t0 = Instant::now();
-    lock(st).entries.insert(key.clone(), (old, t0));
-    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+) -> (TimerInstant, TimerInstant) {
+    let t0 = TimerInstant::now();
+    seed(st, key, old, t0);
+    let now = just_expired(t0);
     let got = capped(resolve_with(st, key, now, gated(gate, answer))).await;
     assert!(matches!(got, Resolve::Stale(a) if a == old), "got {got:?}");
     (t0, now)
@@ -876,20 +943,16 @@ async fn stale_send_leaves_a_copy_that_goes_only_to_a_changed_address() {
     let gate = Arc::new(Notify::new());
     let (_, now) = stale_part(&st, &name(210), old_addr, &gate, Ok(new_addr)).await;
     let sink = Sink::new(socket.clone(), stats.clone());
-    let first = hold_stale(&st, &name(210), now, b"A", sink, old_addr);
-    assert_eq!(first.ok(), Some(old_addr));
+    let first = hold(&st, &name(210), now, b"A", sink, Some(old_addr));
+    assert_eq!(first.target(Some(old_addr)), Target::To(old_addr));
     assert_eq!(
         held_len(&st, &name(210)),
         1,
         "the stale send should leave a copy"
     );
     let sink = Sink::new(socket.clone(), stats.clone());
-    match hold_stale(&st, &name(210), now, b"A", sink, old_addr) {
-        Err(TransportError::SendFailed(m)) => {
-            assert!(m.contains("still pending"), "message was {m:?}")
-        }
-        other => panic!("a repeat should be refused as pending, got {other:?}"),
-    }
+    let repeat = hold(&st, &name(210), now, b"A", sink, Some(old_addr));
+    assert_eq!(repeat.target(Some(old_addr)), Target::Pending);
     gate.notify_one();
     let (bytes, src) = recv(&new).await;
     assert_eq!(bytes, b"A");
@@ -910,8 +973,8 @@ async fn stale_send_copy_is_not_sent_again_when_the_refresh_returns_the_same_add
     let gate = Arc::new(Notify::new());
     let (_, now) = stale_part(&st, &name(211), old_addr, &gate, Ok(old_addr)).await;
     let sink = Sink::new(socket.clone(), stats.clone());
-    let first = hold_stale(&st, &name(211), now, b"A", sink, old_addr);
-    assert_eq!(first.ok(), Some(old_addr));
+    let first = hold(&st, &name(211), now, b"A", sink, Some(old_addr));
+    assert_eq!(first.target(Some(old_addr)), Target::To(old_addr));
     assert_eq!(
         held_len(&st, &name(211)),
         1,
@@ -939,8 +1002,8 @@ async fn stale_send_copy_is_dropped_uncounted_when_the_refresh_fails() {
     let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
     let (t0, now) = stale_part(&st, &name(212), old_addr, &gate, failure).await;
     let sink = Sink::new(socket.clone(), stats.clone());
-    let first = hold_stale(&st, &name(212), now, b"A", sink, old_addr);
-    assert_eq!(first.ok(), Some(old_addr));
+    let first = hold(&st, &name(212), now, b"A", sink, Some(old_addr));
+    assert_eq!(first.target(Some(old_addr)), Target::To(old_addr));
     assert_eq!(
         held_len(&st, &name(212)),
         1,
@@ -952,8 +1015,8 @@ async fn stale_send_copy_is_dropped_uncounted_when_the_refresh_fails() {
     assert!(empty(&old));
     assert!(empty(&new));
     assert_eq!(
-        lock(&st).entries.get(&name(212)),
-        Some(&(old_addr, t0)),
+        lock(&st).names.known(&name(212)),
+        Some((old_addr, t0)),
         "the stale entry should be kept with its old stamp"
     );
 }
@@ -971,8 +1034,8 @@ async fn stale_send_goes_to_the_old_address_when_its_refresh_has_failed_meanwhil
     finished(&st, &name(213)).await;
 
     let sink = Sink::new(socket, stats);
-    let got = hold_stale(&st, &name(213), now, b"A", sink, addr_a());
-    assert_eq!(got.ok(), Some(addr_a()));
+    let got = hold(&st, &name(213), now, b"A", sink, Some(addr_a()));
+    assert_eq!(got.target(Some(addr_a())), Target::To(addr_a()));
 }
 
 // ---- Transport-level tests: the hold wired into a real `UdpTransport` ----
@@ -1070,6 +1133,26 @@ async fn transport_send_to_a_stale_address_leaves_one_copy_for_the_changed_addre
     );
 }
 
+/// A refresh that finds the address the datagram already went to sends it no
+/// second time.
+#[tokio::test]
+async fn transport_send_to_a_stale_address_goes_once_when_the_refresh_finds_the_same_one() {
+    let (rx, rx_addr) = receiver();
+    let gate = Arc::new(Notify::new());
+    let (transport, _packets) = gated_transport(&gate, rx_addr).await;
+    let key = name(29);
+    seed_expired(&transport, &key, rx_addr);
+
+    capped(transport.send_async(&key, b"A")).await.unwrap();
+    assert_eq!(recv(&rx).await.0, b"A");
+    assert_eq!(held_len(&transport.dns_cache, &key), 1, "a copy is left");
+
+    gate.notify_one();
+    finished(&transport.dns_cache, &key).await;
+    assert!(empty(&rx), "the copy must not follow the datagram");
+    assert_eq!(sent(transport.stats()), 1);
+}
+
 /// The transport refuses a send past the per-name cap as still pending,
 /// not as a failed lookup, and sends every held datagram once the lookup
 /// completes.
@@ -1079,12 +1162,12 @@ async fn transport_send_past_the_hold_cap_fails_as_still_pending_and_the_held_se
     let gate = Arc::new(Notify::new());
     let (transport, _packets) = gated_transport(&gate, rx_addr).await;
     let key = name(24);
-    for n in 0..DNS_HOLD_MAX {
+    for n in 0..MAX_HELD {
         capped(transport.send_async(&key, &[n as u8]))
             .await
             .unwrap_or_else(|e| panic!("datagram {n} should be held, got {e:?}"));
     }
-    assert_eq!(held_len(&transport.dns_cache, &key), DNS_HOLD_MAX);
+    assert_eq!(held_len(&transport.dns_cache, &key), MAX_HELD);
     match capped(transport.send_async(&key, b"one too many")).await {
         Err(TransportError::SendFailed(m)) => {
             assert!(m.contains("still pending"), "message was {m:?}")
@@ -1098,25 +1181,23 @@ async fn transport_send_past_the_hold_cap_fails_as_still_pending_and_the_held_se
 
     gate.notify_one();
     let mut got = Vec::new();
-    for _ in 0..DNS_HOLD_MAX {
+    for _ in 0..MAX_HELD {
         got.push(recv(&rx).await.0);
     }
     got.sort();
-    let want: Vec<Vec<u8>> = (0..DNS_HOLD_MAX).map(|n| vec![n as u8]).collect();
+    let want: Vec<Vec<u8>> = (0..MAX_HELD).map(|n| vec![n as u8]).collect();
     assert_eq!(got, want);
     finished(&transport.dns_cache, &key).await;
     assert!(empty(&rx), "each held datagram should arrive once");
-    assert_eq!(sent(transport.stats()) as usize, DNS_HOLD_MAX);
+    assert_eq!(sent(transport.stats()) as usize, MAX_HELD);
 }
 
 /// Give `key` the address `old`, just past its TTL.
 fn seed_expired(transport: &UdpTransport, key: &TransportAddr, old: SocketAddr) {
-    let expired = Instant::now()
-        .checked_sub(super::super::DNS_CACHE_TTL + Duration::from_secs(1))
+    let expired = TimerInstant::now()
+        .checked_sub(TTL + Duration::from_secs(1))
         .expect("the clock has run for longer than the cache TTL");
-    lock(&transport.dns_cache)
-        .entries
-        .insert(key.clone(), (old, expired));
+    seed(&transport.dns_cache, key, old, expired);
 }
 
 /// With four copies already waiting on the refresh, another send still goes to
@@ -1130,22 +1211,22 @@ async fn transport_send_past_the_hold_cap_goes_to_a_stale_address_without_a_copy
     let key = name(25);
     seed_expired(&transport, &key, old_addr);
 
-    for n in 0..=DNS_HOLD_MAX {
+    for n in 0..=MAX_HELD {
         capped(transport.send_async(&key, &[n as u8]))
             .await
             .unwrap_or_else(|e| panic!("datagram {n} should go to the old address: {e}"));
         assert_eq!(recv(&old).await.0, [n as u8]);
     }
-    assert_eq!(held_len(&transport.dns_cache, &key), DNS_HOLD_MAX);
+    assert_eq!(held_len(&transport.dns_cache, &key), MAX_HELD);
 
     gate.notify_one();
-    for n in 0..DNS_HOLD_MAX {
+    for n in 0..MAX_HELD {
         assert_eq!(recv(&new).await.0, [n as u8]);
     }
     finished(&transport.dns_cache, &key).await;
     assert!(empty(&new), "the send past the cap should leave no copy");
     assert!(empty(&old));
-    assert_eq!(sent(transport.stats()) as usize, 2 * DNS_HOLD_MAX + 1);
+    assert_eq!(sent(transport.stats()) as usize, 2 * MAX_HELD + 1);
 }
 
 /// A send that went to the old address is logged as sent and not as held, and a

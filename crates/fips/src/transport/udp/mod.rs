@@ -17,6 +17,7 @@ mod dns;
 mod stats;
 use super::resolve_socket_addr_for;
 use crate::config::UdpConfig;
+use crate::time::TimerInstant;
 use binding::{Binding, Opener};
 #[doc(inline)]
 pub use classify::{Classifier, DatagramClass};
@@ -25,31 +26,17 @@ pub(crate) use dns::TestResolver;
 use fips_core::transport::mtu::fits;
 pub(crate) use fips_core::transport::udp::buffer_len as recv_buffer_len;
 use fips_core::transport::udp::classify::{Heard, hear};
+use fips_core::transport::udp::names::{Found, Target, numeric};
 use fips_core::transport::udp::{Reads, classify, reaches};
 use io::{AsyncUdpSocket, UdpRawSocket};
 pub(crate) use stats::UdpStats;
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, trace, warn};
-
-/// DNS cache TTL for hostname resolution (60 seconds).
-const DNS_CACHE_TTL: Duration = Duration::from_secs(60);
-
-/// Upper bound on the number of hostnames the DNS cache holds at once.
-///
-/// The cache is keyed by the address string a dial was asked for, and under a
-/// rendezvous policy that accepts advertised endpoints those strings come from
-/// remote parties, so without a bound the map grows for the life of the
-/// process. 256 sits about two orders of magnitude above the number of
-/// distinct hostnames a configured peer list produces, so no ordinary
-/// deployment reaches it. Lowering it starts to be reachable by a large peer
-/// list, and the only cost of an eviction is one extra DNS lookup on the next
-/// dial of that name; raising it buys nothing but resident memory.
-const DNS_CACHE_MAX_ENTRIES: usize = 256;
 
 /// UDP transport for FIPS.
 ///
@@ -236,7 +223,7 @@ impl UdpTransport {
     /// to a `SocketAddr` via the per-transport DNS cache. Public
     /// companion to `async_socket()` for off-task workers.
     ///
-    /// Waits on DNS for at most `dns::DNS_COLD_WAIT`. If the name has no
+    /// Waits on DNS for at most `names::COLD_WAIT`. If the name has no
     /// address yet, it returns a "still pending" `SendFailed` and the lookup
     /// carries on in the background; an expired address whose refresh is
     /// still running is returned as it is. Nothing is held for a later send.
@@ -257,24 +244,24 @@ impl UdpTransport {
     /// Resolve a transport address, using cached results for hostnames.
     ///
     /// Numeric IP addresses bypass the cache entirely. Hostnames are cached
-    /// for `DNS_CACHE_TTL` to avoid per-packet resolution overhead, and are
+    /// for `names::TTL` to avoid per-packet resolution overhead, and are
     /// looked up off this task (see `dns`), so this waits on DNS for at most
-    /// `dns::DNS_COLD_WAIT`. A stale address whose refresh is still running
+    /// `names::COLD_WAIT`. A stale address whose refresh is still running
     /// is returned as it is; a name with no address yet gives a
     /// "still pending" `SendFailed`.
     async fn resolve_cached(&self, addr: &TransportAddr) -> Result<SocketAddr, TransportError> {
         if let Some(sock_addr) = numeric(addr) {
             return Ok(sock_addr);
         }
-        match self.resolve_name(addr, Instant::now()).await {
-            dns::Resolve::Addr(resolved) | dns::Resolve::Stale(resolved) => Ok(resolved),
-            dns::Resolve::Pending => Err(dns::pending_error(addr)),
-            dns::Resolve::Failed(e) => Err(e),
+        match self.resolve_name(addr, TimerInstant::now()).await {
+            Found::Addr(resolved) | Found::Stale(resolved) => Ok(resolved),
+            Found::Pending => Err(dns::pending_error(addr)),
+            Found::Failed(e) => Err(e),
         }
     }
 
     /// Resolve a hostname at `now` through the cache and the lookup task.
-    async fn resolve_name(&self, addr: &TransportAddr, now: Instant) -> dns::Resolve {
+    async fn resolve_name(&self, addr: &TransportAddr, now: TimerInstant) -> dns::Resolve {
         #[cfg(test)]
         {
             let hook = dns::lock(&self.dns_cache).test_resolver.clone();
@@ -304,29 +291,23 @@ impl UdpTransport {
         }
         // One instant for both, so the resolve and the hold judge the
         // entry's freshness alike.
-        let now = Instant::now();
-        match self.resolve_name(addr, now).await {
-            dns::Resolve::Addr(resolved) => Ok(Some(resolved)),
-            dns::Resolve::Stale(stale) => {
-                dns::hold_stale(&self.dns_cache, addr, now, data, self.sink()?, stale).map(Some)
-            }
-            dns::Resolve::Pending => {
-                match dns::hold(&self.dns_cache, addr, now, data, self.sink()?, None) {
-                    dns::Hold::Resolved(resolved) => Ok(Some(resolved)),
-                    dns::Hold::Held => {
-                        debug!(
-                            transport_id = %self.transport_id,
-                            addr = %addr,
-                            "UDP send held until its DNS lookup completes"
-                        );
-                        Ok(None)
-                    }
-                    dns::Hold::Duplicate | dns::Hold::Full => Err(dns::pending_error(addr)),
-                    dns::Hold::Gone => Err(dns::failed_error(addr)),
-                }
-            }
-            dns::Resolve::Failed(e) => Err(e),
+        let now = TimerInstant::now();
+        let stale = match self.resolve_name(addr, now).await {
+            Found::Addr(resolved) => return Ok(Some(resolved)),
+            Found::Stale(stale) => Some(stale),
+            Found::Pending => None,
+            Found::Failed(e) => return Err(e),
+        };
+        let hold = dns::hold(&self.dns_cache, addr, now, data, self.sink()?, stale);
+        let target = hold.target(stale);
+        if target == Target::Held {
+            debug!(
+                transport_id = %self.transport_id,
+                addr = %addr,
+                "UDP send held until its DNS lookup completes"
+            );
         }
+        dns::outcome(target, addr)
     }
 
     /// Where a lookup task sends the datagrams held on it.
@@ -879,63 +860,6 @@ async fn udp_receive_loop(
             }
         }
     }
-}
-
-/// The address `addr` names when it is a numeric `ip:port`, which needs no
-/// cache and no DNS.
-fn numeric(addr: &TransportAddr) -> Option<SocketAddr> {
-    addr.as_str()?.parse::<SocketAddr>().ok()
-}
-
-/// A cached resolution for `key`, if one is present and still inside
-/// `DNS_CACHE_TTL` at `now`.
-fn cache_lookup(
-    cache: &HashMap<TransportAddr, (SocketAddr, Instant)>,
-    key: &TransportAddr,
-    now: Instant,
-) -> Option<SocketAddr> {
-    cache
-        .get(key)
-        .filter(|(_, cached_at)| now.duration_since(*cached_at) < DNS_CACHE_TTL)
-        .map(|(resolved, _)| *resolved)
-}
-
-/// Record a resolution, keeping the cache at or below `cap` entries.
-///
-/// Refreshing a name already present never evicts anything. Otherwise every
-/// entry past `dns::DNS_CACHE_STALE_LIMIT` is dropped first (an entry past its
-/// TTL but inside that limit still serves as its name's fallback address),
-/// and only if that leaves the map full is the oldest remaining entry
-/// evicted. Eviction is by insertion time rather than by last use: the
-/// timestamp is already there as the TTL clock, and tracking last use would
-/// mean writing to the map on the read path of every dial. The sweep is
-/// linear in `cap` and runs only when a lookup stores a new name.
-fn cache_store(
-    cache: &mut HashMap<TransportAddr, (SocketAddr, Instant)>,
-    key: TransportAddr,
-    resolved: SocketAddr,
-    now: Instant,
-    cap: usize,
-) {
-    if let Some(entry) = cache.get_mut(&key) {
-        *entry = (resolved, now);
-        return;
-    }
-
-    cache.retain(|_, (_, cached_at)| now.duration_since(*cached_at) < dns::DNS_CACHE_STALE_LIMIT);
-
-    while cache.len() >= cap {
-        let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, (_, cached_at))| *cached_at)
-            .map(|(key, _)| key.clone())
-        else {
-            break;
-        };
-        cache.remove(&oldest);
-    }
-
-    cache.insert(key, (resolved, now));
 }
 
 // ============================================================================

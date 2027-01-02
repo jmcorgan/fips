@@ -9,21 +9,21 @@ from that file as
 `classify_tests`, `log_tests` and `exit_tests`. So each stays a child module of its
 source file and can reach that file's private items.
 
-What a datagram is, how the waits after failed reads grow and which address family a
-socket sends to are decided in `fips_core::transport::udp` and tested there. The
-tests here show that the transport asks and does as it is told.
+What a datagram is, how the waits after failed reads grow, which address family a
+socket sends to, how long the address of a name is used and what waits for a lookup
+are decided in `fips_core::transport::udp` and tested there. The tests here show that
+the transport asks and does as it is told.
 
 - `mod.rs`: tests for `mod.rs`. Starting, stopping and sending through an
   instance on the loopback: delivery each way, a burst in order, the packet
   too large for the MTU, a send before start, an IPv6 address on an IPv4
   socket, and punch packets that do not reach the channel. The receive loop's
   wait after errors, by itself on paused time and in the loop on Linux and
-  macOS; the two loop tests start the test binary again for themselves by
-  name (`transport::udp::tests::receive_loop_...`), so a rename has to reach
-  the name they pass. The DNS cache's bound and what it evicts, and what
-  `resolve_socket_addr_for` makes of a numeric address, a name and bytes that
-  are neither. Which settings accept connections, and the ephemeral port of
-  `outbound_only`.
+  macOS; the two loop tests start the test binary again for themselves by name
+  (`transport::udp::tests::receive_loop_...`), so a rename has to reach the
+  name they pass. What `resolve_socket_addr_for` makes of a numeric address, a
+  name and bytes that are neither. Which settings accept connections, and the
+  ephemeral port of `outbound_only`.
 
 - `send.rs`: tests for `mod.rs`, what a send is refused for and what each
   refusal counts. A packet one byte over the MTU is refused with both sizes
@@ -52,7 +52,8 @@ tests here show that the transport asks and does as it is told.
   refused, sent and counted when the lookup ends, on the bare state and
   through a started transport. Also the two ages of an address at their
   limits, by which socket the held ones go out, before and after a restart,
-  and a transport whose socket is away.
+  what a send is told whose lookup has just failed, and a transport whose
+  socket is away.
 
 - `classify.rs`: tests for `mod.rs`, the datagram classification hook.
   Each receive path is checked to apply the classifier it was

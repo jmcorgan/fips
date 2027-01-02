@@ -45,15 +45,14 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   itself. `Classifier` and `DatagramClass` are re-exported here from
   `fips-core`.
 
-  Hostname addresses go through a cache (`DNS_CACHE_TTL` 60 s, at most
-  `DNS_CACHE_MAX_ENTRIES` 256 names). `congestion()` reports the kernel drop
-  counter. `accept_connections()` is false under `outbound_only`, otherwise
-  the configured value; the node's handshake handler is the gate that consults
-  it. `recv_task_finished` tells the node when nothing receives here any more:
-  the receive loop has ended or its interface has gone, and the binder that
-  would replace the socket, if there is one, has ended too. Its tests are
-  `mod.rs`, `send.rs`, `recv.rs`, `classify.rs`, `log.rs` and `exit.rs` in
-  `tests/`.
+  Hostname addresses go through the cache in `dns.rs`. `congestion()` reports
+  the kernel drop counter. `accept_connections()` is false under
+  `outbound_only`, otherwise the configured value; the node's handshake
+  handler is the gate that consults it. `recv_task_finished` tells the node
+  when nothing receives here any more: the receive loop has ended or its
+  interface has gone, and the binder that would replace the socket, if there
+  is one, has ended too. Its tests are `mod.rs`, `send.rs`, `recv.rs`,
+  `classify.rs`, `log.rs` and `exit.rs` in `tests/`.
 - `binding.rs`: `Binding`, the slot the instance's socket and receive
   loop live in, which every reader takes the socket from at the time it
   needs it, and `Opener`, the one routine that opens a socket (on the
@@ -73,11 +72,14 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
 - `dns.rs`: hostname resolution off the caller's task. Every caller of
   the send and resolve paths runs on the node's receive loop, so a lookup
   runs in a spawned task and the caller that started it waits at most
-  `DNS_COLD_WAIT` (250 ms). A datagram for a name with no address yet is
-  held (at most `DNS_HOLD_MAX`, 4 per name) and sent by the lookup task
-  when the answer arrives; an expired address keeps serving while its
-  refresh runs, for up to `DNS_CACHE_STALE_LIMIT` (one hour). Under `cfg(test)`
-  it exports `TestResolver` so tests can stand in for the system resolver.
+  250 ms. A datagram for a name with no address yet is held and sent by the
+  lookup task when the answer arrives; an expired address keeps serving while
+  its refresh runs. When a name is looked up, how long its address is used and
+  for how many names, what is held, and what is sent on or counted as lost are
+  decided in `fips_core::transport::udp::names`. This file has the task, the
+  lock, the wait, the sends with their counters and log lines, and the
+  `Guard` that ends a lookup whose task dies. Under `cfg(test)` it exports
+  `TestResolver` so tests can stand in for the system resolver.
 - `stats.rs`: `UdpStats`, atomic send, receive, error, oversize and
   kernel-drop counters, read live by `show_transports` through
   `LiveStats` in `../mod.rs`. The connected sockets' drain threads count
@@ -99,13 +101,13 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   off-task sender that holds a clone across a rebind sends on the old
   socket, which fails once its interface is gone.
 - Nothing on the send or resolve path may wait on DNS for longer than
-  `DNS_COLD_WAIT`, because those paths run on the node's receive loop.
+  `names::COLD_WAIT`, because those paths run on the node's receive loop.
   A lookup that needs longer finishes in its own task.
 - Name resolution prefers the socket's address family. A resolver on a
   DNS64 network puts a synthesized IPv6 answer first, which a wildcard
   IPv4 socket cannot send to.
-- The DNS cache is bounded because, under a rendezvous policy that accepts
-  advertised endpoints, its keys come from remote parties.
+- One lock hold covers a lookup's answer and the take of what it held, or a
+  datagram could be held for a lookup that has ended.
 - A transport dropped without `stop_async` aborts its receive task and
   closes its socket in `Drop`, and logs that it did.
 - New unit tests go in `tests/`, not in a source file's inline block.

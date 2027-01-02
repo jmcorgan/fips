@@ -1,5 +1,7 @@
 use super::*;
 use crate::transport::packet_channel;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::time::Instant;
 use tokio::time::{Duration, timeout};
 
 #[tokio::test(start_paused = true)]
@@ -209,112 +211,6 @@ async fn receive_loop_resets_backoff_after_a_datagram() {
         .expect("first error after reset did not yield");
     assert_eq!(packet.data, b"after reset");
     assert_eq!(tokio::time::Instant::now(), start);
-}
-
-/// A distinct hostname key, so each store is a fresh entry.
-fn dns_key(n: usize) -> TransportAddr {
-    TransportAddr::from(format!("host{n}.example:2121"))
-}
-
-fn dns_value() -> SocketAddr {
-    "198.51.100.1:2121".parse().unwrap()
-}
-
-/// The cache is keyed by strings a remote party can choose, so its size
-/// has to be bounded no matter how many distinct names are dialed.
-#[test]
-fn dns_cache_store_refuses_to_exceed_the_cap() {
-    const CAP: usize = 8;
-    let now = Instant::now();
-    let mut cache = HashMap::new();
-
-    for n in 0..CAP + 5 {
-        cache_store(&mut cache, dns_key(n), dns_value(), now, CAP);
-        assert!(
-            cache.len() <= CAP,
-            "cache grew to {} entries past a cap of {CAP}",
-            cache.len()
-        );
-    }
-}
-
-/// A stale entry used to be overwritten on the next dial of the same name
-/// and otherwise never removed, so a name dialed once sat there forever.
-#[test]
-fn dns_cache_store_evicts_entries_past_the_stale_limit() {
-    let t0 = Instant::now();
-    let later = t0 + dns::DNS_CACHE_STALE_LIMIT + Duration::from_secs(1);
-    let mut cache = HashMap::new();
-    cache.insert(dns_key(0), (dns_value(), t0));
-
-    cache_store(
-        &mut cache,
-        dns_key(1),
-        dns_value(),
-        later,
-        DNS_CACHE_MAX_ENTRIES,
-    );
-
-    assert!(
-        !cache.contains_key(&dns_key(0)),
-        "an entry past the stale limit should be swept, not left to accumulate"
-    );
-    assert!(cache_lookup(&cache, &dns_key(0), later).is_none());
-    assert!(cache_lookup(&cache, &dns_key(1), later).is_some());
-}
-
-/// With nothing expired, the cap is enforced by dropping the oldest entry.
-/// The ages here are all well inside the TTL, so the expiry sweep cannot
-/// be what makes room and the eviction branch is the one under test.
-#[test]
-fn dns_cache_store_evicts_the_oldest_entry_when_every_entry_is_fresh() {
-    const CAP: usize = 4;
-    let now = Instant::now();
-    let mut cache = HashMap::new();
-    for n in 0..CAP {
-        let age = Duration::from_secs((CAP - n) as u64);
-        assert!(age < DNS_CACHE_TTL, "fixture must stay inside the TTL");
-        let cached_at = now.checked_sub(age).expect("monotonic clock");
-        cache.insert(dns_key(n), (dns_value(), cached_at));
-    }
-    assert_eq!(cache.len(), CAP, "no entry should be expired going in");
-
-    cache_store(&mut cache, dns_key(CAP), dns_value(), now, CAP);
-
-    assert_eq!(cache.len(), CAP);
-    assert!(
-        !cache.contains_key(&dns_key(0)),
-        "the oldest entry should be the one evicted"
-    );
-    for n in 1..=CAP {
-        assert!(
-            cache.contains_key(&dns_key(n)),
-            "entry {n} should have survived"
-        );
-    }
-}
-
-/// Re-resolving a name already cached is the common case on a live node.
-/// It must not cost another entry its place.
-#[test]
-fn dns_cache_store_refreshing_an_existing_key_evicts_nothing() {
-    const CAP: usize = 4;
-    let now = Instant::now();
-    let mut cache = HashMap::new();
-    for n in 0..CAP {
-        let cached_at = now
-            .checked_sub(Duration::from_secs((CAP - n) as u64))
-            .expect("monotonic clock");
-        cache.insert(dns_key(n), (dns_value(), cached_at));
-    }
-
-    cache_store(&mut cache, dns_key(0), dns_value(), now, CAP);
-
-    assert_eq!(cache.len(), CAP);
-    for n in 0..CAP {
-        assert!(cache.contains_key(&dns_key(n)), "entry {n} should remain");
-    }
-    assert_eq!(cache_lookup(&cache, &dns_key(0), now), Some(dns_value()));
 }
 
 pub(super) fn make_config(port: u16) -> UdpConfig {
