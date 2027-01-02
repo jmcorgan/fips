@@ -1,0 +1,991 @@
+use super::*;
+use crate::config::UdpConfig;
+use crate::transport::packet_channel;
+use crate::transport::udp::UdpTransport;
+use crate::transport::udp::io::UdpRawSocket;
+use fips_core::transport::TransportId;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
+/// The future a gated test resolver returns.
+type BoxFuture = Pin<Box<dyn Future<Output = Result<SocketAddr, TransportError>> + Send>>;
+
+/// Bound on every call under test; reaching it is a failure, not a pass.
+const OUTER: Duration = Duration::from_secs(30);
+
+/// Bound on every wait for a datagram or a lookup to finish in the
+/// real-socket tests; only a failure reaches it.
+const RECV_BOUND: Duration = Duration::from_secs(5);
+
+/// What glibc reports for an authoritative NXDOMAIN, as
+/// `resolve_socket_addrs` wraps it.
+const NXDOMAIN: &str = "DNS resolution failed for x: Name or service not known";
+
+/// A hostname key for test `n`.
+fn name(n: usize) -> TransportAddr {
+    TransportAddr::from(format!("host{n}.invalid:2121"))
+}
+
+/// The address a healthy lookup answers in most tests.
+fn addr_a() -> SocketAddr {
+    "198.51.100.1:2121".parse().unwrap()
+}
+
+/// A second address, for an answer that changes.
+fn addr_b() -> SocketAddr {
+    "198.51.100.2:2121".parse().unwrap()
+}
+
+/// An empty cache with nothing in flight.
+fn new_state() -> Arc<StdMutex<DnsState>> {
+    Arc::new(StdMutex::new(DnsState::default()))
+}
+
+/// Await `fut`, failing the test if the outer bound fires first.
+async fn bounded<T>(fut: impl Future<Output = T>) -> T {
+    timeout(OUTER, fut)
+        .await
+        .expect("call under test hit the outer timeout: it waited on DNS")
+}
+
+/// Whether a lookup for `key` still has its in-flight record.
+fn inflight(state: &Arc<StdMutex<DnsState>>, key: &TransportAddr) -> bool {
+    lock(state).inflight.contains_key(key)
+}
+
+/// How many datagrams are held on the lookup for `key`.
+fn held_len(state: &Arc<StdMutex<DnsState>>, key: &TransportAddr) -> usize {
+    lock(state).inflight.get(key).map_or(0, |p| p.held.len())
+}
+
+/// A resolver that never answers, counting its calls.
+fn hung(
+    calls: &Arc<AtomicUsize>,
+) -> impl FnOnce(TransportAddr) -> std::future::Pending<Result<SocketAddr, TransportError>>
++ Send
++ 'static {
+    let calls = calls.clone();
+    move |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        std::future::pending()
+    }
+}
+
+/// A resolver that answers `answer` at once, counting its calls.
+fn instant(
+    calls: &Arc<AtomicUsize>,
+    answer: Result<SocketAddr, TransportError>,
+) -> impl FnOnce(TransportAddr) -> std::future::Ready<Result<SocketAddr, TransportError>> + Send + 'static
+{
+    let calls = calls.clone();
+    move |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(answer)
+    }
+}
+
+/// A resolver that answers `answer` once `gate` is released.
+fn gated(
+    gate: &Arc<Notify>,
+    answer: Result<SocketAddr, TransportError>,
+) -> impl FnOnce(TransportAddr) -> BoxFuture + Send + 'static {
+    let gate = gate.clone();
+    move |_| {
+        Box::pin(async move {
+            gate.notified().await;
+            answer
+        })
+    }
+}
+
+/// The body of a resolver future that panics when polled.
+fn boom() -> Result<SocketAddr, TransportError> {
+    panic!("test resolver panicked")
+}
+
+/// Let every spawned lookup task run, so a call count read next includes
+/// any lookup a call started without waiting for it.
+async fn run_spawned() {
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+}
+
+// ---- Paused-time tests: no real resolver and no wall-clock timing ----
+
+/// A resolver that never answers must cost the caller at most one cold wait.
+#[tokio::test(start_paused = true)]
+async fn cold_miss_with_a_hung_resolver_returns_pending_within_the_cold_wait() {
+    let st = new_state();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let start = tokio::time::Instant::now();
+    let got = bounded(resolve_with(&st, &name(1), Instant::now(), hung(&calls))).await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+    assert!(start.elapsed() <= DNS_COLD_WAIT);
+    assert!(
+        inflight(&st, &name(1)),
+        "the name should be marked in flight"
+    );
+}
+
+/// An expired address stays usable while its refresh hangs, and a second
+/// caller neither waits nor starts another lookup.
+#[tokio::test(start_paused = true)]
+async fn stale_entry_is_served_within_the_cold_wait_while_its_refresh_hangs() {
+    let st = new_state();
+    let t0 = Instant::now();
+    lock(&st).entries.insert(name(2), (addr_a(), t0));
+    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let start = tokio::time::Instant::now();
+    let got = bounded(resolve_with(&st, &name(2), now, hung(&calls))).await;
+    assert!(
+        matches!(got, Resolve::Stale(a) if a == addr_a()),
+        "got {got:?}"
+    );
+    assert!(start.elapsed() <= DNS_COLD_WAIT);
+    assert!(inflight(&st, &name(2)), "the refresh should be in flight");
+
+    let start = tokio::time::Instant::now();
+    let again = bounded(resolve_with(&st, &name(2), now, hung(&calls))).await;
+    assert!(
+        matches!(again, Resolve::Stale(a) if a == addr_a()),
+        "got {again:?}"
+    );
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    run_spawned().await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// Only the caller that starts a lookup waits on it; later callers return at once.
+#[tokio::test(start_paused = true)]
+async fn second_cold_miss_while_a_lookup_is_in_flight_returns_pending_without_waiting() {
+    let st = new_state();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let first = bounded(resolve_with(&st, &name(3), Instant::now(), hung(&calls))).await;
+    assert!(matches!(first, Resolve::Pending), "got {first:?}");
+
+    let start = tokio::time::Instant::now();
+    let second = bounded(resolve_with(&st, &name(3), Instant::now(), hung(&calls))).await;
+    assert!(matches!(second, Resolve::Pending), "got {second:?}");
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    run_spawned().await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// A lookup the caller stopped waiting on still runs to the end and caches
+/// its answer.
+#[tokio::test(start_paused = true)]
+async fn lookup_that_outlasts_the_cold_wait_fills_the_cache_for_the_next_send() {
+    let st = new_state();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let slow = move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        async move {
+            tokio::time::sleep(DNS_COLD_WAIT * 2).await;
+            Ok(addr_a())
+        }
+    };
+    let first = bounded(resolve_with(&st, &name(4), Instant::now(), slow)).await;
+    assert!(matches!(first, Resolve::Pending), "got {first:?}");
+
+    tokio::time::sleep(DNS_COLD_WAIT * 2).await;
+    run_spawned().await;
+
+    let next = bounded(resolve_with(&st, &name(4), Instant::now(), hung(&calls))).await;
+    assert!(
+        matches!(next, Resolve::Addr(a) if a == addr_a()),
+        "got {next:?}"
+    );
+    run_spawned().await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// A fast resolver answers inside the cold wait, as the inline lookup did.
+#[tokio::test(start_paused = true)]
+async fn healthy_resolver_answers_the_first_send_and_is_cached() {
+    let st = new_state();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let first = bounded(resolve_with(
+        &st,
+        &name(5),
+        Instant::now(),
+        instant(&calls, Ok(addr_a())),
+    ))
+    .await;
+    assert!(
+        matches!(first, Resolve::Addr(a) if a == addr_a()),
+        "got {first:?}"
+    );
+    let second = bounded(resolve_with(&st, &name(5), Instant::now(), hung(&calls))).await;
+    assert!(
+        matches!(second, Resolve::Addr(a) if a == addr_a()),
+        "got {second:?}"
+    );
+    run_spawned().await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// A negative or failed refresh must not discard a working address.
+#[tokio::test(start_paused = true)]
+async fn failed_refresh_keeps_serving_the_stale_address() {
+    let st = new_state();
+    let t0 = Instant::now();
+    lock(&st).entries.insert(name(6), (addr_a(), t0));
+    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let start = tokio::time::Instant::now();
+    let got = bounded(resolve_with(
+        &st,
+        &name(6),
+        now,
+        instant(&calls, Err(TransportError::InvalidAddress(NXDOMAIN.into()))),
+    ))
+    .await;
+    assert!(
+        matches!(got, Resolve::Addr(a) if a == addr_a()),
+        "got {got:?}"
+    );
+    assert!(start.elapsed() < DNS_COLD_WAIT);
+    assert!(!inflight(&st, &name(6)), "no record should remain");
+    assert_eq!(
+        lock(&st).entries.get(&name(6)),
+        Some(&(addr_a(), t0)),
+        "the stale entry should be kept with its old stamp"
+    );
+}
+
+/// A panicking resolver must not leave the name marked in flight forever.
+#[tokio::test(start_paused = true)]
+async fn inflight_marker_is_cleared_when_the_resolver_panics() {
+    let st = new_state();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let panicking = move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        async move { boom() }
+    };
+    let got = bounded(resolve_with(&st, &name(7), Instant::now(), panicking)).await;
+    match got {
+        Resolve::Failed(TransportError::SendFailed(m)) => {
+            assert!(m.ends_with(" failed"), "message was {m:?}")
+        }
+        other => panic!("expected the JoinError's SendFailed, got {other:?}"),
+    }
+    assert!(!inflight(&st, &name(7)), "the marker should be cleared");
+
+    let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
+    let _ = bounded(resolve_with(
+        &st,
+        &name(7),
+        Instant::now(),
+        instant(&calls, failure),
+    ))
+    .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "a new lookup should start");
+}
+
+/// The cache sweep must not remove an expired entry that is still a fallback.
+#[tokio::test(start_paused = true)]
+async fn dns_cache_store_keeps_entries_inside_the_stale_limit() {
+    let t0 = Instant::now();
+    let mut entries = HashMap::new();
+    entries.insert(name(80), (addr_a(), t0));
+    cache_store(
+        &mut entries,
+        name(81),
+        addr_b(),
+        t0 + super::super::DNS_CACHE_TTL * 2,
+        DNS_CACHE_MAX_ENTRIES,
+    );
+    assert!(
+        entries.contains_key(&name(80)),
+        "an entry inside the stale limit is a fallback and must not be swept"
+    );
+}
+
+/// A fast failure reaches the caller unchanged and caches nothing, so the
+/// next send tries again.
+#[tokio::test(start_paused = true)]
+async fn cold_miss_whose_lookup_fails_inside_the_cold_wait_returns_the_resolver_error() {
+    let st = new_state();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let start = tokio::time::Instant::now();
+    let got = bounded(resolve_with(
+        &st,
+        &name(9),
+        Instant::now(),
+        instant(&calls, Err(TransportError::InvalidAddress(NXDOMAIN.into()))),
+    ))
+    .await;
+    match got {
+        Resolve::Failed(TransportError::InvalidAddress(m)) => assert_eq!(m, NXDOMAIN),
+        other => panic!("expected the resolver's own error, got {other:?}"),
+    }
+    assert!(start.elapsed() < DNS_COLD_WAIT);
+    assert!(!inflight(&st, &name(9)), "no record should remain");
+    assert!(!lock(&st).entries.contains_key(&name(9)), "nothing cached");
+
+    let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
+    let _ = bounded(resolve_with(
+        &st,
+        &name(9),
+        Instant::now(),
+        instant(&calls, failure),
+    ))
+    .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "a new lookup should start");
+}
+
+/// The public off-task resolve shares the bound and holds no datagrams.
+#[tokio::test(start_paused = true)]
+async fn resolve_for_off_task_returns_the_pending_error_within_the_cold_wait_and_does_not_wait_again()
+ {
+    let cfg = UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        mtu: Some(1280),
+        ..Default::default()
+    };
+    let (tx, _rx) = packet_channel(100);
+    let transport = UdpTransport::new(TransportId::new(1), None, cfg, tx);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    transport.hook_resolver(Arc::new(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::pending())
+    }));
+    let key = TransportAddr::from("peer.invalid:1".to_string());
+
+    for (round, bound) in [(1, DNS_COLD_WAIT), (2, Duration::ZERO)] {
+        let start = tokio::time::Instant::now();
+        match bounded(transport.resolve_for_off_task(&key)).await {
+            Err(TransportError::SendFailed(m)) => {
+                assert!(
+                    m.contains("still pending"),
+                    "call {round}: message was {m:?}"
+                )
+            }
+            other => panic!("call {round}: expected the pending error, got {other:?}"),
+        }
+        assert!(
+            start.elapsed() <= bound,
+            "call {round} waited {:?}",
+            start.elapsed()
+        );
+    }
+    run_spawned().await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(
+        lock(&transport.dns_cache)
+            .inflight
+            .get(&key)
+            .is_none_or(|p| p.held.is_empty()),
+        "an off-task resolve must not hold anything"
+    );
+}
+
+/// A refresh that answers inside the cold wait is used at once, not on the
+/// next send.
+#[tokio::test(start_paused = true)]
+async fn stale_entry_with_a_healthy_resolver_returns_the_new_address_on_the_first_call() {
+    let st = new_state();
+    let t0 = Instant::now();
+    lock(&st).entries.insert(name(20), (addr_a(), t0));
+    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let start = tokio::time::Instant::now();
+    let got = bounded(resolve_with(
+        &st,
+        &name(20),
+        now,
+        instant(&calls, Ok(addr_b())),
+    ))
+    .await;
+    assert!(
+        matches!(got, Resolve::Addr(a) if a == addr_b()),
+        "got {got:?}"
+    );
+    assert!(start.elapsed() < DNS_COLD_WAIT);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!inflight(&st, &name(20)), "no record should remain");
+    assert_eq!(
+        lock(&st).entries.get(&name(20)).map(|(a, _)| *a),
+        Some(addr_b()),
+        "the entry should now hold the new address"
+    );
+}
+
+// ---- Real-socket tests: a gated resolver, so nothing races the wait ----
+
+/// A bound sender socket as the transport would hold it, its address, and
+/// fresh counters.
+fn sender() -> (AsyncUdpSocket, SocketAddr, Arc<UdpStats>) {
+    let cfg = UdpConfig::default();
+    let raw = UdpRawSocket::open(
+        "127.0.0.1:0".parse().unwrap(),
+        cfg.recv_buf_size(),
+        cfg.send_buf_size(),
+    )
+    .expect("bind sender");
+    let local = raw.local_addr();
+    (
+        raw.into_async().expect("register sender"),
+        local,
+        Arc::new(UdpStats::new()),
+    )
+}
+
+/// A non-blocking receiver, so "nothing arrived" reads the kernel buffer
+/// itself rather than a readiness flag that may not have been set yet.
+fn receiver() -> (std::net::UdpSocket, SocketAddr) {
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind receiver");
+    sock.set_nonblocking(true).unwrap();
+    let local = sock.local_addr().unwrap();
+    (sock, local)
+}
+
+/// The next datagram on `sock`, waiting up to `RECV_BOUND` while letting
+/// the lookup task run.
+async fn recv(sock: &std::net::UdpSocket) -> (Vec<u8>, SocketAddr) {
+    let mut buf = [0u8; 2048];
+    timeout(RECV_BOUND, async {
+        loop {
+            match sock.recv_from(&mut buf) {
+                Ok((n, from)) => return (buf[..n].to_vec(), from),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    tokio::time::sleep(Duration::from_millis(5)).await
+                }
+                Err(e) => panic!("receive failed: {e}"),
+            }
+        }
+    })
+    .await
+    .expect("no datagram arrived")
+}
+
+/// Whether `sock` has nothing waiting.
+fn empty(sock: &std::net::UdpSocket) -> bool {
+    let mut buf = [0u8; 2048];
+    matches!(sock.recv_from(&mut buf), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+}
+
+/// Wait until the lookup for `key` has taken its record, then long enough
+/// for its flush to have sent anything it was going to send.
+async fn finished(state: &Arc<StdMutex<DnsState>>, key: &TransportAddr) {
+    timeout(RECV_BOUND, async {
+        while inflight(state, key) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the lookup never finished");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// Await a call under test on real time, failing the test if it runs
+/// past `RECV_BOUND`. A gated resolver is released only after the call
+/// returns, so a caller that awaits the lookup inline would otherwise
+/// hang the test instead of failing it.
+async fn capped<T>(fut: impl Future<Output = T>) -> T {
+    timeout(RECV_BOUND, fut)
+        .await
+        .expect("call under test did not return: it waited on DNS inline")
+}
+
+/// Datagrams the sink counted as sent.
+fn sent(stats: &UdpStats) -> u64 {
+    stats.snapshot().packets_sent
+}
+
+/// Datagrams the sink counted as dropped.
+fn send_errors(stats: &UdpStats) -> u64 {
+    stats.snapshot().send_errors
+}
+
+/// A datagram held on a lookup leaves from the transport socket once the
+/// address arrives.
+#[tokio::test]
+async fn datagram_held_during_a_pending_lookup_is_sent_when_the_lookup_completes() {
+    let st = new_state();
+    let (socket, from, stats) = sender();
+    let (rx, rx_addr) = receiver();
+    let gate = Arc::new(Notify::new());
+    let got = capped(resolve_with(
+        &st,
+        &name(10),
+        Instant::now(),
+        gated(&gate, Ok(rx_addr)),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+
+    let sink = Sink::new(socket, stats.clone());
+    assert_eq!(
+        hold(&st, &name(10), Instant::now(), b"held", sink, None),
+        Hold::Held
+    );
+    assert!(
+        empty(&rx),
+        "nothing may be sent before the lookup completes"
+    );
+
+    gate.notify_one();
+    let (bytes, src) = recv(&rx).await;
+    assert_eq!(bytes, b"held");
+    assert_eq!(src, from);
+    finished(&st, &name(10)).await;
+    assert_eq!(sent(&stats), 1);
+}
+
+/// A failed lookup counts its held datagrams as send errors and sends nothing.
+#[tokio::test]
+async fn held_datagrams_are_dropped_and_counted_when_the_lookup_fails() {
+    let st = new_state();
+    let (socket, _, stats) = sender();
+    let (rx, _) = receiver();
+    let gate = Arc::new(Notify::new());
+    let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
+    let got = capped(resolve_with(
+        &st,
+        &name(11),
+        Instant::now(),
+        gated(&gate, failure),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+    for data in [&b"one"[..], &b"two"[..]] {
+        let sink = Sink::new(socket.clone(), stats.clone());
+        assert_eq!(
+            hold(&st, &name(11), Instant::now(), data, sink, None),
+            Hold::Held
+        );
+    }
+
+    gate.notify_one();
+    timeout(RECV_BOUND, async {
+        while send_errors(&stats) < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the two dropped datagrams were never counted");
+    assert!(!inflight(&st, &name(11)), "the record should be gone");
+    assert!(empty(&rx));
+    assert_eq!(sent(&stats), 0);
+}
+
+/// The per-name cap bounds memory held for a name that never resolves.
+#[tokio::test]
+async fn hold_refuses_past_the_per_name_cap() {
+    let st = new_state();
+    let (socket, _, stats) = sender();
+    let (_rx, rx_addr) = receiver();
+    let gate = Arc::new(Notify::new());
+    let got = capped(resolve_with(
+        &st,
+        &name(12),
+        Instant::now(),
+        gated(&gate, Ok(rx_addr)),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+
+    for n in 0..DNS_HOLD_MAX {
+        let sink = Sink::new(socket.clone(), stats.clone());
+        assert_eq!(
+            hold(&st, &name(12), Instant::now(), &[n as u8], sink, None),
+            Hold::Held,
+            "datagram {n}"
+        );
+    }
+    let sink = Sink::new(socket.clone(), stats.clone());
+    assert_eq!(
+        hold(&st, &name(12), Instant::now(), b"one too many", sink, None),
+        Hold::Full
+    );
+    assert_eq!(held_len(&st, &name(12)), DNS_HOLD_MAX);
+    gate.notify_one();
+}
+
+/// A hold that loses the race with the lookup gets its outcome instead.
+#[tokio::test]
+async fn hold_after_the_lookup_has_finished_returns_the_address_or_gone() {
+    let st = new_state();
+    let (socket, _, stats) = sender();
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let got = capped(resolve_with(
+        &st,
+        &name(13),
+        Instant::now(),
+        instant(&calls, Ok(addr_a())),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Addr(_)), "got {got:?}");
+    let sink = Sink::new(socket.clone(), stats.clone());
+    assert_eq!(
+        hold(&st, &name(13), Instant::now(), b"x", sink, None),
+        Hold::Resolved(addr_a())
+    );
+
+    let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
+    let got = capped(resolve_with(
+        &st,
+        &name(130),
+        Instant::now(),
+        instant(&calls, failure),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Failed(_)), "got {got:?}");
+    let sink = Sink::new(socket, stats);
+    assert_eq!(
+        hold(&st, &name(130), Instant::now(), b"x", sink, None),
+        Hold::Gone
+    );
+}
+
+/// Nothing held is sent after the transport stops.
+#[tokio::test]
+async fn drop_held_discards_datagrams_so_the_completed_lookup_sends_nothing() {
+    let st = new_state();
+    let (socket, _, stats) = sender();
+    let (rx, rx_addr) = receiver();
+    let gate = Arc::new(Notify::new());
+    let got = capped(resolve_with(
+        &st,
+        &name(14),
+        Instant::now(),
+        gated(&gate, Ok(rx_addr)),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+    let sink = Sink::new(socket, stats.clone());
+    assert_eq!(
+        hold(&st, &name(14), Instant::now(), b"held", sink, None),
+        Hold::Held
+    );
+
+    drop_held(&st);
+    gate.notify_one();
+    finished(&st, &name(14)).await;
+    assert!(empty(&rx), "a datagram dropped at stop must not be sent");
+    assert_eq!(sent(&stats), 0);
+}
+
+/// A handshake resend during a lookup is refused rather than queued twice.
+#[tokio::test]
+async fn hold_refuses_a_repeat_of_held_bytes_as_pending_and_does_not_grow_the_list() {
+    let st = new_state();
+    let (socket, _, stats) = sender();
+    let (rx, rx_addr) = receiver();
+
+    // A repeat of the one held datagram.
+    let gate = Arc::new(Notify::new());
+    let got = capped(resolve_with(
+        &st,
+        &name(18),
+        Instant::now(),
+        gated(&gate, Ok(rx_addr)),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+    let sink = Sink::new(socket.clone(), stats.clone());
+    assert_eq!(
+        hold(&st, &name(18), Instant::now(), b"msg1", sink, None),
+        Hold::Held
+    );
+    let sink = Sink::new(socket.clone(), stats.clone());
+    assert_eq!(
+        hold(&st, &name(18), Instant::now(), b"msg1", sink, None),
+        Hold::Duplicate
+    );
+    assert_eq!(held_len(&st, &name(18)), 1);
+    gate.notify_one();
+    let (bytes, _) = recv(&rx).await;
+    assert_eq!(bytes, b"msg1");
+    finished(&st, &name(18)).await;
+    assert!(empty(&rx), "the repeat must not be sent");
+    assert_eq!(sent(&stats), 1);
+
+    // At the cap, a repeat is still a duplicate, not a refusal for space.
+    let (_other, other_addr) = receiver();
+    let other_stats = Arc::new(UdpStats::new());
+    let gate = Arc::new(Notify::new());
+    let got = capped(resolve_with(
+        &st,
+        &name(180),
+        Instant::now(),
+        gated(&gate, Ok(other_addr)),
+    ))
+    .await;
+    assert!(matches!(got, Resolve::Pending), "got {got:?}");
+    for n in 0..DNS_HOLD_MAX {
+        let sink = Sink::new(socket.clone(), other_stats.clone());
+        assert_eq!(
+            hold(&st, &name(180), Instant::now(), &[n as u8], sink, None),
+            Hold::Held
+        );
+    }
+    let sink = Sink::new(socket, other_stats);
+    assert_eq!(
+        hold(&st, &name(180), Instant::now(), &[0u8], sink, None),
+        Hold::Duplicate
+    );
+    assert_eq!(held_len(&st, &name(180)), DNS_HOLD_MAX);
+    gate.notify_one();
+}
+
+/// One part of the stale-copy test: a stale entry at `old`, a refresh
+/// held at the gate, and the `now` every call in the part uses.
+async fn stale_part(
+    st: &Arc<StdMutex<DnsState>>,
+    key: &TransportAddr,
+    old: SocketAddr,
+    gate: &Arc<Notify>,
+    answer: Result<SocketAddr, TransportError>,
+) -> (Instant, Instant) {
+    let t0 = Instant::now();
+    lock(st).entries.insert(key.clone(), (old, t0));
+    let now = t0 + super::super::DNS_CACHE_TTL + Duration::from_secs(1);
+    let got = capped(resolve_with(st, key, now, gated(gate, answer))).await;
+    assert!(matches!(got, Resolve::Stale(a) if a == old), "got {got:?}");
+    (t0, now)
+}
+
+/// A send to a stale address is copied to the new one when the refresh
+/// changes it, and a repeat during the refresh is refused.
+#[tokio::test]
+async fn stale_send_leaves_a_copy_that_goes_only_to_a_changed_address() {
+    let (socket, from, _) = sender();
+    let (old, old_addr) = receiver();
+    let (new, new_addr) = receiver();
+    let st = new_state();
+    let stats = Arc::new(UdpStats::new());
+    let gate = Arc::new(Notify::new());
+    let (_, now) = stale_part(&st, &name(210), old_addr, &gate, Ok(new_addr)).await;
+    let sink = Sink::new(socket.clone(), stats.clone());
+    let first = hold_stale(&st, &name(210), now, b"A", sink, old_addr);
+    assert_eq!(first.ok(), Some(old_addr));
+    assert_eq!(
+        held_len(&st, &name(210)),
+        1,
+        "the stale send should leave a copy"
+    );
+    let sink = Sink::new(socket.clone(), stats.clone());
+    match hold_stale(&st, &name(210), now, b"A", sink, old_addr) {
+        Err(TransportError::SendFailed(m)) => {
+            assert!(m.contains("still pending"), "message was {m:?}")
+        }
+        other => panic!("a repeat should be refused as pending, got {other:?}"),
+    }
+    gate.notify_one();
+    let (bytes, src) = recv(&new).await;
+    assert_eq!(bytes, b"A");
+    assert_eq!(src, from);
+    finished(&st, &name(210)).await;
+    assert!(empty(&new), "the copy should arrive once");
+    assert!(empty(&old), "the flush must not send to the old address");
+    assert_eq!(sent(&stats), 1);
+}
+
+/// A copy is not sent twice to an address that already got it.
+#[tokio::test]
+async fn stale_send_copy_is_not_sent_again_when_the_refresh_returns_the_same_address() {
+    let (socket, _, _) = sender();
+    let (old, old_addr) = receiver();
+    let st = new_state();
+    let stats = Arc::new(UdpStats::new());
+    let gate = Arc::new(Notify::new());
+    let (_, now) = stale_part(&st, &name(211), old_addr, &gate, Ok(old_addr)).await;
+    let sink = Sink::new(socket.clone(), stats.clone());
+    let first = hold_stale(&st, &name(211), now, b"A", sink, old_addr);
+    assert_eq!(first.ok(), Some(old_addr));
+    assert_eq!(
+        held_len(&st, &name(211)),
+        1,
+        "the stale send should leave a copy"
+    );
+    gate.notify_one();
+    finished(&st, &name(211)).await;
+    assert!(
+        empty(&old),
+        "a copy already sent to this address is not sent again"
+    );
+    assert_eq!(sent(&stats), 0);
+}
+
+/// When the refresh fails the copy is dropped uncounted: the datagram
+/// itself already went to the old address.
+#[tokio::test]
+async fn stale_send_copy_is_dropped_uncounted_when_the_refresh_fails() {
+    let (socket, _, _) = sender();
+    let (old, old_addr) = receiver();
+    let (new, _) = receiver();
+    let st = new_state();
+    let stats = Arc::new(UdpStats::new());
+    let gate = Arc::new(Notify::new());
+    let failure = Err(TransportError::InvalidAddress(NXDOMAIN.into()));
+    let (t0, now) = stale_part(&st, &name(212), old_addr, &gate, failure).await;
+    let sink = Sink::new(socket.clone(), stats.clone());
+    let first = hold_stale(&st, &name(212), now, b"A", sink, old_addr);
+    assert_eq!(first.ok(), Some(old_addr));
+    assert_eq!(
+        held_len(&st, &name(212)),
+        1,
+        "the stale send should leave a copy"
+    );
+    gate.notify_one();
+    finished(&st, &name(212)).await;
+    assert_eq!(send_errors(&stats), 0, "a copy is not a lost datagram");
+    assert!(empty(&old));
+    assert!(empty(&new));
+    assert_eq!(
+        lock(&st).entries.get(&name(212)),
+        Some(&(old_addr, t0)),
+        "the stale entry should be kept with its old stamp"
+    );
+}
+
+// ---- Transport-level tests: the hold wired into a real `UdpTransport` ----
+
+/// A started transport on loopback whose lookups answer `answer` once
+/// `gate` is released, and the receiver of its inbound packets.
+async fn gated_transport(
+    gate: &Arc<Notify>,
+    answer: SocketAddr,
+) -> (UdpTransport, crate::transport::PacketRx) {
+    let cfg = UdpConfig {
+        bind_addr: Some("127.0.0.1:0".to_string()),
+        mtu: Some(1280),
+        ..Default::default()
+    };
+    let (tx, rx) = packet_channel(100);
+    let mut transport = UdpTransport::new(TransportId::new(1), None, cfg, tx);
+    let gate = gate.clone();
+    transport.hook_resolver(Arc::new(move |_| {
+        let gate = gate.clone();
+        Box::pin(async move {
+            gate.notified().await;
+            Ok(answer)
+        })
+    }));
+    transport.start_async().await.expect("start transport");
+    (transport, rx)
+}
+
+/// Stopping the transport must discard a send held on a running lookup,
+/// or the lookup sends it through a socket the transport has given up.
+#[tokio::test]
+async fn transport_stop_discards_a_send_held_on_a_running_lookup() {
+    let (rx, rx_addr) = receiver();
+    let gate = Arc::new(Notify::new());
+    let (mut transport, _packets) = gated_transport(&gate, rx_addr).await;
+    let key = name(22);
+    let n = capped(transport.send_async(&key, b"held"))
+        .await
+        .expect("a held send is not an error");
+    assert_eq!(n, 4);
+    assert_eq!(held_len(&transport.dns_cache, &key), 1);
+
+    transport.stop_async().await.expect("stop transport");
+    gate.notify_one();
+    finished(&transport.dns_cache, &key).await;
+    assert!(empty(&rx), "a datagram held at stop must not be sent");
+    assert_eq!(sent(transport.stats()), 0);
+}
+
+/// The transport sends to a stale address at once, leaves one copy that
+/// the refresh sends to the changed address, and refuses a repeat during
+/// the refresh, so a handshake resend is neither sent nor counted twice.
+#[tokio::test]
+async fn transport_send_to_a_stale_address_leaves_one_copy_for_the_changed_address_and_refuses_a_repeat()
+ {
+    let (old, old_addr) = receiver();
+    let (new, new_addr) = receiver();
+    let gate = Arc::new(Notify::new());
+    let (transport, _packets) = gated_transport(&gate, new_addr).await;
+    let from = transport.local_addr().unwrap();
+    let key = name(23);
+    let expired = Instant::now()
+        .checked_sub(super::super::DNS_CACHE_TTL + Duration::from_secs(1))
+        .expect("the clock has run for longer than the cache TTL");
+    lock(&transport.dns_cache)
+        .entries
+        .insert(key.clone(), (old_addr, expired));
+
+    capped(transport.send_async(&key, b"A"))
+        .await
+        .expect("a stale send goes to the old address");
+    let (bytes, src) = recv(&old).await;
+    assert_eq!(bytes, b"A");
+    assert_eq!(src, from);
+    assert_eq!(
+        held_len(&transport.dns_cache, &key),
+        1,
+        "the stale send should leave a copy"
+    );
+    match capped(transport.send_async(&key, b"A")).await {
+        Err(TransportError::SendFailed(m)) => {
+            assert!(m.contains("still pending"), "message was {m:?}")
+        }
+        other => panic!("a repeat should be refused as pending, got {other:?}"),
+    }
+    assert!(empty(&old), "a repeat during the refresh must not be sent");
+
+    gate.notify_one();
+    let (bytes, src) = recv(&new).await;
+    assert_eq!(bytes, b"A");
+    assert_eq!(src, from);
+    finished(&transport.dns_cache, &key).await;
+    assert!(empty(&new), "the copy should arrive once");
+    assert!(empty(&old), "nothing more may go to the old address");
+    assert_eq!(
+        sent(transport.stats()),
+        2,
+        "one send to the old address and one copy"
+    );
+}
+
+/// The transport refuses a send past the per-name cap as still pending,
+/// not as a failed lookup, and sends every held datagram once the lookup
+/// completes.
+#[tokio::test]
+async fn transport_send_past_the_hold_cap_fails_as_still_pending_and_the_held_sends_arrive() {
+    let (rx, rx_addr) = receiver();
+    let gate = Arc::new(Notify::new());
+    let (transport, _packets) = gated_transport(&gate, rx_addr).await;
+    let key = name(24);
+    for n in 0..DNS_HOLD_MAX {
+        capped(transport.send_async(&key, &[n as u8]))
+            .await
+            .unwrap_or_else(|e| panic!("datagram {n} should be held, got {e:?}"));
+    }
+    assert_eq!(held_len(&transport.dns_cache, &key), DNS_HOLD_MAX);
+    match capped(transport.send_async(&key, b"one too many")).await {
+        Err(TransportError::SendFailed(m)) => {
+            assert!(m.contains("still pending"), "message was {m:?}")
+        }
+        other => panic!("a send past the cap should be refused as pending, got {other:?}"),
+    }
+    assert!(
+        empty(&rx),
+        "nothing may be sent before the lookup completes"
+    );
+
+    gate.notify_one();
+    let mut got = Vec::new();
+    for _ in 0..DNS_HOLD_MAX {
+        got.push(recv(&rx).await.0);
+    }
+    got.sort();
+    let want: Vec<Vec<u8>> = (0..DNS_HOLD_MAX).map(|n| vec![n as u8]).collect();
+    assert_eq!(got, want);
+    finished(&transport.dns_cache, &key).await;
+    assert!(empty(&rx), "each held datagram should arrive once");
+    assert_eq!(sent(transport.stats()) as usize, DNS_HOLD_MAX);
+}

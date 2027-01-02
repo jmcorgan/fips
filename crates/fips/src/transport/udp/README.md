@@ -39,8 +39,7 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   gate that consults it. `recv_task_finished` tells the node when nothing
   receives here any more: the receive loop has ended or its interface has
   gone, and the binder that would replace the socket, if there is one, has
-  ended too. It carries an inline `mod tests`
-  block and declares `exit_tests` from `tests/`.
+  ended too. Its tests are `tests/mod.rs` and `tests/exit.rs`.
 - `binding.rs`: `Binding`, the slot the instance's socket and receive
   loop live in, which every reader takes the socket from at the time it
   needs it, and `Opener`, the one routine that opens a socket (on the
@@ -72,7 +71,6 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   when the answer arrives; an expired address keeps serving while its
   refresh runs, for up to `DNS_CACHE_STALE_LIMIT` (one hour). Under `cfg(test)`
   it exports `TestResolver` so tests can stand in for the system resolver.
-  It carries an inline `mod tests` block.
 - `stats.rs`: `UdpStats`, atomic send, receive, error, oversize and
   kernel-drop counters, read live by `show_transports` through
   `LiveStats` in `../mod.rs`. The connected sockets' drain threads count
@@ -80,8 +78,8 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
 - `io/`: the socket layer: the Unix and Windows backends, per-OS receive
   batching and drop counting, interface binding, and the per-peer
   connected-socket fast path. Its README describes it.
-- `tests/`: unit tests kept out of the source files, today
-  `classify.rs`'s and `binder.rs`'s. Its README names each file.
+- `tests/`: the unit tests of the files at this level. Its README names
+  each file.
 
 ## Rules for this level
 

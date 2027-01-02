@@ -39,8 +39,7 @@ What each target gets, read from the files:
 - `mod.rs`: declares each backend under its `cfg` gate and re-exports the
   two socket types, `bound_interface` (Linux tests only), the connected
   fast path's three types, `recvmsg_x_drain` on macOS for the connected
-  drain, and `ignore_port_unreachable` on Windows. It also carries an
-  inline `mod tests` block.
+  drain, and `ignore_port_unreachable` on Windows.
 - `unix.rs`: `UdpRawSocket` (`open`, `open_on_interface`, `adopt`,
   `send_to`, `recv_from`, `recv_batch`, `into_async`) and
   `AsyncUdpSocket`, plus `sockaddr_to_socket_addr`, which the connected
@@ -49,8 +48,7 @@ What each target gets, read from the files:
   node waits on it, since a queued send may hold a clone. Buffer sizes go
   through `crate::transport::sockbuf`, which forces past the kernel ceiling
   where the process may.
-  `BATCH_SIZE` is 32 on Linux and macOS. It carries an inline `mod tests`
-  block.
+  `BATCH_SIZE` is 32 on Linux and macOS.
 - `linux.rs`: the Linux `sys`: `SO_RXQ_OVFL` and its control message,
   `recvmmsg` batching, and the Linux half of the connected socket's
   construction (`SOCK_NONBLOCK | SOCK_CLOEXEC` in `socket(2)`, forced
@@ -86,8 +84,8 @@ What each target gets, read from the files:
 - `connected/`: the per-peer connected-socket fast path (descriptor
   construction, owning handle, drain thread), Linux and macOS only. Its
   README describes it.
-- `tests/`: the unit tests kept out of the source files, today
-  `bind_device.rs`'s, `spill.rs`'s and `unix.rs`'s truncation tests. Its
+- `tests/`: the unit tests kept out of the source files: all but those of
+  `macos_sockopts.rs`, which still carries an inline `mod tests` block. Its
   README names each file.
 
 ## Rules for this level
@@ -98,7 +96,7 @@ What each target gets, read from the files:
   ephemeral port; set after, they only let a connected peer socket join
   the port, which is all the fast path needs. An adopted socket arrives
   bound and gets the flags at adoption. The comments in `unix.rs` give the
-  reasoning, and the inline tests in `mod.rs` hold both behaviours.
+  reasoning, and `tests/mod.rs` holds both behaviours.
 - Code that differs per Unix operating system goes behind the `sys` seam
   in all three of `linux.rs`, `macos.rs` and `unix_other.rs`, not as a
   `cfg` branch inside `unix.rs`.

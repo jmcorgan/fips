@@ -1,10 +1,30 @@
 # UDP transport tests
 
 Unit tests for files in `crates/fips/src/transport/udp/`. Each file here but
-`exit.rs` is the test module of the source file of the same name one level up,
-declared from that file as `#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`,
-so it stays a child module of its source file and can reach that file's private
-items.
+`mod.rs` and `exit.rs` is the test module of the source file of the same name one
+level up, declared from that file as
+`#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so it stays a child module
+of its source file and can reach that file's private items. `mod.rs` is the same
+for the transport's own `mod.rs`, which declares it as a plain `mod tests;`.
+
+- `mod.rs`: tests for `mod.rs`. Starting, stopping and sending through an
+  instance on the loopback: delivery each way, a burst in order, the packet
+  too large for the MTU, a send before start, an IPv6 address on an IPv4
+  socket, and punch packets that do not reach the channel. The receive loop's
+  wait after errors, by itself on paused time and in the loop on Linux and
+  macOS; the two loop tests start the test binary again for themselves by
+  name (`transport::udp::tests::receive_loop_...`), so a rename has to reach
+  the name they pass. The DNS cache's bound and what it evicts, and what
+  `resolve_socket_addr_for` makes of a numeric address, a name and bytes that
+  are neither. Which settings accept connections, and the ephemeral port of
+  `outbound_only`.
+
+- `dns.rs`: tests for `dns.rs`, no real resolver in any of them. On paused
+  time: a lookup that hangs, fails, panics or answers costs a caller at most
+  the cold wait, and what each leaves in the cache. On loopback sockets, with
+  a resolver that answers when the test lets it: which datagrams are held,
+  refused, sent and counted when the lookup ends, on the bare state and
+  through a started transport.
 
 - `classify.rs`: tests for `classify.rs`, the datagram classification hook.
   The default filter discards the two reserved punch-packet prefixes and
@@ -39,7 +59,4 @@ items.
   names one no host has, or the loopback with the index the test records for
   it.
 
-`mod.rs` and `dns.rs` still carry inline `mod tests` blocks.
-Those blocks predate the rule that unit tests live in this directory, and
-this directory's tests do not move them. The tests of `io/` live in
-`io/tests/`.
+The tests of `io/` live in `io/tests/`.
