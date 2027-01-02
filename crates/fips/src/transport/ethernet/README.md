@@ -14,8 +14,9 @@ drives it through `TransportHandle::Ethernet` in `../mod.rs`.
 `EthernetConfig` is in `crates/fips/src/config/transport.rs`. The rules for an
 interface that can come and go are `fips_core::transport::presence`, whose
 `Presence` and `AbsencePolicy` are re-exported here, so the published path stays
-`transport::ethernet`. What a frame is, how one is written and which neighbours
-are kept is `fips_core::transport::ethernet`. The transport uses two shared
+`transport::ethernet`. What a frame is, how one is written, which neighbours
+are kept, when to beacon and when to give up a failing socket is
+`fips_core::transport::ethernet`. The transport uses two shared
 modules one level up: `../medium.rs`
 (wired or wireless, read at each bind, which only this transport asks) and
 `../watcher.rs` (kernel link events, which a UDP instance bound to an interface
@@ -59,7 +60,8 @@ macOS's `PF_ROUTE` source delivers every routing message on the host. It
 detaches when the interface is gone, when its device was replaced under
 the same name, or when a receive or beacon task has died: the receive
 loop exits after 5 consecutive errors and the beacon sender after 3
-consecutive send failures, and their exit is the detach signal. Each
+consecutive send failures (`Reads` and `Beacons` in `fips-core`), and their exit is
+the detach signal. Each
 presence edge is published to the node, which uses it for health (unless
 the interface is configured `optional`) and for its egress MTU floor.
 `recv_task_finished` reports the transport to the node as one that no longer

@@ -2,9 +2,10 @@
 
 What a transport that speaks raw Ethernet frames decides about them: how a packet
 and a beacon are written, what a received frame is, which addresses may be sent
-to, how large a packet may be, and which neighbours are kept until the node asks.
-Opening a socket on an interface, reading, sending, counting and logging are the
-host's. When the interface counts as there is decided one level up, in
+to, how large a packet may be, which neighbours are kept until the node asks, when
+to beacon, and when a socket that keeps failing is given up.
+Opening a socket on an interface, reading, sending, waiting, counting and logging
+are the host's. When the interface counts as there is decided one level up, in
 `presence`.
 
 Hidden from the docs, and outside the crate's semver promise. fips-mesh uses it in
@@ -27,6 +28,12 @@ Hidden from the docs, and outside the crate's semver promise. fips-mesh uses it 
 - `neighbours.rs`: `Neighbours`, who was heard since the last look, by MAC
   address. `add` keeps a neighbour or refuses it, and `take` gives all of them
   (`Taken`) and says when refusals are worth a line in the log.
+- `loops.rs`: what the two loops of a binding go by; each loop has a value of its
+  own. `Reads`: the wait after a failed read, 100 ms for each failure in a row, and
+  none after the fifth, which gives the socket up; the thread that reads for the
+  loop on macOS has one of its own. `Beacons`: one
+  beacon at once and then one at each interval, and the third failure in a row after
+  the first beacon gives the socket up.
 - `tests/`: the unit tests; its README describes it.
 
 ## Wire format
@@ -49,5 +56,9 @@ Hidden from the docs, and outside the crate's semver promise. fips-mesh uses it 
   checked. The host counts it all the same.
 - **Neighbours come out in the order they were last heard**, because the node dials
   in that order and a neighbour chooses its own address.
-- **No socket, no clock and no randomness.** The table is an ordered map, so it
+- **Beacons keep their times.** Each is due one interval after the last was due, not
+  after it went out, so a late one does not put off the rest.
+- **Giving a socket up is how a dead one is found.** The loop ends, and the presence
+  machine is told that it no longer runs. Nothing here opens a socket again.
+- **No socket, no clock and no randomness.** The time is handed in. The table is an ordered map, so it
   needs no random key against chosen addresses.

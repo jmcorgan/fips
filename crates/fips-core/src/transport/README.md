@@ -16,8 +16,8 @@ here, `fips_core::transport::...`; fips-mesh re-exports none of them but
 - `mod.rs`: declares the modules and re-exports the six public types of
   `types`, and nothing else.
 - `ethernet/`: what a transport of raw Ethernet frames decides about them: their
-  bytes, what a received one is, where one may be sent, and which neighbours are
-  kept. Hidden from the docs. Its README describes it.
+  bytes, what a received one is, where one may be sent, which neighbours are
+  kept, when to beacon and when to give up a socket that keeps failing. Hidden from the docs. Its README describes it.
 - `framing.rs`: where a frame on a byte stream ends. `remaining` answers from
   the frame's first four bytes, or refuses them with a `FrameError`;
   `RECV_CEILING` is the largest frame a stream transport accepts. The size of

@@ -1,6 +1,7 @@
 # crates/fips-core/src/transport/ethernet/tests
 
-Unit tests for the files one level up. None needs a socket. Each file is attached
+Unit tests for the files one level up. None needs a socket, and the
+only clock is one that the test moves. Each file is attached
 from the source file of its name with `#[path]`.
 
 - `wire.rs`: the bytes of a data frame and of a beacon, written out by hand, and
@@ -15,5 +16,8 @@ from the source file of its name with `#[path]`.
 - `neighbours.rs`: a neighbour comes out once, with its last beacon, in the order
   they were last heard; what happens at the cap of 1024; and when refusals are
   told.
+- `loops.rs`: the pauses after failed reads and the fifth that gives the socket up;
+  the times beacons are due, late ones included; the third failure that gives the
+  socket up, of which the first beacon is no part; and what ends a streak.
 
 A test outside `wire.rs` does not write a frame by hand.

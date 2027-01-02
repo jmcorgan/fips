@@ -331,17 +331,12 @@ mod async_impl {
 mod async_impl {
     use super::PacketSocket;
     use crate::transport::TransportError;
+    use fips_core::transport::ethernet::Reads;
     use std::os::unix::io::AsRawFd;
     use std::sync::Arc;
 
     /// A received frame: (payload, source_mac).
     type Frame = (Vec<u8>, [u8; 6]);
-
-    /// Consecutive failed BPF reads before the reader thread gives up.
-    ///
-    /// Mirrors the receive loop's own error threshold: the point is not to
-    /// tolerate errors but to end the task so the binder can rebind.
-    const READ_ERROR_EXIT_THRESHOLD: u32 = 5;
 
     pub struct AsyncPacketSocket {
         inner: Arc<PacketSocket>,
@@ -371,7 +366,7 @@ mod async_impl {
                     let mut parse_len: usize = 0;
                     // Consecutive failed reads, to bound a socket whose
                     // interface went away underneath it.
-                    let mut read_errors: u32 = 0;
+                    let mut reads = Reads::default();
                     let nfds = bpf_fd.max(shutdown_fd) + 1;
 
                     loop {
@@ -455,15 +450,18 @@ mod async_impl {
                             // streak and let the return close the channel,
                             // which fails `recv_from`, which ends the tokio
                             // task the binder is actually watching.
-                            read_errors += 1;
-                            if read_errors >= READ_ERROR_EXIT_THRESHOLD {
+                            //
+                            // The pause that `Reads` answers with is not taken
+                            // here: on a dead device the failures follow one
+                            // another at once, and so does the end.
+                            if reads.failed().wait.is_none() {
                                 break;
                             }
                             parse_len = 0;
                             parse_offset = 0;
                             continue;
                         }
-                        read_errors = 0;
+                        reads.came();
                         parse_len = ret as usize;
                         parse_offset = 0;
                     }

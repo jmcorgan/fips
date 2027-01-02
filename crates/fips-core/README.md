@@ -39,8 +39,8 @@ a user of the `fips` library names as `fips_core::...` or
   two above;
 - `transport::ethernet` and `transport::mtu`, what a transport of raw Ethernet
   frames decides about them: the bytes of a data frame and of a beacon, what a
-  received frame is, where one may be sent, and which neighbours are kept; and
-  the least MTU of any transport. Hidden and for the transports only too;
+  received frame is, where one may be sent, which neighbours are kept, when to
+  beacon and when to give up a socket that keeps failing; and the least MTU of any transport. Hidden and for the transports only too;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an
   alias over `OsEntropy`;

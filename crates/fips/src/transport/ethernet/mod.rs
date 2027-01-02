@@ -34,8 +34,8 @@ use crate::time::TimerInstant;
 use crate::transport::medium;
 use crate::transport::watcher::LinkWatcher;
 use fips_core::transport::ethernet::{
-    Beacon, HEADER_LEN, Heard, MAX_NEIGHBOURS, Neighbours, UNBOUND_MTU, buffer_len, data_frame,
-    destination, hear, payload_mtu,
+    Beacon, BeaconFailed, Beacons, HEADER_LEN, Heard, MAX_NEIGHBOURS, Neighbours, Reads,
+    UNBOUND_MTU, buffer_len, data_frame, destination, hear, payload_mtu,
 };
 use fips_core::transport::presence::machine::{Effect, Machine, Made, Seen, Tell};
 use fips_core::transport::presence::replaced;
@@ -51,22 +51,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, trace, warn};
-
-/// Consecutive receive errors tolerated before the receive loop gives up and
-/// hands the transport back to the binder.
-///
-/// The loop used to `warn!` every iteration with no backoff, so a dead
-/// descriptor was a hot log spin. Exiting is the correct response: a socket
-/// that errors repeatedly is a socket to rebind, not one to keep reading.
-const RECV_ERROR_EXIT_THRESHOLD: u32 = 5;
-
-/// Consecutive beacon send failures tolerated before the beacon sender exits
-/// and lets the binder rebind.
-///
-/// This replaces the ad-hoc ENXIO socket-reopen that used to live in
-/// `beacon_sender_loop` — the only recovery logic in the tree, and in the
-/// wrong layer. Recovery is the presence machine's job.
-const BEACON_ERROR_EXIT_THRESHOLD: u32 = 3;
 
 /// The mutable half of a bound interface: the socket and everything derived
 /// from it.
@@ -1030,6 +1014,12 @@ fn bind_now(ctx: &BinderContext) -> Result<Bound, TransportError> {
     })
 }
 
+/// Wait until it is `at`.
+async fn sleep_until(at: TimerInstant) {
+    let left = at.saturating_duration_since(TimerInstant::now());
+    tokio::time::sleep(left).await;
+}
+
 /// The binder: one task per interface-bound transport, alive for the
 /// transport's whole lifetime.
 ///
@@ -1047,9 +1037,8 @@ async fn binder_loop(ctx: Arc<BinderContext>, mut wait: Option<Wait>) {
     );
 
     while let Some(Wait { until, links }) = wait {
-        let left = until.saturating_duration_since(TimerInstant::now());
         tokio::select! {
-            _ = tokio::time::sleep(left) => {}
+            _ = sleep_until(until) => {}
             _ = watcher.changed(), if links => {}
         }
         // Only a start can fail, and that is over.
@@ -1063,7 +1052,7 @@ async fn binder_loop(ctx: Arc<BinderContext>, mut wait: Option<Wait>) {
 
 /// Ethernet receive loop — runs as a spawned task.
 ///
-/// Returns on a dead socket (see [`RECV_ERROR_EXIT_THRESHOLD`]); the binder
+/// Returns when [`Reads`] gives the socket up for dead; the binder
 /// notices the finished task, tears the binding down, and rebinds.
 async fn ethernet_receive_loop(
     socket: Arc<AsyncPacketSocket>,
@@ -1075,14 +1064,14 @@ async fn ethernet_receive_loop(
     stats: Arc<EthernetStats>,
 ) {
     let mut buf = vec![0u8; buffer_len(mtu)];
-    let mut consecutive_errors: u32 = 0;
+    let mut reads = Reads::default();
 
     debug!(transport_id = %transport_id, "Ethernet receive loop starting");
 
     loop {
         match socket.recv_from(&mut buf).await {
             Ok((len, src_mac)) => {
-                consecutive_errors = 0;
+                reads.came();
                 let packet = dispatch_frame(
                     &buf[..len],
                     src_mac,
@@ -1103,28 +1092,25 @@ async fn ethernet_receive_loop(
             }
             Err(e) => {
                 stats.record_recv_error();
-                consecutive_errors += 1;
+                let failed = reads.failed();
                 // First of a streak only: the rest are the same fact repeated.
-                if consecutive_errors == 1 {
+                if failed.errors == 1 {
                     warn!(
                         transport_id = %transport_id,
                         error = %e,
                         "Ethernet receive error"
                     );
                 }
-                if consecutive_errors >= RECV_ERROR_EXIT_THRESHOLD {
+                let Some(wait) = failed.wait else {
                     warn!(
                         transport_id = %transport_id,
-                        errors = consecutive_errors,
+                        errors = failed.errors,
                         "Ethernet receive loop giving up on this socket; \
                          handing back to the interface binder"
                     );
                     break;
-                }
-                tokio::time::sleep(Duration::from_millis(
-                    100 * u64::from(consecutive_errors.min(10)),
-                ))
-                .await;
+                };
+                tokio::time::sleep(wait).await;
             }
         }
     }
@@ -1202,7 +1188,7 @@ fn dispatch_frame(
 
 /// Periodic beacon sender loop.
 ///
-/// Exits after [`BEACON_ERROR_EXIT_THRESHOLD`] consecutive send failures. The
+/// When to send and when to give the socket up is [`Beacons`]'s to say. The
 /// stale-socket reopen this loop used to perform itself (an ENXIO special case
 /// for veth pairs destroyed and recreated under a live socket) now belongs to
 /// the binder: the loop's exit is the detach signal, and the rebind is one
@@ -1216,7 +1202,7 @@ async fn beacon_sender_loop(
     transport_id: TransportId,
 ) {
     let beacon = beacon.bytes();
-    let interval = tokio::time::Duration::from_secs(interval_secs);
+    let mut beacons = Beacons::new(Duration::from_secs(interval_secs));
 
     debug!(
         transport_id = %transport_id,
@@ -1224,61 +1210,59 @@ async fn beacon_sender_loop(
         "Beacon sender starting"
     );
 
-    // Send an initial beacon immediately at startup
-    if let Err(e) = socket.send_to(&beacon, &ETHERNET_BROADCAST).await {
-        warn!(
-            transport_id = %transport_id,
-            error = %e,
-            "Failed to send initial beacon"
-        );
-    } else {
-        stats.record_beacon_sent();
-    }
-
-    let mut interval_timer = tokio::time::interval(interval);
-    interval_timer.tick().await; // consume the immediate first tick
-    let mut consecutive_errors: u32 = 0;
-
     loop {
-        interval_timer.tick().await;
+        let due = beacons.due();
+        if let Some(due) = due {
+            sleep_until(due).await;
+        }
 
-        match socket.send_to(&beacon, &ETHERNET_BROADCAST).await {
+        let sent = socket.send_to(&beacon, &ETHERNET_BROADCAST).await;
+        let now = TimerInstant::now();
+        match sent {
             Ok(_) => {
-                if consecutive_errors > 0 {
+                if let Some(errors) = beacons.sent(now) {
                     debug!(
                         transport_id = %transport_id,
-                        "Beacon send recovered after {} errors", consecutive_errors,
+                        "Beacon send recovered after {errors} errors",
                     );
                 }
-                consecutive_errors = 0;
                 stats.record_beacon_sent();
-                trace!(
+                // The first is not traced.
+                if due.is_some() {
+                    trace!(
+                        transport_id = %transport_id,
+                        "Beacon sent"
+                    );
+                }
+            }
+            Err(e) => match beacons.failed(now) {
+                BeaconFailed::First => warn!(
                     transport_id = %transport_id,
-                    "Beacon sent"
-                );
-            }
-            Err(e) => {
-                consecutive_errors += 1;
-                stats.record_send_error();
+                    error = %e,
+                    "Failed to send initial beacon"
+                ),
+                BeaconFailed::Later { errors, give_up } => {
+                    stats.record_send_error();
 
-                // Log only the first error in a streak to avoid log spam
-                if consecutive_errors == 1 {
-                    warn!(
-                        transport_id = %transport_id,
-                        error = %e,
-                        "Failed to send beacon"
-                    );
-                }
+                    // Log only the first error in a streak to avoid log spam
+                    if errors == 1 {
+                        warn!(
+                            transport_id = %transport_id,
+                            error = %e,
+                            "Failed to send beacon"
+                        );
+                    }
 
-                if consecutive_errors >= BEACON_ERROR_EXIT_THRESHOLD {
-                    info!(
-                        transport_id = %transport_id,
-                        consecutive_errors,
-                        "Beacon socket looks dead; handing back to the interface binder"
-                    );
-                    break;
+                    if give_up {
+                        info!(
+                            transport_id = %transport_id,
+                            consecutive_errors = errors,
+                            "Beacon socket looks dead; handing back to the interface binder"
+                        );
+                        break;
+                    }
                 }
-            }
+            },
         }
     }
 

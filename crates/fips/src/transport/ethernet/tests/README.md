@@ -113,7 +113,8 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   at the third failure after its first beacon, whose own failure is not
   counted. Each logs the first error of a streak and that it gave up. Ten errors
   with a frame after each do not end the receive loop, and each is waited out for
-  100 ms. Of three beacons that go out, the last two are traced. Both files use
+  100 ms. Of three beacons that go out, the last two are traced. The rules are
+  tested in `fips-core`; this says that the loops go by them. Both files use
   `PacketSocket::over`, a packet socket over a pipe:
   it needs no privilege, and every read and send on it fails. Where one has to
   succeed, it is over a datagram or a stream socket of the loopback network.
