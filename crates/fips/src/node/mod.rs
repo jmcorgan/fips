@@ -451,7 +451,8 @@ fn tree_role_of(
 /// 2. **Active phase** (`peers`): Authenticated, indexed by NodeAddr
 ///
 /// The links and the reverse lookup from `(transport, address)` to link are
-/// one table, `links`; `settle::LinkTable` says what the lookup is for and
+/// one table of the peer table, [`PeerTable::links`](settle::PeerTable::links);
+/// `LinkTable` says what the lookup is for and
 /// why no peer-identity question may be keyed on it.
 // Discovery lookup constants moved to config: node.lookup.attempt_timeouts_secs, node.lookup.ttl
 pub struct Node {
@@ -489,11 +490,6 @@ pub struct Node {
     /// path MTU of the destination.
     path_mtus: PathMtus<crate::time::HostInstant>,
 
-    // === Links ===
-    /// Active links, with the reverse lookup from (transport_id, remote_addr)
-    /// to link_id.
-    links: settle::LinkTable,
-
     // === Runtime ===
     /// The node's plumbing beside its protocol state: the seams an embedder
     /// armed, the Nostr and mDNS rendezvous, the crypto worker pools, the IPv6
@@ -507,14 +503,16 @@ pub struct Node {
     /// each one's Noise crypto and the bookkeeping the settlement core's leg
     /// does not hold. An entry is added at a dial or at the answer of a msg1
     /// and dropped when its handshake is promoted, given up or reaped. A
-    /// handshake's resends and deadline are its leg's, in `core`'s legs.
+    /// handshake's resends and deadline are its leg's, which the settlement core
+    /// in `peers` holds.
     handshakes: settle::HandshakeMap,
 
     // === Peers (Active Phase) ===
     /// What the node holds of its peers: the authenticated peers, by their
-    /// verified address, the session indices that are out, and the next link's
-    /// number. Declared after `runtime`, so that a node dropped without a stop
-    /// drops its transports before the peers with their connected sockets.
+    /// verified address, the settlement core, the links, the pending redials, the
+    /// session indices that are out, and the next link's number. Declared after
+    /// `runtime`, so that a node dropped without a stop drops its transports
+    /// before the peers with their connected sockets.
     peers: settle::PeerTable,
 
     // === End-to-End Sessions ===
@@ -590,34 +588,10 @@ pub struct Node {
     /// Budget for the line logged for an unknown link message type. One
     /// node-wide budget rather than one per peer, so it adds no per-peer state.
     msgtype_budget: diag::LogBudget,
-    /// The settlement core's table, the one copy of each of its parts the
-    /// node holds ([`settle::Core`]). Its link records are those the link
-    /// table's index is derived from (`links`). Its handshake legs are
-    /// those in flight: each dial's and each answer's msg1, resend
-    /// schedule, deadline and the session index lease it holds, keyed by
-    /// the link table's number for its link; a dial's msg2 is found by the
-    /// index its msg1 carried. Its restart gates remember of each peer
-    /// identity when its last accepted restart or replacement of a heard
-    /// peering stamped the dampener, the ephemerals of the msg1s that
-    /// promoted a peering not yet heard from, and its link sessions that
-    /// ended without one authenticated frame, which drive the msg1
-    /// refusal, with the msg1s that refusal has refused, for the lines that
-    /// report them; keyed on identity and held here rather than on
-    /// `ActivePeer`, because the teardown, replacement or removal they
-    /// bound destroys the peer entry itself. The node still decides with
-    /// the parts itself, through [`Table::parts`](crate::proto::settle::table::Table::parts).
-    core: settle::Core,
-    /// The pending redials, one per held identity at most: a cache of
-    /// `core`'s, by each leg's link and index, rebuilt after every step.
-    redials: settle::RedialMap,
     /// The mutation lane's break `TreeCarryAcrossRestart`: the peer a
     /// restart's removal took out, and when it was last sent a tree
     /// announce, for the install that follows to carry.
     tree_carry: Option<(NodeAddr, Option<u64>)>,
-    /// How many inputs of each kind the node handed the core, by the
-    /// input's name (test builds only).
-    #[cfg(test)]
-    inputs: std::collections::BTreeMap<&'static str, u64>,
     /// The replay record of each closed link, under the peer's address and
     /// startup epoch, handed to the next link with that peer at that epoch.
     /// Held here because closing a link destroys its peer entry.
@@ -887,9 +861,11 @@ impl Node {
             tree_state,
             bloom_state,
             coord_cache,
-            links: settle::LinkTable::default(),
             handshakes: settle::HandshakeMap::default(),
-            peers: settle::PeerTable::new(),
+            peers: settle::PeerTable::new(settle::Core::new(
+                node_addr,
+                settle::leg_params(&config.node),
+            )),
             sessions: session::Sessions::new(setups, coords_response_interval_ms),
             identity_cache: IdentityCache::new::<crate::identity::OsEntropy>(),
             tun_hold: TunHold::new(),
@@ -910,11 +886,7 @@ impl Node {
             length_budget: diag::LogBudget::new(std::time::Instant::now()),
             handshake_budget: diag::LogBudget::new(std::time::Instant::now()),
             msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
-            core: settle::Core::new(node_addr, settle::leg_params(&config.node)),
-            redials: Default::default(),
             tree_carry: None,
-            #[cfg(test)]
-            inputs: std::collections::BTreeMap::new(),
             link_records: handlers::rekey::link_records(&config.node.limits),
             paths: handlers::path::PathDriver::default(),
             msg1_rate_limiter,
@@ -1943,7 +1915,7 @@ impl Node {
             state: self.supervisor.state(),
             connection_count: self.connection_count(),
             peer_count: self.peers.len(),
-            link_count: self.links.len(),
+            link_count: self.peers.links().len(),
             transport_count: self.runtime.transports.len(),
             session_count: self.sessions.len(),
             root: *tree.root(),
@@ -2744,7 +2716,7 @@ impl Node {
 
     /// Number of active links.
     pub fn link_count(&self) -> usize {
-        self.links.len()
+        self.peers.links().len()
     }
 
     /// Number of active transports.
@@ -2788,23 +2760,23 @@ impl Node {
 
     /// Add a link.
     pub fn add_link(&mut self, link: Link) -> Result<(), NodeError> {
-        if self.max_links() > 0 && self.links.len() >= self.max_links() {
+        if self.max_links() > 0 && self.peers.links().len() >= self.max_links() {
             return Err(NodeError::MaxLinksExceeded {
                 max: self.max_links(),
             });
         }
-        self.links.open(&mut self.core, settle::exec::stamped(link));
+        self.peers.open_link(settle::exec::stamped(link));
         Ok(())
     }
 
     /// Get a link by ID.
     pub fn get_link(&self, link_id: &LinkId) -> Option<&Link> {
-        self.links.get(link_id)
+        self.peers.links().get(link_id)
     }
 
     /// Get a mutable link by ID.
     pub fn get_link_mut(&mut self, link_id: &LinkId) -> Option<&mut Link> {
-        self.links.get_mut(link_id)
+        self.peers.link_mut(link_id)
     }
 
     /// Find link ID by transport address.
@@ -2813,7 +2785,8 @@ impl Node {
         transport_id: TransportId,
         addr: &TransportAddr,
     ) -> Option<LinkId> {
-        self.links
+        self.peers
+            .links()
             .index()
             .get(&(transport_id, addr.clone()))
             .copied()
@@ -2840,7 +2813,7 @@ impl Node {
     /// own paths counted when it is another link, such as the link a move
     /// left, which goes next.
     pub(in crate::node) async fn close_setup(&mut self, link_id: LinkId, except: LinkId) {
-        let Some(link) = self.links.get(&link_id) else {
+        let Some(link) = self.peers.links().get(&link_id) else {
             #[cfg(test)]
             self.resync();
             return;
@@ -2883,7 +2856,7 @@ impl Node {
     /// record, the active one among them, and the pair it was set up at
     /// while its record holds no path; a link no peer holds, a handshake
     /// leg, uses the pair it was set up at. Asked of the settlement core's
-    /// records of the links ([`LinkTable::used`](settle::LinkTable::used)),
+    /// records of the links ([`PeerTable::used`](settle::PeerTable::used)),
     /// which a test build resyncs first with what a test changed past the
     /// writers.
     pub(in crate::node) fn in_use(
@@ -2892,103 +2865,18 @@ impl Node {
         addr: &TransportAddr,
         link_id: LinkId,
     ) -> bool {
-        self.links
-            .used(self.core.links(), &(transport_id, addr.clone()), link_id)
+        self.peers.used(&(transport_id, addr.clone()), link_id)
     }
 
-    /// Write into the settlement core's link records what a test changed
-    /// past the writers, before the node next reads them: the paths, and
-    /// whether its bundle found it capable, of each peer a test mutator
-    /// flagged past the feed, which the flag then no longer marks, each
-    /// record held by its peer; a record for each link a test put in the
-    /// link map, and for the link of each peer it planted on a link the map
-    /// lacks, at the pair the peer is at; and each entry it wrote in the
-    /// index, named in the index through its link's record, or opening one.
-    /// The core's record of each planted peer, and of each peer a test
-    /// setter changed, takes that peer's facts. A test that
-    /// changes a bundle and then drives the node needs no call of its own:
-    /// the node resyncs at the head of each msg1 and msg2 and before each
-    /// read of the close rule. With nothing planted or flagged it writes
-    /// nothing (test builds only).
+    /// Write into the settlement core what a test changed past the writers,
+    /// before the node next reads it: the resync of
+    /// [`PeerTable`](settle::PeerTable::resync). A test that changes a bundle and
+    /// then drives the node needs no call of its own: the node resyncs at the
+    /// head of each msg1 and msg2 and before each read of the close rule (test
+    /// builds only).
     #[cfg(test)]
     pub(in crate::node) fn resync(&mut self) {
-        if node_fault!(ResyncSkipped) {
-            return;
-        }
-        let holders: HashMap<LinkId, NodeAddr> = self
-            .peers
-            .iter()
-            .map(|(addr, peer)| (peer.link_id(), *addr))
-            .collect();
-        let held = self
-            .peers
-            .iter()
-            .filter(|(_, peer)| peer.past_feed())
-            .map(|(addr, peer)| {
-                let capable = peer.bundle().is_some_and(|b| b.capable());
-                (peer.link_id(), *addr, settle::recorded(peer), capable)
-            })
-            .collect();
-        // A peer a test planted on a link the map lacks gets a record at
-        // the pair it is at.
-        let unrecorded = self
-            .peers
-            .iter()
-            .filter(|(_, peer)| {
-                self.links.no(&peer.link_id()).is_none()
-                    && !self.links.contains_key(&peer.link_id())
-            })
-            .map(|(addr, peer)| {
-                // A peer planted with no transport or address is held at an
-                // empty address on transport 0.
-                let at = settle::current(peer);
-                let capable = peer.bundle().is_some_and(|b| b.capable());
-                (peer.link_id(), *addr, at, settle::recorded(peer), capable)
-            })
-            .collect();
-        self.links
-            .resync(&mut self.core, held, unrecorded, &holders);
-        // The core holds each peer as the node does: one a test planted, or
-        // wrote into the peer map afresh on another link, and one a test
-        // setter or mutator changed past the writers, is held from its own
-        // facts; one a test took out past the writers is no longer held. A
-        // peer the core holds on another link than the node, in a map no
-        // test wrote, is one the core has moved and the node is moving: it
-        // is left as the core holds it.
-        let planted: Vec<(
-            NodeAddr,
-            crate::proto::settle::table::Held<crate::peer::PeerInstant>,
-        )> = self
-            .peers
-            .iter()
-            .filter_map(|(addr, peer)| {
-                let no = self.links.no(&peer.link_id())?;
-                let held = self.core.held(addr);
-                let moved = held.is_some_and(|h| h.link != no);
-                let plant = held.is_none()
-                    || (moved && self.peers.planted())
-                    || (peer.past_feed() && !moved);
-                plant.then(|| (*addr, settle::held(peer, no)))
-            })
-            .collect();
-        for (addr, held) in planted {
-            self.core.plant(addr, held);
-        }
-        // Only a test that wrote the peer map itself takes a peer out past
-        // the writers: otherwise a peer the core holds and the map lacks is
-        // one the core has installed and the node is installing.
-        let gone: Vec<NodeAddr> = self
-            .core
-            .held_peers()
-            .filter(|addr| self.peers.planted() && !self.peers.contains_key(addr))
-            .copied()
-            .collect();
-        for addr in gone {
-            let _ = self.core.unadopt(&addr);
-        }
-        for peer in self.peers.values_mut() {
-            peer.set_fed(false);
-        }
+        self.peers.resync();
     }
 
     /// Remove a link.
@@ -3005,11 +2893,7 @@ impl Node {
     /// Entries a newer link has already claimed are left alone, since they no
     /// longer name this link.
     pub fn remove_link(&mut self, link_id: &LinkId) -> Option<Link> {
-        #[cfg(test)]
-        if self.links.contains_key(link_id) {
-            act!(order::Act::Inner(order::Inner::Link));
-        }
-        self.links.close(&mut self.core, link_id)
+        self.peers.close_link(link_id)
     }
 
     /// Drop the handshake entry of `link`, if it has one: its handshake was
@@ -3111,7 +2995,8 @@ impl Node {
     /// Whether a link, a handshake, a pending dial or a path of any peer's
     /// link is on `transport_id`.
     pub(crate) fn transport_in_use(&self, transport_id: TransportId) -> bool {
-        self.links
+        self.peers
+            .links()
             .values()
             .any(|link| link.transport_id() == transport_id)
             || self.handshakes.values().any(|entry| {
@@ -3127,7 +3012,7 @@ impl Node {
 
     /// Iterate over all links.
     pub fn links(&self) -> impl Iterator<Item = &Link> {
-        self.links.values()
+        self.peers.links().values()
     }
 
     /// Traffic counters for each link bound to an active peer, keyed by link.
@@ -3153,9 +3038,10 @@ impl Node {
             .iter()
             .filter(|leg| *leg.kind() == crate::proto::settle::legs::Kind::Dial)
             .filter(|leg| leg.index() == index)
-            .filter_map(|leg| self.links.id(leg.link()))
+            .filter_map(|leg| self.peers.links().id(leg.link()))
             .find(|id| {
-                self.links
+                self.peers
+                    .links()
                     .get(id)
                     .is_some_and(|link| link.transport_id() == transport)
             })
@@ -3169,10 +3055,7 @@ impl Node {
         &mut self,
         link: LinkId,
     ) -> Option<fips_core::proto::rekey::IndexLease> {
-        let no = self.links.no(&link)?;
-        let lease = self.core.drop_leg(no);
-        self.stepped();
-        lease
+        self.peers.take_leg(link)
     }
 
     /// End the handshake leg on `link`, if it holds one, its lease's index
@@ -3187,7 +3070,7 @@ impl Node {
         &self,
         link: LinkId,
     ) -> Option<&crate::proto::settle::legs::Leg<crate::peer::PeerInstant>> {
-        self.legs().get(self.links.no(&link)?)
+        self.legs().get(self.peers.links().no(&link)?)
     }
 
     /// The dials whose legs wait for their msg2, each by the transport its
@@ -3198,24 +3081,11 @@ impl Node {
             .iter()
             .filter(|leg| *leg.kind() == crate::proto::settle::legs::Kind::Dial)
             .filter_map(|leg| {
-                let id = self.links.id(leg.link())?;
-                let transport = self.links.get(&id)?.transport_id();
+                let id = self.peers.links().id(leg.link())?;
+                let transport = self.peers.links().get(&id)?.transport_id();
                 Some(((transport, leg.index()), id))
             })
             .collect()
-    }
-
-    /// Give each link a test put in the link table itself a record, and so
-    /// a number, as the node's resync does (test builds only).
-    #[cfg(test)]
-    fn number_planted_links(&mut self) {
-        let holders: HashMap<LinkId, NodeAddr> = self
-            .peers
-            .iter()
-            .map(|(addr, peer)| (peer.link_id(), *addr))
-            .collect();
-        self.links
-            .resync(&mut self.core, Vec::new(), Vec::new(), &holders);
     }
 
     /// Start a dial's leg on the link `id` past the dial site, as a test
@@ -3235,9 +3105,10 @@ impl Node {
         id: LinkId,
         resend: Option<u64>,
     ) {
-        self.number_planted_links();
+        self.peers.number_planted_links();
         let no = self
-            .links
+            .peers
+            .links()
             .no(&id)
             .expect("precondition: a planted dial's link is in the link table");
         let (lease, msg1, peer, begun) = match self.handshakes.get_mut(&id) {
@@ -3273,12 +3144,13 @@ impl Node {
             held: None,
         };
         let now = crate::time::mono_at(begun.unwrap_or_else(Self::interval_ms));
-        if let Some(old) = self.core.plant_leg(start, None, now) {
+        if let Some(old) = self.peers.raw_core().plant_leg(start, None, now) {
             let _ = old.release();
         }
         if let Some(leg) = self.legs().get(no) {
             let deadline = leg.deadline();
-            self.core
+            self.peers
+                .raw_core()
                 .replant_leg(no, deadline, resend.map(crate::time::mono_at));
         }
     }
@@ -3299,7 +3171,7 @@ impl Node {
     /// table itself is numbered first (test builds only).
     #[cfg(test)]
     pub(in crate::node) fn plant_answer_at(&mut self, id: LinkId, msg2: Vec<u8>) {
-        self.number_planted_links();
+        self.peers.number_planted_links();
         let entry = self
             .handshakes
             .get_mut(&id)
@@ -3312,7 +3184,8 @@ impl Node {
         let peer = entry.conn_expected_identity().map(|i| *i.node_addr());
         let at = entry.conn_active_at();
         let no = self
-            .links
+            .peers
+            .links()
             .no(&id)
             .expect("precondition: a planted answer's link is in the link table");
         let start = crate::proto::settle::legs::Start {
@@ -3325,9 +3198,10 @@ impl Node {
         };
         // Planted as an answer not yet sent, which draws its stored msg2
         // for any msg1 from its address, as a node's unsent answer does.
-        if let Some(old) = self
-            .core
-            .plant_leg(start, Some(msg2), crate::time::mono_at(at))
+        if let Some(old) =
+            self.peers
+                .raw_core()
+                .plant_leg(start, Some(msg2), crate::time::mono_at(at))
         {
             let _ = old.release();
         }
@@ -3628,7 +3502,7 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn bar_for_test(&mut self, peer: NodeAddr) {
         let now = Self::settle_now();
-        let (gates, params) = self.core.gates_mut();
+        let (gates, params) = self.peers.raw_core().gates_mut();
         gates.bar(peer, now, params);
     }
 
@@ -4761,7 +4635,7 @@ impl Node {
     /// move to such a port too. The dial address recorded on the link is
     /// the one address known to have a listener.
     fn may_dial(&self, link_id: LinkId, transport_id: TransportId, addr: &TransportAddr) -> bool {
-        self.links.get(&link_id).is_some_and(|link| {
+        self.peers.links().get(&link_id).is_some_and(|link| {
             link.direction() == LinkDirection::Outbound
                 && link.transport_id() == transport_id
                 && link.remote_addr() == addr

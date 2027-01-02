@@ -295,7 +295,11 @@ impl Node {
     fn sync_epoch(&mut self, node_addr: &NodeAddr) {
         let epoch = self.peers.get(node_addr).and_then(|p| p.remote_epoch());
         if let Some(epoch) = epoch
-            && self.core.held(node_addr).is_some_and(|h| h.epoch != epoch)
+            && self
+                .peers
+                .core()
+                .held(node_addr)
+                .is_some_and(|h| h.epoch != epoch)
         {
             let _ = self.decide(In::PeerEpoch {
                 peer: *node_addr,
@@ -671,7 +675,7 @@ impl Node {
         for o in self.decide(In::Adopted { peer: *node_addr }) {
             match o {
                 Decided::Turned { link, dir } => {
-                    self.links.turned(link, dir);
+                    self.peers.turn_link(link, dir);
                     debug!(
                         peer = %self.peer_display_name(node_addr),
                         dir = ?dir,

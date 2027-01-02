@@ -87,7 +87,7 @@ async fn test_two_node_handshake_udp() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node_a.links.raw().insert(link_id_a, link_a);
+    node_a.peers.raw_links().raw().insert(link_id_a, link_a);
     node_a.plant_dial_at((transport_id_a, our_index_a.as_u32()), link_id_a, None);
 
     // Send msg1 from A to B over UDP
@@ -314,7 +314,7 @@ async fn test_run_rx_loop_handshake() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node_a.links.raw().insert(link_id_a, link_a);
+    node_a.peers.raw_links().raw().insert(link_id_a, link_a);
     node_a.plant_dial_at((transport_id_a, our_index_a.as_u32()), link_id_a, None);
 
     // Send msg1 from A to B over real UDP
@@ -506,9 +506,14 @@ async fn test_cross_connection_both_initiate() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node_a.links.raw().insert(link_id_a_out, link_a_out);
     node_a
-        .links
+        .peers
+        .raw_links()
+        .raw()
+        .insert(link_id_a_out, link_a_out);
+    node_a
+        .peers
+        .raw_links()
         .raw_index()
         .insert((transport_id_a, remote_addr_b.clone()), link_id_a_out);
     node_a.plant_dial_at((transport_id_a, our_index_a.as_u32()), link_id_a_out, None);
@@ -543,9 +548,14 @@ async fn test_cross_connection_both_initiate() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node_b.links.raw().insert(link_id_b_out, link_b_out);
     node_b
-        .links
+        .peers
+        .raw_links()
+        .raw()
+        .insert(link_id_b_out, link_b_out);
+    node_b
+        .peers
+        .raw_links()
         .raw_index()
         .insert((transport_id_b, remote_addr_a.clone()), link_id_b_out);
     node_b.plant_dial_at((transport_id_b, our_index_b.as_u32()), link_id_b_out, None);
@@ -703,8 +713,9 @@ async fn test_stale_connection_cleanup() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(link_id, link);
-    node.links
+    node.peers.raw_links().raw().insert(link_id, link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, remote_addr.clone()), link_id);
     node.plant_dial_at((transport_id, our_index.as_u32()), link_id, None);
@@ -746,7 +757,8 @@ async fn test_stale_connection_cleanup() {
     );
     assert!(
         !node
-            .links
+            .peers
+            .links()
             .index()
             .contains_key(&(transport_id, remote_addr)),
         "addr_to_link should be cleaned up"
@@ -794,8 +806,9 @@ async fn test_failed_connection_cleanup() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(link_id, link);
-    node.links
+    node.peers.raw_links().raw().insert(link_id, link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, remote_addr.clone()), link_id);
     node.plant_dial_at((transport_id, our_index.as_u32()), link_id, None);
@@ -895,8 +908,9 @@ async fn test_resend_scheduling() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(link_id, link);
-    node.links
+    node.peers.raw_links().raw().insert(link_id, link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, remote_addr.clone()), link_id);
 
@@ -966,8 +980,9 @@ async fn test_handshake_timeout_drive() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(link_id, link);
-    node.links
+    node.peers.raw_links().raw().insert(link_id, link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, remote_addr.clone()), link_id);
 
@@ -1119,7 +1134,8 @@ async fn test_should_admit_msg1_admits_rekey_when_accept_off() {
     // Pre-populate addr_to_link as if a session were established for this
     // peer on this transport (rekey msg1 will arrive against this entry).
     let link_id = node.allocate_link_id();
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, addr.clone()), link_id);
     node.resync();
@@ -1161,7 +1177,8 @@ async fn test_should_admit_msg1_admits_rekey_when_udp_accept_off() {
     // rekey carve-out admits the msg1 even though the transport still
     // says accept_connections() == false.
     let link_id = node.allocate_link_id();
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, addr.clone()), link_id);
     node.resync();
@@ -1213,7 +1230,8 @@ async fn test_should_admit_msg1_admits_rekey_when_addr_form_differs() {
     // numeric-form.
     let hostname_addr = TransportAddr::from_string("node-b.example.net:2121");
     let link_id = node.allocate_link_id();
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, hostname_addr.clone()), link_id);
 
@@ -1508,7 +1526,8 @@ async fn a_msg1_spoofed_from_an_established_peers_address_is_dropped_after_the_d
     let mut victim_peer = ActivePeer::new(victim_identity, victim_link, 1_000);
     victim_peer.set_current_addr(transport_id, victim_addr.clone());
     node.peers.raw().insert(victim_node_addr, victim_peer);
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, victim_addr.clone()), victim_link);
 
@@ -1570,7 +1589,8 @@ async fn a_msg1_admitted_by_a_link_no_identity_owns_is_dropped_after_the_dh() {
     // enough to waive the refusing gate, and it attributes the address to
     // nobody.
     let link_id = node.allocate_link_id();
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, source_addr.clone()), link_id);
     node.resync();
@@ -1713,8 +1733,9 @@ async fn a_crossing_msg1_in_the_connection_oriented_dial_window_is_rejected() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(link_id, link);
-    node.links
+    node.peers.raw_links().raw().insert(link_id, link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, addr.clone()), link_id);
     node.peering.pending_connects.push(PendingConnect {
@@ -1742,7 +1763,10 @@ async fn a_crossing_msg1_in_the_connection_oriented_dial_window_is_rejected() {
     // this entry, and then removes the entry outright when the msg2 send
     // fails on the unstarted transport.
     assert_eq!(
-        node.links.index().get(&(transport_id, addr.clone())),
+        node.peers
+            .links()
+            .index()
+            .get(&(transport_id, addr.clone())),
         Some(&link_id),
         "the dial's reverse-address entry must still name the dial's own link"
     );
@@ -1823,7 +1847,8 @@ async fn msg1_waiver_classifies_all_three_outcomes() {
     // that names neither a promoted peer nor a carrier.
     let bare = TransportAddr::from_string("10.0.0.3:2121");
     let bare_link = node.allocate_link_id();
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((refusing_id, bare.clone()), bare_link);
     node.resync();
@@ -1844,7 +1869,8 @@ async fn msg1_waiver_classifies_all_three_outcomes() {
         promoted_node_addr,
         ActivePeer::new(promoted, promoted_link, 1_000),
     );
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((refusing_id, promoted_addr.clone()), promoted_link);
     node.resync();
@@ -1862,7 +1888,8 @@ async fn msg1_waiver_classifies_all_three_outcomes() {
     let dialled_node_addr = *dialled.node_addr();
     node.seed_handshake(HandshakeSeed::outbound(carrier_link, dialled, 1_000))
         .unwrap();
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((refusing_id, carrier_addr.clone()), carrier_link);
     node.resync();
@@ -1917,7 +1944,8 @@ async fn a_stale_reverse_address_entry_does_not_hide_a_peer_reachable_by_address
         dead_link, peer_link,
         "the stale entry names a different link"
     );
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, numeric.clone()), dead_link);
     node.resync();
@@ -1966,7 +1994,8 @@ fn install_peering_at_a_different_epoch(
     // as a restart.
     peer.set_remote_epoch(Some([0xAA; 8]));
     node.peers.raw().insert(node_addr, peer);
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, source_addr.clone()), link_id);
     link_id
@@ -2363,7 +2392,7 @@ async fn a_second_epoch_restart_inside_the_interval_on_the_node_clock_is_refused
     assert!(
         node.get_peer(&initiator_addr)
             .is_some_and(|p| p.link_id() == installed)
-            && node.redials.of(&initiator_addr).is_none(),
+            && node.peers.redials().of(&initiator_addr).is_none(),
         "defect: a restart 12 s after an accepted one, inside the dampener's \
          interval on the node's clock, was held as a leg or tore down the peering"
     );
@@ -2555,7 +2584,8 @@ async fn a_transient_msg2_failure_on_the_restart_path_leaves_the_fresh_leg_pendi
     .await;
 
     let fresh_link = node
-        .links
+        .peers
+        .links()
         .index()
         .get(&(transport_id, source_addr.clone()))
         .copied()
@@ -2655,7 +2685,7 @@ mod dead_encrypt_worker {
             .unwrap()
             .start_handshake(keypair, epoch, LegStamp::at(1000))
             .unwrap();
-        node_a.links.raw().insert(
+        node_a.peers.raw_links().raw().insert(
             link_id,
             Link::connectionless(
                 link_id,

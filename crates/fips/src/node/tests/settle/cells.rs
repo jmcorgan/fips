@@ -241,12 +241,13 @@ async fn a_second_own_dial_to_the_held_links_address_leaves_a_link_named_there()
             .expect("precondition: the dialer holds the responder");
         let link = p.link_id();
         let k = node
-            .links
+            .peers
+            .links()
             .get(&link)
             .expect("precondition: the held link is in the link map");
         (link, (k.transport_id(), k.remote_addr().clone()))
     };
-    let entry = late.nodes[d].node.links.index().get(&key).copied();
+    let entry = late.nodes[d].node.peers.links().index().get(&key).copied();
     cleanup_nodes(&mut late.nodes).await;
     assert_eq!(
         entry,

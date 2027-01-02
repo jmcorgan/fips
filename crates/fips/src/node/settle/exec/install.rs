@@ -267,7 +267,7 @@ impl Node {
             self.peers.install(peer_node_addr, new_peer);
             self.run_link_outputs(&peer_node_addr, out);
         }
-        self.links.held(&mut self.core, &link_id, peer_node_addr);
+        self.peers.hold_link(&link_id, peer_node_addr);
         for input in &core {
             self.feed(input);
         }
@@ -315,7 +315,7 @@ impl Node {
             remote_epoch.unwrap_or_default(),
         );
         let workers = self.link_workers();
-        let link = self.links.no(&link_id);
+        let link = self.peers.links().no(&link_id);
         // A machine built at promotion, for a peer whose handshake the ACL
         // has passed; no probe is stepped here.
         let facts = NodeFacts {

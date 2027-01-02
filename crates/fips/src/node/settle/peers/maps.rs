@@ -1,6 +1,6 @@
 //! The per-peer maps other than the link table: the handshakes in flight,
 //! the active peers and the session-index map. The handshake legs are the
-//! settlement core's (`Node.core`'s legs).
+//! settlement core's.
 
 use std::collections::HashMap;
 
@@ -144,11 +144,10 @@ pub(in crate::node) struct Redial {
 /// reaped or replaced; the audit's `redial-leg` clause holds each of the
 /// core's marks to a leg.
 ///
-/// The memory of the ephemerals that armed a redial is the restart gates'
-/// (`Node.core`'s): per identity, the ephemerals of the last 15 s, so a
-/// capture is answered once per interval, kept apart from the replay memory
-/// of unheard promotions, which a frame forgets, and forgotten only at the
-/// identity's swap.
+/// The memory of the ephemerals that armed a redial is the restart gates': per
+/// identity, the ephemerals of the last 15 s, so a capture is answered once per
+/// interval, kept apart from the replay memory of unheard promotions, which a
+/// frame forgets, and forgotten only at the identity's swap.
 #[derive(Debug, Default)]
 pub(in crate::node) struct RedialMap {
     by_peer: HashMap<NodeAddr, Redial>,

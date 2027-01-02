@@ -43,7 +43,12 @@ use fips_core::proto::settle::output::Why;
 fn direction(nodes: &[TestNode], at: usize, of: usize) -> Option<LinkDirection> {
     let peer = *nodes[of].node.node_addr();
     let link = nodes[at].node.get_peer(&peer)?.link_id();
-    nodes[at].node.links.get(&link).map(|k| k.direction())
+    nodes[at]
+        .node
+        .peers
+        .links()
+        .get(&link)
+        .map(|k| k.direction())
 }
 
 /// `nodes[d]` alone removes `nodes[k]`, as link-dead does at the end that

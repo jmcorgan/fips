@@ -22,6 +22,22 @@ drops its transports before the peers with their connected sockets;
 - `mod.rs`: `PeerTable`, its reads, and the writers of the peer map it passes on
   (`install`, `take`, `get_mut`, `values_mut`, `iter_mut`), and the links'
   numbers (`next_link_id`).
+- `step.rs`: the settlement core (`core`, `Table` of `fips-core`, with its link
+  records, handshake legs and restart gates) and every change of it. `step` hands
+  it one input, `poll` runs the legs' timers and `reap_leg` one leg's reap;
+  `hear` tells it of a frame and copies the instant it holds onto the peer;
+  `pathed` and `released` make it follow what a link's bundle decided; `take_leg`
+  takes a leg off a link, and `count_refused` and `take_refused` keep the count of
+  refused msg1s. Each but `hear` and the two counts, which change no link or leg,
+  rebuilds the caches of its state before it returns: the lookup by pair in
+  `links.rs` and the pending redials in `maps.rs`. The writers of the links that
+  take the core beside them are offered here without it (`open_link`,
+  `bind_link`, `close_link`, `forget_link`, `hold_link`, `follow_link`,
+  `claim_path`, and `turn_link` and `link_connected`; `link_mut` is the public
+  `Node::get_link_mut`'s), and so are the two questions asked of both (`used`,
+  `placement`). `core`, `links` and `redials` are to read.
+  For the tests, `resync` writes into the core what a test wrote past the
+  writers, at the head of every step, and `seen` counts the inputs by kind.
 - `machines.rs`: the session indices, and the steps of a peer's machines that
   draw them or give them back. `lease` draws one and `free_lease`, the only way
   back, takes one. `step_link` and `link_frame` step a held peer's rekey machine,
@@ -31,7 +47,7 @@ drops its transports before the peers with their connected sockets;
   node's: its keys, its parameters, the facts of its transports.
 - `links.rs`: `LinkTable`, the node's links and the reverse lookup from a
   `(transport, address)` pair to the link at it, each writer taking the
-  core (`Node.core`), whose records it reads and never writes outside a
+  settlement core, whose records it reads and never writes outside a
   test: `bind` and `open` add a link the core numbered or opened, which its
   caller has stamped with its creation time (`stamped` in `../exec/links.rs`),
   `close`
@@ -61,7 +77,7 @@ drops its transports before the peers with their connected sockets;
   held for a promoted peer (`held`, from `../exec/install.rs` and
   `../exec/cross.rs`), and fed what the link's bundle reports by a step of the
   core (`pathed_core` in `../exec/links.rs`), after which `stepped` rebuilds
-  it. The node's handshake legs (the core's `Legs` in `Node.core`, keyed by
+  it. The node's handshake legs (the core's `Legs`, keyed by
   the same numbers) are run at the peers' timers by `Node::core_tick` in
   `../decide.rs`, which `../../handlers/timeout.rs` calls from `run_legs` under
   `drive_peer_timers`: the resends due, and each leg past its deadline
@@ -92,7 +108,7 @@ drops its transports before the peers with their connected sockets;
   naming a link with no record, and for the link of each peer a test
   planted on a link the map lacks, at the pair the peer is at; and each
   named peer's bundle paths and whether its bundle found it capable.
-  `Node::resync`
+  `PeerTable::resync`
   calls it at the head of each msg1 and msg2 and before each read of the
   close rule, so a test that changes a bundle and then drives the node needs
   no call of its own. `recorded` gives the paths a peer's bundle holds as the
@@ -107,7 +123,7 @@ drops its transports before the peers with their connected sockets;
 - `RedialMap`, in `maps.rs`: a cache of the settlement core's pending
   redials, one per held identity at most, each naming the inbound link its
   leg runs on and the index its msg2 named, for the dataplane's lookup by
-  index and the tests. `Node::stepped` rebuilds it from the core after
+  index and the tests. `PeerTable` rebuilds it from the core after
   every step; nothing else writes it. The memory of the msg1 ephemerals
   that armed a redial is the core's restart gates'. The `redial-leg` clause
   holds each entry to an answer leg for that identity and index, an index
@@ -117,9 +133,23 @@ drops its transports before the peers with their connected sockets;
 ## Rules for this level
 
 - A field of `PeerTable` is private, and has a line in the census.
-- The index allocator is handed to nothing outside the owner but by the tests'
-  `raw_indices`.
-- A way past the writers is for tests only: it is named `raw` or `raw_*`, is
-  compiled under `cfg(test)`, and marks what it opens as planted.
-  `crates/fips/src/node/tests/survivors.rs` scans for one that is not.
+- The index allocator, the core and the link table are handed out to be written
+  to nothing but a test.
+- A new change of the core is a new method in `step.rs` that rebuilds the caches.
+  `../tests/scans.rs` finds a step of the core anywhere else, and a call of the
+  methods there that step it (`step`, `poll`, `reap_leg`, `hear`, `pathed`,
+  `released`) from a place that is not on its list.
+- Every other method that changes the table has a line in `../tests/writers.rs`
+  with the functions that call it, but for `get_mut`, `values_mut` and `iter_mut`,
+  which hand out a peer to change in place.
+  A function of `Node` that only passes such a change on, as `Node::remove_link`
+  does, is listed there too, with the functions that call it. The list stops at
+  those: who calls a function that does more is not on it. Both scans find a call
+  by the name `peers`, so that test also finds the whole table taken to write:
+  lent out, taken from the node by a pattern, or replaced.
+- A way past the writers is for tests only: it is named `raw` or `raw_*` and is
+  compiled under `cfg(test)`, for which
+  `crates/fips/src/node/tests/survivors.rs` scans. A map's own `raw` marks the map
+  planted, and the live audit then skips the node; the table's `raw_links`,
+  `raw_core`, `raw_parts` and `raw_indices` mark nothing themselves.
 - The unit tests are in `../tests/`.

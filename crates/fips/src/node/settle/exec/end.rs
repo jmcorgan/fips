@@ -20,9 +20,9 @@ impl Node {
     ///
     /// `unsent` is the pair of a dial given up before its msg1 went out, or of
     /// an answer whose msg2 could not be sent: its link is forgotten whether or
-    /// not the table still has it ([`LinkTable::forget`]), rather than closed.
+    /// not the table still has it ([`PeerTable::forget_link`]), rather than closed.
     ///
-    /// [`LinkTable::forget`]: crate::node::settle::LinkTable::forget
+    /// [`PeerTable::forget_link`]: crate::node::settle::PeerTable::forget_link
     pub(in crate::node) fn drop_handshake(
         &mut self,
         link: LinkId,
@@ -32,7 +32,7 @@ impl Node {
         let transport = entry.and_then(|entry| entry.conn_transport_id());
         self.remove_handshake(link);
         match unsent {
-            Some(pair) => self.links.forget(&mut self.core, &link, pair),
+            Some(pair) => self.peers.forget_link(&link, pair),
             None => {
                 self.remove_link(&link);
             }

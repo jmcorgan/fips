@@ -584,7 +584,8 @@ async fn probe_from_elsewhere(pair: &mut TwoPaths) -> (Seen, Seen, PathRef) {
 fn entry(pair: &TwoPaths, to: &PathRef) -> Option<LinkId> {
     pair.nodes[0]
         .node
-        .links
+        .peers
+        .links()
         .index()
         .get(&(to.transport, to.addr.clone()))
         .copied()
@@ -868,8 +869,8 @@ async fn a_release(peer_on_q: bool) {
         .expect("precondition: node 0 holds node 1");
     let q = pair.q.clone();
     let node = &mut pair.nodes[0].node;
-    node.links
-        .claim(&mut node.core, link, (q.transport, q.addr.clone()));
+    let (links, core) = node.peers.raw_parts();
+    links.claim(core, link, (q.transport, q.addr.clone()));
     if peer_on_q {
         pair.peer_on_q().await;
     }

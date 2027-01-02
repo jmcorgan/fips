@@ -818,7 +818,7 @@ impl Node {
             debug_assert!(false, "a dial's connect opened no link: {out:?}");
             return Err(NodeError::ConnectionNotFound(link_id));
         };
-        self.links.bind(&mut self.core, stamped(link), no);
+        self.peers.bind_link(stamped(link), no);
 
         // The dial's handshake entry, made at dial and keyed by the same
         // `link_id` as the (soon-to-be-built) connection. It carries no
@@ -1011,7 +1011,7 @@ impl Node {
         // dial's msg2 completes it or the leg is reaped. A dial an mDNS
         // advert directs at a node this node is not configured to dial
         // resends fewer times. A leg the link already held is given up.
-        let Some(no) = self.links.no(&link_id) else {
+        let Some(no) = self.peers.links().no(&link_id) else {
             self.free_lease(our_lease);
             self.remove_handshake(link_id);
             return Err(NodeError::ConnectionNotFound(link_id));
@@ -1051,7 +1051,12 @@ impl Node {
         transport_id: TransportId,
         remote_addr: &TransportAddr,
     ) {
-        let Some(leg) = self.links.no(&link_id).and_then(|no| self.legs().get(no)) else {
+        let Some(leg) = self
+            .peers
+            .links()
+            .no(&link_id)
+            .and_then(|no| self.legs().get(no))
+        else {
             return;
         };
         let wire_msg1 = leg.msg1().to_vec();
@@ -1941,9 +1946,7 @@ impl Node {
 
             if success {
                 // Mark link as Connected
-                if let Some(link) = self.links.get_mut(&pending.link_id) {
-                    link.set_connected();
-                }
+                self.peers.link_connected(&pending.link_id);
 
                 debug!(
                     peer = %self.peer_display_name(pending.peer_identity.node_addr()),
@@ -3583,7 +3586,7 @@ impl Node {
         if self.max_links() == 0 {
             usize::MAX
         } else {
-            self.max_links().saturating_sub(self.links.len())
+            self.max_links().saturating_sub(self.peers.links().len())
         }
     }
 
@@ -4203,7 +4206,7 @@ impl Node {
         // The core drops the peer's pending redial with it, so a later frame
         // under the redial's leg promotes nothing: its leg's link retires,
         // and the leg's handshake entry and link go here.
-        let pending = self.redials.of(&node_addr).map(|r| r.link);
+        let pending = self.peers.redials().of(&node_addr).map(|r| r.link);
         let silent = self.gates().silent(&node_addr);
         let out = self.decide(crate::proto::settle::input::Input::Admin { peer: node_addr });
         self.admin_removal(node_addr, held, silent, out, pending)
@@ -4239,7 +4242,7 @@ impl Node {
             let crate::proto::settle::output::Output::Retire { link, closes } = o else {
                 continue;
             };
-            let Some(id) = self.links.id(link) else {
+            let Some(id) = self.peers.links().id(link) else {
                 continue;
             };
             if Some(id) == pending {

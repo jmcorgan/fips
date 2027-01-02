@@ -289,14 +289,16 @@ async fn a_responder_restarting_a_peering_installs_the_peer_when_its_stored_msg2
     nodes[1].node.peers.raw().insert(a, old);
     nodes[1]
         .node
-        .links
+        .peers
+        .raw_links()
         .raw_index()
         .insert((tid, msg1.remote_addr.clone()), stale_link);
 
     nodes[1].node.handle_msg1(msg1.clone()).await;
     let fresh_link = nodes[1]
         .node
-        .links
+        .peers
+        .links()
         .index()
         .get(&(tid, msg1.remote_addr.clone()))
         .copied();

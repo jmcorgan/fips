@@ -43,7 +43,7 @@
 //! replayed msg1 promoted or the first of a dial over two paths, keeps the
 //! replacement at the msg1 and its floors (`handlers::handshake`).
 //!
-//! The settlement core (`Node.core`) decides the redial: it refuses one
+//! The settlement core (`PeerTable::core`) decides the redial: it refuses one
 //! under the identity's silent-session back-off, holds one back while
 //! another redial of the peer is pending and under 1 s old (an older one
 //! gives way), refuses one whose ephemeral armed a redial of the peer in the
@@ -189,11 +189,11 @@ impl Node {
             LinkDirection::Inbound,
             Duration::from_millis(self.config().node.base_rtt_ms),
         );
-        self.links.bind(&mut self.core, stamped(opened), no);
+        self.peers.bind_link(stamped(opened), no);
         // A pending redial older than the slot's floor gives way to this
         // one: the core abandons its leg at this answer. Its link is read
         // first, while the cache still names it.
-        let older = self.redials.of(&peer).map(|r| r.link);
+        let older = self.peers.redials().of(&peer).map(|r| r.link);
         let wire_msg2 = build_msg2(our_index, their_index, &wire.msg2_payload);
         // The answer's leg, the settlement core's, reaped at the handshake
         // deadline counted from the msg1's arrival.
@@ -209,14 +209,14 @@ impl Node {
             match o {
                 Output::Answer { .. } if !answered => answered = true,
                 Output::Free { lease } => self.free_lease(lease),
-                Output::Retire { link: l, closes } if Some(l) != self.links.no(&link) => {
+                Output::Retire { link: l, closes } if Some(l) != self.peers.links().no(&link) => {
                     retired.push((l, closes));
                 }
                 other => swap.push(other),
             }
         }
         for (l, closes) in retired {
-            if let Some(old) = self.links.id(l).filter(|id| Some(*id) == older) {
+            if let Some(old) = self.peers.links().id(l).filter(|id| Some(*id) == older) {
                 debug!(
                     peer = %self.peer_display_name(&peer),
                     link_id = %old,
@@ -275,7 +275,11 @@ impl Node {
             self.swap_redial(peer, link, swap, swapping, packet.timestamp_ms)
                 .await;
         } else if node_fault!(RedialSwapsUnproven)
-            && self.redials.of(&peer).is_some_and(|r| r.link == link)
+            && self
+                .peers
+                .redials()
+                .of(&peer)
+                .is_some_and(|r| r.link == link)
         {
             // The mutation lane's break: the peering replaced once the msg2
             // is sent, as if a frame from the msg1's address proved it.
@@ -379,7 +383,7 @@ impl Node {
         from: Pair,
         now_ms: u64,
     ) {
-        let Some(no) = self.links.no(&link) else {
+        let Some(no) = self.peers.links().no(&link) else {
             return;
         };
         let Some((identity, transport_id, remote_addr)) =
@@ -456,7 +460,7 @@ impl Node {
         let held = self
             .peers
             .get(&peer)
-            .and_then(|p| self.links.no(&p.link_id()));
+            .and_then(|p| self.peers.links().no(&p.link_id()));
         if let Some(held) = held
             && out
                 .iter()
@@ -465,7 +469,7 @@ impl Node {
             self.adopt_redial(peer, link, out).await;
             return;
         }
-        let leg = self.links.no(&link);
+        let leg = self.peers.links().no(&link);
         if leg.is_some()
             && !out.iter().any(|o| matches!(o, Output::Install(_)))
             && out

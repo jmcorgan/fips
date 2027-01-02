@@ -2209,7 +2209,12 @@ async fn a_held_rekey_msg2_is_resent_only_on_the_peers_established_link() {
     msg1.remote_addr = third[0].addr.clone();
     let link = nodes[1].node.get_peer(&node0_addr).unwrap().link_id();
     let key = (nodes[1].transport_id, third[0].addr.clone());
-    nodes[1].node.links.raw_index().insert(key, link);
+    nodes[1]
+        .node
+        .peers
+        .raw_links()
+        .raw_index()
+        .insert(key, link);
     nodes[1].node.handle_msg1(msg1).await;
 
     assert!(
@@ -2806,7 +2811,12 @@ async fn a_rekey_msg2_answers_on_the_peers_established_link_when_the_msg1_source
     msg1.remote_addr = third[0].addr.clone();
     let link = nodes[1].node.get_peer(&node0_addr).unwrap().link_id();
     let key = (nodes[1].transport_id, third[0].addr.clone());
-    nodes[1].node.links.raw_index().insert(key, link);
+    nodes[1]
+        .node
+        .peers
+        .raw_links()
+        .raw_index()
+        .insert(key, link);
     nodes[1].node.handle_msg1(msg1).await;
 
     assert!(
@@ -2890,7 +2900,12 @@ async fn a_rekey_answered_on_the_established_link_registers_its_index() {
     msg1.transport_id = other_transport;
     let link = nodes[1].node.get_peer(&node0_addr).unwrap().link_id();
     let key = (other_transport, nodes[0].addr.clone());
-    nodes[1].node.links.raw_index().insert(key, link);
+    nodes[1]
+        .node
+        .peers
+        .raw_links()
+        .raw_index()
+        .insert(key, link);
     nodes[1].node.handle_msg1(msg1).await;
     let pending_idx = nodes[1]
         .node

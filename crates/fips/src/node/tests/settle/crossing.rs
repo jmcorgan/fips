@@ -200,7 +200,8 @@ async fn smaller_on_its_dialed_link(on: bool, zero_smaller: bool) {
             .expect("precondition: the peer has a current address");
         let link = nodes[s]
             .node
-            .links
+            .peers
+            .links()
             .get(&p.link_id())
             .map(|k| (k.direction(), k.transport_id(), k.remote_addr().clone()));
         let want = Some((LinkDirection::Outbound, tid, at.clone()));
@@ -209,7 +210,7 @@ async fn smaller_on_its_dialed_link(on: bool, zero_smaller: bool) {
                 "the smaller node's link record is {link:?}, expected {want:?}"
             ));
         }
-        let mapped = nodes[s].node.links.index().get(&(tid, at)).copied();
+        let mapped = nodes[s].node.peers.links().index().get(&(tid, at)).copied();
         if mapped != Some(p.link_id()) {
             bad.push(format!(
                 "addr_to_link at the peer's pair is {mapped:?}, the peer's link {:?}",
@@ -375,8 +376,13 @@ async fn rewritten_then_redial(on: bool, zero_smaller: bool) {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    nodes[s].node.links.raw().insert(link_id, link);
-    nodes[s].node.links.raw_index().insert((tid, at), link_id);
+    nodes[s].node.peers.raw_links().raw().insert(link_id, link);
+    nodes[s]
+        .node
+        .peers
+        .raw_links()
+        .raw_index()
+        .insert((tid, at), link_id);
     let redial = redial_after_drop(&mut nodes, s, l).await;
     cleanup_nodes(&mut nodes).await;
     assert!(redial.is_ok(), "defect: {redial:?}");
@@ -826,10 +832,11 @@ async fn own_dial_holds(on: bool, dialer_larger: bool, second: Second) {
         .map(|p| p.link_id())
         .expect("precondition: the dialer holds the responder");
     let record = node
-        .links
+        .peers
+        .links()
         .get(&held)
         .map(|k| (k.direction(), k.transport_id(), k.remote_addr().clone()));
-    let left = node.links.contains_key(&first);
+    let left = node.peers.links().contains_key(&first);
     cleanup_nodes(&mut late.nodes).await;
     assert_ne!(
         held, first,
@@ -1875,11 +1882,11 @@ async fn a_larger_dialers_dial_on_the_aged_link_after_the_smaller_nodes_rekey_in
 /// still at the same pair.
 async fn two_dials(nodes: &mut [TestNode]) -> LinkId {
     initiate_handshake(nodes, 0, 1).await;
-    let first: Vec<LinkId> = nodes[0].node.links.keys().copied().collect();
+    let first: Vec<LinkId> = nodes[0].node.peers.links().keys().copied().collect();
     assert_eq!(first.len(), 1, "precondition: the first dial has one link");
     initiate_handshake(nodes, 0, 1).await;
     assert_eq!(
-        nodes[0].node.links.len(),
+        nodes[0].node.peers.links().len(),
         2,
         "precondition: two dials in flight at one pair"
     );
@@ -1895,7 +1902,7 @@ async fn two_dials(nodes: &mut [TestNode]) -> LinkId {
 async fn reap(nodes: &mut [TestNode], first: LinkId) {
     nodes[0].node.cleanup_stale_connection(first, 0).await;
     assert!(
-        !nodes[0].node.links.contains_key(&first),
+        !nodes[0].node.peers.links().contains_key(&first),
         "precondition: the first dial is reaped"
     );
 }
@@ -2041,11 +2048,12 @@ async fn adopted_address(on: bool) {
         .expect("precondition: the move keeps the peer");
     let held = peer.link_id();
     let record = node
-        .links
+        .peers
+        .links()
         .get(&held)
         .map(|k| (k.direction(), k.transport_id(), k.remote_addr().clone()));
     let at = (peer.transport_id(), peer.current_addr().cloned());
-    let named = |addr: &TransportAddr| node.links.index().get(&(t1, addr.clone())).copied();
+    let named = |addr: &TransportAddr| node.peers.links().index().get(&(t1, addr.clone())).copied();
     let index = (named(&dialed), named(&answered), named(&home));
     cleanup_nodes(&mut nodes).await;
     assert_ne!(
@@ -2279,12 +2287,12 @@ async fn connect_window(on: bool) {
     let direction = |tn: &TestNode, peer: &NodeAddr| {
         tn.node
             .get_peer(peer)
-            .and_then(|p| tn.node.links.get(&p.link_id()))
+            .and_then(|p| tn.node.peers.links().get(&p.link_id()))
             .map(|k| k.direction())
     };
     let directions = (direction(&nodes[s], &l_addr), direction(&nodes[l], &s_addr));
     let swapped = nodes[l].node.get_peer(&s_addr).map(|p| p.link_id()) != held_l
-        && nodes[l].node.redials.of(&s_addr).is_none();
+        && nodes[l].node.peers.redials().of(&s_addr).is_none();
     for _ in 0..100 {
         if pool(&nodes[s]).0 == 0 {
             break;
@@ -2409,7 +2417,7 @@ async fn a_crossing_retires_a_link_at_a_pair_another_links_second_path_holds_wit
         .get_peer(&b)
         .map(|p| p.link_id())
         .expect("precondition: the move keeps the peer");
-    let retired = !node.links.contains_key(&left);
+    let retired = !node.peers.links().contains_key(&left);
     let at_home = node.get_peer(&b).map(|p| p.path_match(t1, &home));
     let closed = closes(&nodes[0], t1);
     cleanup_nodes(&mut nodes).await;
@@ -2500,7 +2508,12 @@ async fn roamed_through(on: bool) {
         .map(|p| p.link_id())
         .expect("precondition: the larger node holds the smaller");
     assert_eq!(
-        nodes[l].node.links.get(&link).map(|k| k.direction()),
+        nodes[l]
+            .node
+            .peers
+            .links()
+            .get(&link)
+            .map(|k| k.direction()),
         Some(LinkDirection::Inbound),
         "precondition: the larger node holds the smaller on the link the smaller dialed"
     );
@@ -2758,11 +2771,12 @@ async fn flying_dial(on: bool) {
         .packet_rx
         .try_recv()
         .expect("precondition: the first dial's msg1 is queued at node 1");
-    let before: Vec<LinkId> = nodes[0].node.links.keys().copied().collect();
+    let before: Vec<LinkId> = nodes[0].node.peers.links().keys().copied().collect();
     initiate_handshake(&mut nodes, 0, 1).await;
     let second = nodes[0]
         .node
-        .links
+        .peers
+        .links()
         .keys()
         .copied()
         .find(|id| !before.contains(id))
@@ -2783,8 +2797,12 @@ async fn flying_dial(on: bool) {
     nodes[0].node.handle_msg2(msg2).await;
     let node = &nodes[0].node;
     let moved = node.get_peer(&b).map(|p| p.link_id());
-    let retired = !node.links.contains_key(&left);
-    let flying = node.links.get(&second).map(|k| k.remote_addr().clone());
+    let retired = !node.peers.links().contains_key(&left);
+    let flying = node
+        .peers
+        .links()
+        .get(&second)
+        .map(|k| k.remote_addr().clone());
     let closed = closes(&nodes[0], t1);
     cleanup_nodes(&mut nodes).await;
     assert!(

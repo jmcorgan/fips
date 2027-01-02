@@ -487,7 +487,7 @@ async fn test_tcp_oriented_connect_failure_tears_down_link() {
 
     // One pending connect + the in-flight dial's link.
     assert_eq!(nodes[0].node.peering.pending_connects.len(), 1);
-    assert_eq!(nodes[0].node.links.len(), 1);
+    assert_eq!(nodes[0].node.peers.links().len(), 1);
 
     for _ in 0..100 {
         nodes[0].node.poll_pending_connects().await;
@@ -503,7 +503,7 @@ async fn test_tcp_oriented_connect_failure_tears_down_link() {
     );
     // Failure path removes the link and never reaches start_handshake.
     assert!(
-        nodes[0].node.links.is_empty(),
+        nodes[0].node.peers.links().is_empty(),
         "connect-failure path should have torn down the link"
     );
     assert!(
@@ -1421,7 +1421,7 @@ async fn a_redial_over_tcp_refused_by_the_acl_closes_its_connection_at_once() {
     let refused_at = std::time::Instant::now();
     b.node.handle_msg1(packet).await;
     let r = b.node.stats().handshake.snapshot();
-    let armed = b.node.redials.of(&a).is_some();
+    let armed = b.node.peers.redials().of(&a).is_some();
     let still = b.node.get_peer(&a).map(|p| p.link_id());
     let after = pooled(&b, &from).0;
     let end = ended(&mut stream, refused_at, Duration::from_secs(1)).await;
@@ -1528,13 +1528,13 @@ async fn a_second_redial_over_tcp_on_a_pending_redials_connection_keeps_the_conn
     let (mut stream, packet) = raw_msg1(&mut b, &initiator.node, epoch).await;
     let from = packet.remote_addr.clone();
     b.node.handle_msg1(packet).await;
-    let first = b.node.redials.of(&a);
+    let first = b.node.peers.redials().of(&a);
     let first_msg2 = msg2_on(&mut stream).await;
 
     crate::time::advance(Duration::from_millis(2_600));
     let packet = msg1_on(&mut stream, &mut b, &initiator.node, epoch, 0x5EC0).await;
     b.node.handle_msg1(packet).await;
-    let second = b.node.redials.of(&a);
+    let second = b.node.peers.redials().of(&a);
     let r = b.node.stats().handshake.snapshot();
     let after = pooled(&b, &from).0;
     let second_msg2 = msg2_on(&mut stream).await;

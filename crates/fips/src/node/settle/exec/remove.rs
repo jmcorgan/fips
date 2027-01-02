@@ -381,7 +381,7 @@ impl Node {
         else {
             return;
         };
-        let prior = self.core.take_refused(node_addr);
+        let prior = self.peers.take_refused(node_addr);
         debug!(
             peer = %self.peer_display_name(node_addr),
             startup_epoch = %OrNone(epoch.map(hex::encode)),

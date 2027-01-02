@@ -342,7 +342,8 @@ async fn check_move(crossed: Crossed) {
         );
         nodes[s]
             .node
-            .links
+            .peers
+            .links()
             .get(&peer.link_id())
             .map(|k| (k.transport_id(), k.remote_addr().clone()))
     };
@@ -668,7 +669,8 @@ async fn a_crossed_dial_won_on_the_tie_break_keeps_the_pin_when_the_peers_leg_is
     hand(&mut nodes[s].node, msg1.clone()).await;
     let leg = *nodes[s]
         .node
-        .links
+        .peers
+        .links()
         .index()
         .get(&(t1, l1.clone()))
         .expect("precondition: s keeps a leg for l's msg1");
@@ -692,7 +694,8 @@ async fn a_crossed_dial_won_on_the_tie_break_keeps_the_pin_when_the_peers_leg_is
         .expect("precondition: s's dial starts");
     let dial = *nodes[s]
         .node
-        .links
+        .peers
+        .links()
         .index()
         .get(&(t1, dialled.clone()))
         .expect("precondition: s's dial has a link");
@@ -726,7 +729,7 @@ async fn a_crossed_dial_won_on_the_tie_break_keeps_the_pin_when_the_peers_leg_is
         .expect("precondition: s promoted the leg on l's resent msg1");
     assert_eq!(held.link_id(), leg, "precondition: s holds l on the leg");
     assert_eq!(
-        nodes[s].node.links.get(&leg).map(|x| x.direction()),
+        nodes[s].node.peers.links().get(&leg).map(|x| x.direction()),
         Some(LinkDirection::Inbound),
         "precondition: the leg's link is the one l's dial made"
     );

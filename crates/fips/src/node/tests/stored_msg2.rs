@@ -620,7 +620,7 @@ async fn after_our_initiator_cutover_an_off_path_msg1_arms_only_a_redial_and_an_
             "B's peering must keep its post-cutover index"
         );
     }
-    let redial = nodes[b].node.redials.of(&a_addr);
+    let redial = nodes[b].node.peers.redials().of(&a_addr);
     assert!(
         nodes[b].node.connection_count() == 1
             && redial.is_some_and(|r| nodes[b].node.handshakes.get(&r.link).is_some()),
@@ -1068,7 +1068,7 @@ async fn an_off_link_msg1_from_a_peer_silent_for_16_s_12_s_after_our_cutover_on_
                 }
                 _ => found.push(format!("{label}: B's peering changed")),
             }
-            if c.nodes[b].node.redials.of(&c.a_addr).is_none() {
+            if c.nodes[b].node.peers.redials().of(&c.a_addr).is_none() {
                 found.push(format!("{label}: the off-link msg1 armed no redial"));
             }
             if c.nodes[b].node.connection_count() != 1 {

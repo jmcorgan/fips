@@ -368,7 +368,8 @@ fn feeds() -> [Feed; 5] {
 /// left behind.
 fn orphans(node: &Node) -> Vec<LinkId> {
     let mut ids: Vec<LinkId> = node
-        .links
+        .peers
+        .links()
         .keys()
         .filter(|id| !node.peers.values().any(|p| p.link_id() == **id))
         .copied()
@@ -401,7 +402,7 @@ fn read(
         Row::Link => {
             let own = held.map(|p| {
                 let id = p.link_id();
-                let link = node.links.get(&id).map(|l| {
+                let link = node.peers.links().get(&id).map(|l| {
                     (
                         l.transport_id().as_u32(),
                         l.remote_addr().to_string(),
@@ -416,7 +417,8 @@ fn read(
         Row::Index => {
             let ids = covered(node, held);
             let mut entries: Vec<String> = node
-                .links
+                .peers
+                .links()
                 .index()
                 .iter()
                 .filter(|(_, id)| ids.contains(id))
@@ -803,16 +805,13 @@ pub(super) fn dial_aside(node: &mut Node, peer: &NodeAddr) {
         node.forget_leg(held);
     }
     let id = node.allocate_link_id();
-    node.links.open(
-        &mut node.core,
-        Link::connectionless(
-            id,
-            spare.transport,
-            TransportAddr::from_string("spare:3"),
-            LinkDirection::Outbound,
-            Duration::from_millis(100),
-        ),
-    );
+    node.peers.open_link(Link::connectionless(
+        id,
+        spare.transport,
+        TransportAddr::from_string("spare:3"),
+        LinkDirection::Outbound,
+        Duration::from_millis(100),
+    ));
     node.plant_dial_at(planted_dial(&spare), id, None);
 }
 
@@ -883,8 +882,8 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         Row::Link => {}
         Row::Index => {
             if let Some(id) = node.get_peer(peer).map(ActivePeer::link_id) {
-                node.links
-                    .claim(&mut node.core, id, (spare.transport, spare.addr.clone()));
+                let (links, core) = node.peers.raw_parts();
+                links.claim(core, id, (spare.transport, spare.addr.clone()));
             }
         }
         // Acked, so the link's record holds the pair the Index row claimed
@@ -1035,7 +1034,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
             if let Some(id) = node.get_peer(peer).map(ActivePeer::link_id) {
                 let pair = crate::proto::settle::join::pair(&to);
                 node.release_path(peer, id, to, Default::default(), false, false);
-                if let Some(link) = node.links.no(&id) {
+                if let Some(link) = node.peers.links().no(&id) {
                     node.feed(&crate::proto::settle::input::Input::Released {
                         link,
                         pair,
@@ -1187,16 +1186,13 @@ fn dirty_socket(_node: &mut Node, _peer: &NodeAddr) {}
 /// reports at its next entry.
 fn orphan_link(node: &mut Node, spare: PathRef) {
     let id = node.allocate_link_id();
-    node.links.open(
-        &mut node.core,
-        crate::transport::Link::new(
-            id,
-            spare.transport,
-            spare.addr,
-            LinkDirection::Outbound,
-            Duration::from_millis(50),
-        ),
-    );
+    node.peers.open_link(crate::transport::Link::new(
+        id,
+        spare.transport,
+        spare.addr,
+        LinkDirection::Outbound,
+        Duration::from_millis(50),
+    ));
 }
 
 /// A framed link-setup msg1 of no real handshake, for the setup and replay
@@ -1468,7 +1464,7 @@ async fn dirtying_leaves_every_row_different(on: bool) {
         }
     }
     #[cfg(debug_assertions)]
-    let audited = nodes[0].node.links.audits();
+    let audited = nodes[0].node.peers.links().audits();
     let carried = [
         heartbeat_reaches(&mut nodes, 0, 1).await,
         heartbeat_reaches(&mut nodes, 1, 0).await,
@@ -1476,7 +1472,7 @@ async fn dirtying_leaves_every_row_different(on: bool) {
     // The writers `dirty` uses leave the node audited: its live audit runs
     // again on the heartbeats, and finds nothing.
     #[cfg(debug_assertions)]
-    let audits = (audited, nodes[0].node.links.audits());
+    let audits = (audited, nodes[0].node.peers.links().audits());
     cleanup_nodes(&mut nodes).await;
     #[cfg(debug_assertions)]
     assert!(

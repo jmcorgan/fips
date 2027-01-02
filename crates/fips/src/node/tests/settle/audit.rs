@@ -373,7 +373,8 @@ fn right_link(nodes: &[TestNode], i: usize, breaches: &mut Vec<Breach>) {
             continue;
         };
         let record = node
-            .links
+            .peers
+            .links()
             .get(&peer.link_id())
             .map(|k| (k.direction(), k.transport_id(), k.remote_addr().clone()));
         let pair = (peer.transport_id(), peer.current_addr().cloned());
@@ -421,9 +422,10 @@ fn maps_agree(nodes: &[TestNode], i: usize, breaches: &mut Vec<Breach>) {
             what: "a handshake leg whose link is not in the link map, by the core's number",
         });
     }
-    for ((tid, remote), link) in node.links.index().iter() {
+    for ((tid, remote), link) in node.peers.links().index().iter() {
         let setup = node
-            .links
+            .peers
+            .links()
             .get(link)
             .is_some_and(|k| k.transport_id() == *tid && k.remote_addr() == remote);
         let path = node.peers.values().any(|p| {
@@ -439,17 +441,23 @@ fn maps_agree(nodes: &[TestNode], i: usize, breaches: &mut Vec<Breach>) {
             });
         }
     }
-    for (link, k) in node.links.iter() {
+    for (link, k) in node.peers.links().iter() {
         let key = (k.transport_id(), k.remote_addr().clone());
         let released = node
-            .links
+            .peers
+            .links()
             .no(link)
-            .and_then(|no| node.core.links().get(no))
+            .and_then(|no| node.peers.core().links().get(no))
             .is_some_and(|r| r.released);
-        let named = node.links.index().get(&key);
+        let named = node.peers.links().index().get(&key);
         let shadowed = named.is_some_and(|leg| {
             node.peers.iter().any(|(peer, p)| {
-                p.link_id() == *link && node.redials.of(peer).is_some_and(|r| r.link == *leg)
+                p.link_id() == *link
+                    && node
+                        .peers
+                        .redials()
+                        .of(peer)
+                        .is_some_and(|r| r.link == *leg)
             })
         });
         if named != Some(link) && !released && !shadowed {
@@ -473,7 +481,8 @@ async fn connections_in_use(nodes: &[TestNode], i: usize, breaches: &mut Vec<Bre
         let s = tcp.stats().snapshot();
         let open = (s.pool_inbound, s.pool_outbound);
         let mut addrs: HashSet<TransportAddr> = node
-            .links
+            .peers
+            .links()
             .iter()
             .filter(|(id, k)| k.transport_id() == *tid && !held.contains(id))
             .map(|(_, k)| k.remote_addr().clone())
@@ -651,7 +660,7 @@ async fn stale_flagged(on: bool) {
     let stale = nodes[0].node.allocate_link_id();
     let remote = nodes[1].addr.clone();
     let tid = nodes[0].transport_id;
-    nodes[0].node.links.raw().insert(
+    nodes[0].node.peers.raw_links().raw().insert(
         stale,
         Link::connectionless(
             stale,
@@ -699,13 +708,13 @@ async fn shadow_flagged(on: bool) {
         .map(|p| p.link_id())
         .expect("precondition: node 0 holds node 1");
     assert!(
-        nodes[0].node.redials.of(&peer).is_none(),
+        nodes[0].node.peers.redials().of(&peer).is_none(),
         "precondition: node 0 has no pending redial of node 1"
     );
     let newer = nodes[0].node.allocate_link_id();
     let remote = nodes[1].addr.clone();
     let tid = nodes[0].transport_id;
-    nodes[0].node.links.raw().insert(
+    nodes[0].node.peers.raw_links().raw().insert(
         newer,
         Link::connectionless(
             newer,
@@ -715,7 +724,11 @@ async fn shadow_flagged(on: bool) {
             Duration::from_millis(100),
         ),
     );
-    nodes[0].node.links.plant_entry((tid, remote), newer);
+    nodes[0]
+        .node
+        .peers
+        .raw_links()
+        .plant_entry((tid, remote), newer);
     let breaches = audit(&mut nodes).await;
     assert!(
         breaches.iter().any(|b| matches!(

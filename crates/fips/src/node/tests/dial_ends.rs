@@ -55,7 +55,7 @@ fn counted(node: &Node, peer: &NodeAddr) -> Option<u32> {
 /// and the legs in the settlement core.
 fn held(node: &Node) -> [usize; 4] {
     [
-        node.links.len(),
+        node.peers.links().len(),
         node.handshakes.len(),
         node.peering.pending_connects.len(),
         node.legs().iter().count(),
@@ -353,7 +353,7 @@ async fn a_read_msg1_and_every_dial_draw_a_link_id() {
     loopback(&nodes[1], tid).set_accepts(true);
     nodes[1].node.handle_msg1(msg1(&unreadable)).await;
     assert_eq!(
-        (drawn(&nodes[1]) - before, nodes[1].node.links.len()),
+        (drawn(&nodes[1]) - before, nodes[1].node.peers.links().len()),
         (1, 0),
         "defect: the link ids a msg1 that was read drew, and the links it left"
     );

@@ -107,7 +107,7 @@ async fn an_open_discovery_udp_host_name_that_resolves_to_a_routable_address_is_
             m.conn_expected_identity()
                 .is_some_and(|id| id.node_addr() == peer_id.node_addr())
         })
-        .filter_map(|(link, _)| node.links.get(link))
+        .filter_map(|(link, _)| node.peers.links().get(link))
         .map(|link| link.remote_addr().to_string())
         .collect();
     assert_eq!(

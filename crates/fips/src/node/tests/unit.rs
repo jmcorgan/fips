@@ -368,14 +368,14 @@ fn remove_link_clears_a_reverse_lookup_entry_keyed_on_a_second_address_form() {
 
     // The cross-connection arms key the surviving link on the *packet's*
     // source address, which need not be the form the link itself carries.
-    node.links.raw_index().insert(
+    node.peers.raw_links().raw_index().insert(
         (transport_id, TransportAddr::from_string("node-b:2121")),
         link_id,
     );
 
     // An entry another link has claimed is not this link's to remove.
     let other_link_id = node.allocate_link_id();
-    node.links.raw_index().insert(
+    node.peers.raw_links().raw_index().insert(
         (transport_id, TransportAddr::from_string("10.128.2.5:2121")),
         other_link_id,
     );
@@ -848,16 +848,13 @@ fn test_node_pending_outbound_tracking() {
     let index = node.peers.raw_indices().allocate().unwrap();
 
     // Track in pending_outbound: the dial's leg, on its link
-    node.links.open(
-        &mut node.core,
-        Link::connectionless(
-            link_id,
-            transport_id,
-            TransportAddr::from_string("127.0.0.1:5000"),
-            LinkDirection::Outbound,
-            Duration::from_millis(100),
-        ),
-    );
+    node.peers.open_link(Link::connectionless(
+        link_id,
+        transport_id,
+        TransportAddr::from_string("127.0.0.1:5000"),
+        LinkDirection::Outbound,
+        Duration::from_millis(100),
+    ));
     node.plant_dial_at((transport_id, index.as_u32()), link_id, None);
 
     // Verify we can look it up
@@ -996,8 +993,12 @@ fn test_promote_cleans_up_pending_outbound_to_same_peer() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(pending_link_id, pending_link);
-    node.links
+    node.peers
+        .raw_links()
+        .raw()
+        .insert(pending_link_id, pending_link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, pending_addr.clone()), pending_link_id);
     node.plant_dial_at(
@@ -1788,7 +1789,7 @@ async fn held_peer_with_new_address(last_seen_ms: u64) -> HeldPeerUpdate {
     let mut active_peer = ActivePeer::new(peer_identity, link_id, last_seen_ms);
     active_peer.set_current_addr(transport_id, current_addr.clone());
     node.peers.raw().insert(peer_node_addr, active_peer);
-    node.links.raw().insert(
+    node.peers.raw_links().raw().insert(
         link_id,
         Link::connectionless(
             link_id,
@@ -3738,14 +3739,16 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
 
     // Both source tuples are established links, so the msg1s below are in
     // the exempted class. The link ids are deliberately absent from
-    // `node.links` for now, so the duplicate-msg1 branch is skipped.
+    // the link table for now, so the duplicate-msg1 branch is skipped.
     let hand_addr = TransportAddr::from_string("198.51.100.7:2121");
     let hand_link_id = node.allocate_link_id();
     let wire_link_id = node.allocate_link_id();
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, hand_addr.clone()), hand_link_id);
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, wire_addr.clone()), wire_link_id);
 
@@ -3786,7 +3789,7 @@ async fn msg1_reject_arms_do_not_release_another_handshakes_slot() {
     );
 
     // Arm 3: duplicate msg1 on a pending inbound link with no stored msg2.
-    node.links.raw().insert(
+    node.peers.raw_links().raw().insert(
         hand_link_id,
         Link::connectionless(
             hand_link_id,
@@ -4014,11 +4017,12 @@ async fn established_link_msg1_admitted_when_stranger_bucket_drained() {
         let sender_addr = TransportAddr::from_string(&socket.local_addr().unwrap().to_string());
 
         // Mark the source as an established link. The link id is
-        // deliberately absent from `node.links`, so the duplicate-msg1
+        // deliberately absent from the link table, so the duplicate-msg1
         // branch is skipped and the msg1 is processed as a fresh
         // connection that answers with msg2.
         let link_id = node.allocate_link_id();
-        node.links
+        node.peers
+            .raw_links()
             .raw_index()
             .insert((transport_id, sender_addr), link_id);
 
@@ -5439,16 +5443,13 @@ async fn test_machine_carries_link_direction_and_address_on_dial_and_inbound() {
         link_id,
         Handshake::new_outbound(peer_identity, LegStamp::at(1000)),
     );
-    node.links.open(
-        &mut node.core,
-        Link::connectionless(
-            link_id,
-            transport_id,
-            remote_addr.clone(),
-            LinkDirection::Outbound,
-            Duration::from_millis(100),
-        ),
-    );
+    node.peers.open_link(Link::connectionless(
+        link_id,
+        transport_id,
+        remote_addr.clone(),
+        LinkDirection::Outbound,
+        Duration::from_millis(100),
+    ));
     node.prepare_outbound_msg1(link_id, transport_id, &remote_addr, peer_identity)
         .unwrap();
 
@@ -5494,7 +5495,11 @@ async fn test_machine_carries_link_direction_and_address_on_dial_and_inbound() {
         .get_peer(initiator.identity().node_addr())
         .expect("an accepted msg1 is promoted");
     assert_eq!(
-        responder.links.get(&peer.link_id()).map(|l| l.direction()),
+        responder
+            .peers
+            .links()
+            .get(&peer.link_id())
+            .map(|l| l.direction()),
         Some(LinkDirection::Inbound),
         "an accepted msg1 is inbound"
     );

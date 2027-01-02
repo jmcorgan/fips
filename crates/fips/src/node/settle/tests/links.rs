@@ -91,20 +91,23 @@ fn a_link_turning_capable_marks_the_nodes_record_capable() {
     let mut node = crate::node::tests::make_node();
     let remote = Identity::generate();
     let (one, two) = (LinkId::new(1), LinkId::new(2));
-    node.links.open(&mut node.core, link(1, "127.0.0.1:1"));
-    node.links.open(&mut node.core, link(2, "127.0.0.1:2"));
+    node.peers.open_link(link(1, "127.0.0.1:1"));
+    node.peers.open_link(link(2, "127.0.0.1:2"));
     let peer = keyed_peer(&node, &remote, one, 0);
     let addr = *peer.node_addr();
     node.peers.install(addr, peer);
-    node.links.hold(&mut node.core, &one, addr);
+    let (links, core) = node.peers.raw_parts();
+    links.hold(core, &one, addr);
     let no = node
-        .links
+        .peers
+        .links()
         .no(&one)
         .expect("precondition: the link has a number");
     let capable = |node: &crate::node::Node, id: &LinkId| {
-        node.links
+        node.peers
+            .links()
             .no(id)
-            .and_then(|no| node.core.links().get(no))
+            .and_then(|no| node.peers.core().links().get(no))
             .is_some_and(|r| r.capable)
     };
     assert!(
@@ -174,8 +177,8 @@ fn forgetting_a_dial_leaves_the_held_links_entry() {
 fn a_flagged_peer_is_the_only_one_links_mirror_skips() {
     let mut node = crate::node::tests::make_node();
     let (one, two) = (LinkId::new(1), LinkId::new(2));
-    node.links.open(&mut node.core, link(1, "10.0.0.1:2121"));
-    node.links.open(&mut node.core, link(2, "10.0.0.2:2121"));
+    node.peers.open_link(link(1, "10.0.0.1:2121"));
+    node.peers.open_link(link(2, "10.0.0.2:2121"));
     let (flagged, mut first) = peer(one);
     let (wrong, second) = peer(two);
     first.rebind_transport(
@@ -189,8 +192,8 @@ fn a_flagged_peer_is_the_only_one_links_mirror_skips() {
     );
     node.peers.install(flagged, first);
     node.peers.install(wrong, second);
-    node.links
-        .plant_path(&mut node.core, &two, &key("10.0.0.2:2121"), Proven::Live);
+    let (links, core) = node.peers.raw_parts();
+    links.plant_path(core, &two, &key("10.0.0.2:2121"), Proven::Live);
 
     let found = audit::links_mirror(&node);
     assert_eq!(
@@ -209,8 +212,8 @@ fn a_flagged_peer_is_the_only_one_links_mirror_skips() {
     // reads that peer, ahead of `links-mirror`.
     #[cfg(debug_assertions)]
     {
-        node.links
-            .unclaim(&mut node.core, one, &key("10.0.0.1:2121"));
+        let (links, core) = node.peers.raw_parts();
+        links.unclaim(core, one, &key("10.0.0.1:2121"));
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             audit::live(&node, "test");
         }));
@@ -297,9 +300,10 @@ fn record_and_bundle(node: &Node, peer: &NodeAddr) -> (Paths, Paths) {
         paths
     };
     let rec = node
-        .links
+        .peers
+        .links()
         .no(&p.link_id())
-        .and_then(|no| node.core.links().get(no))
+        .and_then(|no| node.peers.core().links().get(no))
         .map(|r| r.paths.clone())
         .unwrap_or_default();
     (order(rec), order(recorded(p)))
@@ -311,8 +315,9 @@ fn held_node(remote: &Identity) -> (Node, NodeAddr) {
     let mut node = crate::node::tests::make_node();
     let peer = keyed_peer(&node, remote, LinkId::new(1), 0);
     let addr = *peer.identity().node_addr();
-    node.links.open(&mut node.core, link(1, "127.0.0.1:1"));
-    node.links.hold(&mut node.core, &LinkId::new(1), addr);
+    node.peers.open_link(link(1, "127.0.0.1:1"));
+    let (links, core) = node.peers.raw_parts();
+    links.hold(core, &LinkId::new(1), addr);
     node.peers.install(addr, peer);
     (node, addr)
 }
@@ -460,16 +465,26 @@ async fn a_path_acked_past_the_feed_is_in_its_links_record_after_a_drain() {
 async fn a_planted_link_and_a_planted_index_entry_are_in_the_records_after_a_resync() {
     let mut node = crate::node::tests::make_node();
     let (planted, other, missing) = (LinkId::new(1), LinkId::new(2), LinkId::new(3));
-    node.links.raw().insert(planted, link(1, "10.0.0.1:2121"));
-    node.links.open(&mut node.core, link(2, "10.0.0.2:2121"));
-    node.links.raw_index().insert(key("10.0.0.3:2121"), other);
-    node.links.raw_index().insert(key("10.0.0.4:2121"), missing);
+    node.peers
+        .raw_links()
+        .raw()
+        .insert(planted, link(1, "10.0.0.1:2121"));
+    node.peers.open_link(link(2, "10.0.0.2:2121"));
+    node.peers
+        .raw_links()
+        .raw_index()
+        .insert(key("10.0.0.3:2121"), other);
+    node.peers
+        .raw_links()
+        .raw_index()
+        .insert(key("10.0.0.4:2121"), missing);
     node.close_unused(LinkId::new(99)).await;
 
     let rec = node
-        .links
+        .peers
+        .links()
         .no(&planted)
-        .and_then(|no| node.core.links().get(no))
+        .and_then(|no| node.peers.core().links().get(no))
         .expect("defect: the planted link has no record");
     assert_eq!(
         (rec.setup.clone(), rec.holder),
@@ -480,21 +495,22 @@ async fn a_planted_link_and_a_planted_index_entry_are_in_the_records_after_a_res
         node.in_use(TransportId::new(1), &at("10.0.0.1:2121").addr, other),
         "defect: the planted link does not use its setup pair"
     );
-    let no = node.links.no(&other);
+    let no = node.peers.links().no(&other);
     let paths = no
-        .and_then(|no| node.core.links().get(no))
+        .and_then(|no| node.peers.core().links().get(no))
         .map(|r| r.paths.clone())
         .unwrap_or_default();
-    let named: Vec<_> = node.core.links().at(&at("10.0.0.3:2121")).collect();
+    let named: Vec<_> = node.peers.core().links().at(&at("10.0.0.3:2121")).collect();
     assert_eq!(
         (named, paths.is_empty()),
         (no.into_iter().collect(), true),
         "defect: the entry is not named by its link's records alone: {paths:?}"
     );
     let opened = node
-        .links
+        .peers
+        .links()
         .no(&missing)
-        .and_then(|no| node.core.links().get(no))
+        .and_then(|no| node.peers.core().links().get(no))
         .map(|r| (r.setup.clone(), r.holder));
     assert_eq!(
         opened,
@@ -520,7 +536,10 @@ async fn a_planted_peers_link_and_an_entrys_link_put_in_the_map_after_are_in_the
     peer.set_current_addr(t1, at1.clone());
     node.peers.raw().insert(addr, peer);
     let orphan = LinkId::new(2);
-    node.links.raw_index().insert(key("10.0.0.2:2121"), orphan);
+    node.peers
+        .raw_links()
+        .raw_index()
+        .insert(key("10.0.0.2:2121"), orphan);
     node.resync();
 
     let place = node.placement(&(t1, at1));
@@ -528,7 +547,10 @@ async fn a_planted_peers_link_and_an_entrys_link_put_in_the_map_after_are_in_the
         (
             place.established(),
             place.expected(),
-            node.links.no(&LinkId::new(1)).map(|no| place.on_link(no)),
+            node.peers
+                .links()
+                .no(&LinkId::new(1))
+                .map(|no| place.on_link(no)),
         ),
         (true, Some(addr), Some(true)),
         "defect: the planted peer's link has no record at its pair: {place:?}"
@@ -547,12 +569,12 @@ async fn a_planted_peers_link_and_an_entrys_link_put_in_the_map_after_are_in_the
         LinkDirection::Inbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(orphan, mapped);
+    node.peers.raw_links().raw().insert(orphan, mapped);
     node.resync();
     assert_eq!(
         node.placement(&key("10.0.0.2:2121"))
             .unanswered()
-            .and_then(|no| node.links.id(no)),
+            .and_then(|no| node.peers.links().id(no)),
         Some(orphan),
         "defect: the entry's link, now an inbound link in the map, is no leg"
     );

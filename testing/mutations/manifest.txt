@@ -72,7 +72,7 @@ IgnoreOwnDial	red	fips-mesh	node::tests::settle::explore::oracle::every_named_st
 IgnoreOwnDial	red	fips-mesh	node::tests::settle::explore::oracle::every_named_start_keeps_its_properties_on_a_real_pair_on_loopback_with_multipath_on
 CrossedRunsKeep	red	fips-core	proto::settle::table::tests::a_crossing_decided_by_the_tie_break_alone_moves_the_smaller_node_onto_its_dial
 CrossedRunsKeep	red	fips-mesh	node::tests::establish_chartests::chartest_cross_connection_tiebreak_winner_and_loser	winner (smaller addr) swaps to its outbound session index
-CrossedRunsKeep	red	fips-mesh	node::tests::restart_dial::two_fresh_nodes_dialling_each_other_settle_on_one_session_in_either_message_order	crates/fips/src/node/tests/restart_dial.rs:251
+CrossedRunsKeep	red	fips-mesh	node::tests::restart_dial::two_fresh_nodes_dialling_each_other_settle_on_one_session_in_either_message_order	crates/fips/src/node/tests/restart_dial.rs:252
 ForgetDialOnRefusedMsg2	red	fips-mesh	node::tests::settle::bounds::a_pending_dial_keeps_its_attempt_and_bounded_state_through_garbage_msg2s
 ForgetDialOnRefusedMsg2	red	fips-mesh	node::tests::settle::bounds::a_pending_dial_keeps_its_attempt_and_bounded_state_through_replayed_msg2s
 OutputsBeforeInstall	red	fips-mesh	node::tests::decrypt_replay::a_promoted_session_reaches_the_decrypt_workers_with_the_peers_total
@@ -391,7 +391,7 @@ LateLegUncrossed	pass	fips-core	proto::settle::table::tests::crossed_redials_set
 RestartLegUncrossed	red	fips-core	proto::settle::table::tests::a_restart_leg_crossing_the_larger_nodes_own_dial_replaces_the_peering_at_the_dials_msg2
 RestartLegUncrossed	red	fips-core	proto::settle::table::tests::a_restart_leg_crossing_the_smaller_nodes_own_dial_is_given_up_and_the_dial_kept
 RestartLegUncrossed	red	fips-mesh	node::tests::restart_dial::both_ends_dialling_after_a_peer_restart_hold_one_session_before_either_ends_first_frame
-RestartLegUncrossed	red	fips-mesh	node::tests::restart_dial::both_ends_dialling_after_a_peer_restart_settle_on_one_session_in_either_message_order	crates/fips/src/node/tests/restart_dial.rs:208
+RestartLegUncrossed	red	fips-mesh	node::tests::restart_dial::both_ends_dialling_after_a_peer_restart_settle_on_one_session_in_either_message_order	crates/fips/src/node/tests/restart_dial.rs:209
 CrossingWindowOutlivesFrame	red	fips-core	proto::settle::table::tests::a_redial_answered_after_a_frame_on_the_moved_onto_dial_is_swapped_in_at_its_first_frame
 CrossingWindowOutlivesTimeout	red	fips-core	proto::settle::table::tests::a_redial_answered_a_handshake_timeout_after_the_move_is_swapped_in_at_its_first_frame
 AdoptedRedialCountsOwn	red	fips-core	proto::settle::table::tests::crossed_redials_where_the_larger_adopts_its_leg_before_its_msg2_end_on_one_dial
@@ -896,7 +896,7 @@ CapNotCounted	red	fips-core	proto::settle::table::tests::a_dial_completing_to_a_
 CapNotCounted	red	fips-core	proto::settle::table::tests::a_replacement_for_an_identity_not_held_at_the_peer_cap_is_refused_before_any_answer
 CapNotCounted	red	fips-mesh	node::tests::unit::handle_msg1_silent_drops_at_cap_for_new_peer	Msg2 must NOT be sent in response when at max_peers cap
 OutboundGated	red	fips-core	proto::settle::gates::tests::an_own_msg2_restart_goes_through_the_gate_and_is_accepted_inside_its_floors	crates/fips-core/src/proto/settle/tests/gates.rs:154
-OutboundGated	red	fips-mesh	node::tests::restart_dial::both_ends_dialling_after_a_peer_restart_settle_on_one_session_in_either_message_order	crates/fips/src/node/tests/restart_dial.rs:208
+OutboundGated	red	fips-mesh	node::tests::restart_dial::both_ends_dialling_after_a_peer_restart_settle_on_one_session_in_either_message_order	crates/fips/src/node/tests/restart_dial.rs:209
 OutboundGated	red	fips-mesh	node::tests::restart_dial::one_dial_after_a_peer_restart_leaves_both_ends_on_one_session_with_end_to_end_sessions_cleared
 IntervalTen	red	fips-core	proto::settle::gates::tests::the_default_intervals_are_the_frcs	crates/fips-core/src/proto/settle/tests/gates.rs:438
 IntervalTen	red	fips-mesh	node::tests::handshake::a_second_epoch_restart_inside_the_interval_on_the_node_clock_is_refused_by_the_dampener_and_a_third_past_it_is_accepted

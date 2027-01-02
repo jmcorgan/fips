@@ -16,7 +16,7 @@ use super::{loopback_node, pump, resolve_connect, tcp_dial, tcp_pair};
 
 /// How many times the live audit has checked `tn`'s node.
 fn audits(tn: &TestNode) -> u64 {
-    tn.node.links.audits()
+    tn.node.peers.links().audits()
 }
 
 /// The link `nodes[at]` holds `nodes[peer]` on.
@@ -121,7 +121,7 @@ async fn a_node_a_test_wrote_directly_is_not_audited() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    tn.node.links.raw().insert(stale, link);
+    tn.node.peers.raw_links().raw().insert(stale, link);
     tn.node.poll_pending_connects().await;
     tn.node.check_timeouts().await;
     let count = audits(&tn);
@@ -146,7 +146,7 @@ async fn a_node_a_test_wrote_through_the_writers_is_audited() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    tn.node.links.open(&mut tn.node.core, link);
+    tn.node.peers.open_link(link);
     tn.node.plant_dial_at((tn.transport_id, 5), dial, None);
     tn.node.poll_pending_connects().await;
     tn.node.check_timeouts().await;
@@ -173,7 +173,8 @@ async fn an_index_entry_written_past_the_table_fails_the_live_audit_at_the_next_
     let tid = nodes[0].transport_id;
     nodes[0]
         .node
-        .links
+        .peers
+        .raw_links()
         .plant_entry((tid, TransportAddr::from_string("127.0.0.1:9")), link);
     let to = *nodes[0].node.node_addr();
     nodes[1]
@@ -276,7 +277,7 @@ async fn two_started_nodes_on_a_real_pool_pass_the_live_audit() {
         () = embedder => {}
     }
 
-    let counts = [node_a.links.audits(), node_b.links.audits()];
+    let counts = [node_a.peers.links().audits(), node_b.peers.links().audits()];
     let pooled = [
         node_a.runtime.pools.decrypt().is_some(),
         node_b.runtime.pools.decrypt().is_some(),
@@ -313,13 +314,14 @@ fn record(
     TransportAddr,
     crate::proto::settle::links::Proven,
 )> {
-    let links = &nodes[at].node.links;
+    let links = nodes[at].node.peers.links();
     let no = links
         .no(&held(nodes, at, peer))
         .expect("precondition: the held link has a core record");
     nodes[at]
         .node
-        .core
+        .peers
+        .core()
         .links()
         .get(no)
         .expect("precondition: the record is there")
@@ -346,12 +348,12 @@ async fn dialed_record(on: bool) {
     let at_answer = record(&nodes, 1, 0);
     let clean = crate::node::settle::audit::links_mirror(&nodes[0].node).bad;
     let node = &mut nodes[0].node;
-    node.links
-        .plant_path(&mut node.core, &link, &to, Proven::Probing);
+    let (links, core) = node.peers.raw_parts();
+    links.plant_path(core, &link, &to, Proven::Probing);
     let off = crate::node::settle::audit::links_mirror(&nodes[0].node).bad;
     let node = &mut nodes[0].node;
-    node.links
-        .plant_path(&mut node.core, &link, &to, Proven::Live);
+    let (links, core) = node.peers.raw_parts();
+    links.plant_path(core, &link, &to, Proven::Live);
     cleanup_nodes(&mut nodes).await;
     assert_eq!(
         at_dial,
@@ -517,12 +519,12 @@ async fn a_switch_to_an_acked_path_is_recorded_acked_and_the_mirror_holds_with_m
     let on_q = active_of(&nodes[0], &b);
     let standby = record(&nodes, 0, 1);
     let node = &mut nodes[0].node;
-    node.links
-        .plant_path(&mut node.core, &link, &(t1, b1.clone()), Proven::Live);
+    let (links, core) = node.peers.raw_parts();
+    links.plant_path(core, &link, &(t1, b1.clone()), Proven::Live);
     let standby_live = crate::node::settle::audit::links_mirror(&nodes[0].node);
     let node = &mut nodes[0].node;
-    node.links
-        .plant_path(&mut node.core, &link, &(t1, b1.clone()), Proven::Acked);
+    let (links, core) = node.peers.raw_parts();
+    links.plant_path(core, &link, &(t1, b1.clone()), Proven::Acked);
     nodes[0].node.path_removed(t2()).await;
     let on_p = active_of(&nodes[0], &b);
     let p_back = state_at(&nodes[0], &b, t1, &b1);

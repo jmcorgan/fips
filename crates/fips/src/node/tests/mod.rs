@@ -168,7 +168,7 @@ pub(super) fn refusals(node: &Node) -> u64 {
 /// authenticated under the leg's session ([`Node::settle_redial`]), from
 /// the leg's own source, at the node's clock. Whether a leg was pending.
 pub(super) async fn prove_leg(node: &mut Node, peer: &NodeAddr) -> bool {
-    let Some(redial) = node.redials.of(peer) else {
+    let Some(redial) = node.peers.redials().of(peer) else {
         return false;
     };
     let Some(from) = node.handshakes.get(&redial.link).and_then(|e| {

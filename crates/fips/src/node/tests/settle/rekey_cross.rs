@@ -504,9 +504,9 @@ impl Rig {
                     index.as_u32()
                 ));
             }
-            for (id, link) in node.links.iter() {
+            for (id, link) in node.peers.links().iter() {
                 let key = (link.transport_id(), link.remote_addr().clone());
-                let here = match node.links.index().get(&key) {
+                let here = match node.peers.links().index().get(&key) {
                     Some(x) if x == id => "indexed at its pair".to_string(),
                     Some(x) => format!("NOT INDEXED: its pair names {x}"),
                     None => "NOT INDEXED: no entry at its pair".to_string(),
@@ -580,7 +580,7 @@ impl Rig {
             return "no address of this node on that transport".to_string();
         };
         let key = (tid, mine.1.clone());
-        match self.nodes[j].node.links.index().get(&key) {
+        match self.nodes[j].node.peers.links().index().get(&key) {
             Some(x) => format!("node {j} indexes link {x} ({}) there", self.class(j, *x)),
             None => format!("node {j} has no index entry there"),
         }
@@ -663,7 +663,7 @@ fn answer(node: &Node, link: LinkId) -> bool {
 
 /// `node`'s pending redial of `peer`: its leg's link and index.
 fn redial(node: &Node, peer: &NodeAddr) -> Option<(LinkId, SessionIndex)> {
-    node.redials.of(peer).map(|r| (r.link, r.index))
+    node.peers.redials().of(peer).map(|r| (r.link, r.index))
 }
 
 /// Build start 9 in `order` with multipath set as `on` and run its
@@ -1102,7 +1102,8 @@ async fn a_rekey_crossed_by_dials_on_a_second_transport_ends_without_a_split_lar
 
 /// The pair `node`'s link `id` is set up at, if `node` has the link.
 fn pair_of(node: &Node, id: LinkId) -> Option<(TransportId, TransportAddr)> {
-    node.links
+    node.peers
+        .links()
         .iter()
         .find(|(l, _)| **l == id)
         .map(|(_, link)| (link.transport_id(), link.remote_addr().clone()))

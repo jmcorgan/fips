@@ -288,7 +288,7 @@ impl Device {
     /// other, and each end's cutovers after the adoption.
     fn look(&mut self) {
         let c = self.addr(C);
-        if let Some(r) = self.nodes[S].node.redials.of(&c) {
+        if let Some(r) = self.nodes[S].node.peers.redials().of(&c) {
             self.leg = Some(r.link);
         }
         let adopting = self.adopted.is_none() && self.counters().redials_adopted > 0;
@@ -376,7 +376,13 @@ impl Device {
     async fn until_heard(&mut self) {
         let c = self.addr(C);
         for _ in 0..20 {
-            if self.nodes[S].node.core.held(&c).is_some_and(|h| h.heard) {
+            if self.nodes[S]
+                .node
+                .peers
+                .core()
+                .held(&c)
+                .is_some_and(|h| h.heard)
+            {
                 return;
             }
             self.step().await;
@@ -471,13 +477,13 @@ async fn legacy_winner(on: bool, c_smaller: bool) -> (Device, LinkId, Option<Ses
     );
     let c = d.addr(C);
     for _ in 0..20 {
-        if d.nodes[S].node.redials.of(&c).is_none() {
+        if d.nodes[S].node.peers.redials().of(&c).is_none() {
             break;
         }
         d.step().await;
     }
     assert!(
-        d.nodes[S].node.redials.of(&c).is_none(),
+        d.nodes[S].node.peers.redials().of(&c).is_none(),
         "precondition: a frame of the client's proved the redial within 10 s"
     );
     (d, held, index)
@@ -524,8 +530,8 @@ async fn reproduction(on: bool, c_smaller: bool) {
     assert_eq!(d.counters().redials_proven, 0);
     assert!(
         d.nodes[S].node.handshakes.get(&leg).is_none()
-            && d.nodes[S].node.links.get(&leg).is_none()
-            && d.nodes[S].node.redials.of(&c).is_none(),
+            && d.nodes[S].node.peers.links().get(&leg).is_none()
+            && d.nodes[S].node.peers.redials().of(&c).is_none(),
         "the redial's link, handshake entry and pending redial are gone"
     );
     assert!(
@@ -553,9 +559,10 @@ async fn reproduction(on: bool, c_smaller: bool) {
         );
         let capable = d.nodes[S]
             .node
-            .links
+            .peers
+            .links()
             .no(&held)
-            .and_then(|no| d.nodes[S].node.core.links().get(no))
+            .and_then(|no| d.nodes[S].node.peers.core().links().get(no))
             .map(|r| r.capable);
         assert_eq!(
             capable,
@@ -704,7 +711,7 @@ async fn an_adopted_redials_msg1_sent_again_is_refused_and_opens_no_redial() {
     d.pump().await;
     let now = d.counters();
     assert!(
-        now.redials == was.redials && d.nodes[S].node.redials.of(&c).is_none(),
+        now.redials == was.redials && d.nodes[S].node.peers.redials().of(&c).is_none(),
         "defect: the adopted redial's msg1 sent again armed a redial: {was:?} to {now:?}"
     );
     assert_eq!(

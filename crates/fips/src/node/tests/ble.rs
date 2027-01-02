@@ -365,7 +365,7 @@ async fn reaping_a_handshake_leg_keeps_the_peer_link_it_shares() {
             .with_source_addr(peer_addr.clone()),
     )
     .unwrap();
-    node.links.raw().insert(
+    node.peers.raw_links().raw().insert(
         leg,
         Link::connectionless(
             leg,
@@ -378,7 +378,10 @@ async fn reaping_a_handshake_leg_keeps_the_peer_link_it_shares() {
 
     node.cleanup_stale_connection(leg, 2000).await;
 
-    assert!(!nodes[0].node.links.contains_key(&leg), "the leg is reaped");
+    assert!(
+        !nodes[0].node.peers.links().contains_key(&leg),
+        "the leg is reaped"
+    );
     assert!(
         connected(&nodes),
         "the peer's link survives the leg it shared a connection with"

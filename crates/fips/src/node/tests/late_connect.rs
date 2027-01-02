@@ -144,7 +144,7 @@ async fn a_connection_closed_before_the_node_looks_is_a_failed_connect_with_its_
     node.node.poll_pending_connects().await;
     drop(guard);
     assert!(
-        node.node.links.is_empty() && node.node.pending_outbound().is_empty(),
+        node.node.peers.links().is_empty() && node.node.pending_outbound().is_empty(),
         "defect: a handshake was started on a connection that is gone"
     );
     let lines = logs.lines();

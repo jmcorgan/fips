@@ -129,7 +129,7 @@ pub(super) async fn renewed(node: &mut Node, r: &mut Run) {
     };
     let dial = dial(&r.t).map(|(link, _)| link);
     let setup = |link: LinkId| {
-        node.links.get(&link).map(|l| Pair {
+        node.peers.links().get(&link).map(|l| Pair {
             transport: l.transport_id(),
             addr: l.remote_addr().clone(),
         })
@@ -157,7 +157,7 @@ pub(super) async fn hold_dial(node: &mut Node, r: &mut Run) {
     let (Some(left), Some((dial, _))) = (left(r), dial(&r.t)) else {
         return;
     };
-    node.links.held(&mut node.core, &dial, r.peer);
+    node.peers.hold_link(&dial, r.peer);
     // The mutation lane's break: the readings stay under the link left.
     if !node_fault!(CarrierLeftBehind) {
         node.rekey_carrier(left, dial);

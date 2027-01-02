@@ -449,7 +449,7 @@ async fn pin_across_our_later_dial_to_a_peering_the_peer_dialled(
         .node
         .get_peer(&peer_addr)
         .map(|x| x.link_id())
-        .and_then(|l| nodes[d].node.links.get(&l))
+        .and_then(|l| nodes[d].node.peers.links().get(&l))
         .map(|l| l.direction());
     assert_eq!(
         held,
@@ -552,7 +552,8 @@ async fn pin_across_our_later_dial_to_a_peering_the_peer_dialled(
     );
     let held = nodes[d]
         .node
-        .links
+        .peers
+        .links()
         .get(&dialer_after.link_id)
         .map(|l| l.direction());
     assert_eq!(
@@ -804,7 +805,7 @@ async fn test_api_disconnect_unknown_peer_changes_nothing() {
 
     let peers_before = node.peer_count();
     let machines_before = node.handshakes.len();
-    let links_before = node.links.len();
+    let links_before = node.peers.links().len();
 
     let err = node
         .api_disconnect(&stranger.npub())
@@ -814,7 +815,7 @@ async fn test_api_disconnect_unknown_peer_changes_nothing() {
 
     assert_eq!(node.peer_count(), peers_before);
     assert_eq!(node.handshakes.len(), machines_before);
-    assert_eq!(node.links.len(), links_before);
+    assert_eq!(node.peers.links().len(), links_before);
 }
 
 /// The `show_links` row whose `link_id` is `link_id`.
@@ -1323,16 +1324,13 @@ fn plant_lost_dial(
     machine.set_conn_source_addr(addr.clone());
     machine.set_leg(conn.take_leg().unwrap());
     node.handshakes.raw().insert(link_id, machine);
-    node.links.open(
-        &mut node.core,
-        crate::transport::Link::connectionless(
-            link_id,
-            transport,
-            addr.clone(),
-            fips_core::transport::LinkDirection::Outbound,
-            std::time::Duration::from_millis(100),
-        ),
-    );
+    node.peers.open_link(crate::transport::Link::connectionless(
+        link_id,
+        transport,
+        addr.clone(),
+        fips_core::transport::LinkDirection::Outbound,
+        std::time::Duration::from_millis(100),
+    ));
     node.plant_dial_at((transport, index), link_id, None);
     link_id
 }

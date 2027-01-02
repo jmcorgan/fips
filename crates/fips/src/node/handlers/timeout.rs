@@ -103,7 +103,7 @@ impl Node {
                     );
                 }
             }
-            if let Some((peer, _)) = self.redials.iter().find(|(_, r)| r.link == link) {
+            if let Some((peer, _)) = self.peers.redials().iter().find(|(_, r)| r.link == link) {
                 debug!(
                     peer = %self.peer_display_name(peer),
                     link_id = %link,
@@ -199,7 +199,10 @@ impl Node {
                 continue;
             };
             let held = |addr: &fips_core::transport::TransportAddr| {
-                self.links.index().contains_key(&(*tid, addr.clone()))
+                self.peers
+                    .links()
+                    .index()
+                    .contains_key(&(*tid, addr.clone()))
             };
             for addr in ble.close_unproven(timeout, held).await {
                 debug!(
@@ -314,7 +317,11 @@ impl Node {
     /// a poll or reap that may reap one: the core forgets the redial with
     /// its leg.
     fn redialing(&self) -> HashMap<LinkNo, NodeAddr> {
-        self.core.redials().map(|(peer, no)| (no, *peer)).collect()
+        self.peers
+            .core()
+            .redials()
+            .map(|(peer, no)| (no, *peer))
+            .collect()
     }
 
     /// Carry out what a poll or reap of the core's legs at `now` asked,
@@ -341,7 +348,7 @@ impl Node {
                 Output::Retire { link, closes } => match freed.take() {
                     Some(lease) => {
                         if let (Some(peer), Some(link_id)) =
-                            (redials.get(&link), self.links.id(link))
+                            (redials.get(&link), self.peers.links().id(link))
                         {
                             debug!(
                                 peer = %self.peer_display_name(peer),
@@ -372,11 +379,12 @@ impl Node {
         bytes: &[u8],
         now: crate::peer::PeerInstant,
     ) {
-        let Some(link) = self.links.id(no) else {
+        let Some(link) = self.peers.links().id(no) else {
             return;
         };
         let target = self
-            .links
+            .peers
+            .links()
             .get(&link)
             .filter(|_| self.has_pending_leg(&link))
             .map(|l| (l.transport_id(), l.remote_addr().clone()));
@@ -454,7 +462,7 @@ impl Node {
         lease: crate::proto::rekey::IndexLease,
     ) {
         self.free_lease(lease);
-        let Some(link) = self.links.id(no) else {
+        let Some(link) = self.peers.links().id(no) else {
             return;
         };
         if let Some(peer) = retry {
@@ -492,7 +500,7 @@ impl Node {
             DialOrigin::MdnsAdvert => Source::Discovery,
             DialOrigin::NeighbourClaim => return None,
         };
-        let dialled = self.links.get(&link)?;
+        let dialled = self.peers.links().get(&link)?;
         Some((
             peer,
             dialled.transport_id(),

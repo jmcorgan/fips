@@ -45,7 +45,7 @@ fn gaps(source: &str) -> Vec<bool> {
 }
 
 /// Whether the tokens from `at` on read `want`.
-fn reads(toks: &[Token], at: usize, want: &[&str]) -> bool {
+pub(super) fn reads(toks: &[Token], at: usize, want: &[&str]) -> bool {
     want.iter()
         .enumerate()
         .all(|(i, w)| toks.get(at + i).is_some_and(|(_, t)| t == w))
@@ -60,7 +60,7 @@ fn after(toks: &[Token], at: usize, want: &str) -> bool {
 
 /// The function each token is in: the name after the last `fn` before it,
 /// or empty before the first.
-fn within(toks: &[Token]) -> Vec<String> {
+pub(super) fn within(toks: &[Token]) -> Vec<String> {
     let mut name = String::new();
     let mut out = Vec::with_capacity(toks.len());
     for (i, (_, t)) in toks.iter().enumerate() {
@@ -193,8 +193,8 @@ const EXEMPT: &[(&str, &str, bool, &str)] = &[
         "a test's re-pointing of a peer",
     ),
     (
-        "node/mod.rs",
-        "remove_link",
+        "node/settle/peers/step.rs",
+        "close_link",
         false,
         "the link table's close of a link the settlement core retired, which \
          closes no machine",
@@ -219,7 +219,7 @@ const CLOSERS: &[(&str, &str)] = &[
 /// Whether `function` in `source` carries `#[cfg(test)]`, or is a test
 /// (`#[test]`, `#[tokio::test]`), among the attributes and comments
 /// directly above its `fn` line.
-fn test_only(source: &str, function: &str) -> bool {
+pub(super) fn test_only(source: &str, function: &str) -> bool {
     let lines: Vec<&str> = source.lines().collect();
     let at = lines.iter().position(|l| {
         let l = l.trim_start();
@@ -369,15 +369,23 @@ fn the_machines_are_built_and_closed_only_through_join_and_the_executor() {
 /// and `close` gives everything back.
 const DECIDERS: &[&str] = &["step", "poll", "reap_leg", "close"];
 
-/// The one file of the node that steps, polls, reaps and closes the
-/// settlement core's table: its `decide_at`, `core_tick` and `reap` hand the
-/// core an input or a tick and give the outputs back to the decision sites,
-/// which run them in order, and its `hear` hands the core a frame heard and
-/// runs none of the step's outputs.
+/// The one file that steps, polls, reaps and closes the settlement core's
+/// table: the peer table's, whose methods in [`STEPS`] rebuild the caches of
+/// the core's state after each.
+const STEPPED: &str = "node/settle/peers/step.rs";
+
+/// The peer table's methods that step the settlement core, which the rest of
+/// the node reaches it by.
+pub(super) const STEPS: &[&str] = &["step", "poll", "reap_leg", "hear", "pathed", "released"];
+
+/// The one file of the node that calls the peer table's [`STEPS`]: its
+/// `decide_at`, `core_tick` and `reap` hand the core an input or a tick and
+/// give the outputs back to the decision sites, which run them in order, and
+/// its `hear` hands the core a frame heard and runs none of the step's outputs.
 const DECIDES: &str = "node/settle/decide.rs";
 
-/// The functions outside [`DECIDES`] that step the settlement core's table,
-/// as `(file, function, why)`.
+/// The functions outside [`DECIDES`] that call one of [`STEPS`], as `(file,
+/// function, why)`.
 const FEEDS: &[(&str, &str, &str)] = &[
     (
         "node/settle/exec/links.rs",
@@ -396,13 +404,16 @@ const FEEDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Each call of the settlement core table's [`DECIDERS`] in the code of
-/// `source`, as `(line, function, what)`: a method call on a receiver named
-/// `core` (`self.core.step(`, `node.core.poll(`, `core.reap_leg(`), the
-/// name the node and the link table give the table; and a call by the
-/// type's path, `Table::` or the node's `Core::`, a turbofish allowed. The
-/// node's own `reap_leg`, which runs a reaped leg's outputs, is not one.
-fn core_calls(source: &str) -> Vec<(usize, String, String)> {
+/// Each call in the code of `source` of one of `names`, as `(line, function,
+/// what)`: a method call on a receiver whose name `holder` takes, for `core`
+/// (`self.core.step(`, `node.core.poll(`, `core.reap_leg(`), and a call by the
+/// path of a type of `types` (`Table::step`), a turbofish allowed.
+pub(super) fn calls_of(
+    source: &str,
+    holder: impl Fn(&str) -> bool,
+    types: &[&str],
+    names: &[&str],
+) -> Vec<(usize, String, String)> {
     let toks = tokens(source);
     let fns = within(&toks);
     let mut found = Vec::new();
@@ -410,14 +421,14 @@ fn core_calls(source: &str) -> Vec<(usize, String, String)> {
         let what = if t == "." {
             toks.get(i + 1)
                 .map(|(_, m)| m.as_str())
-                .filter(|m| DECIDERS.contains(m) && reads(&toks, i + 2, &["("]))
-                .filter(|_| i.checked_sub(1).is_some_and(|b| toks[b].1 == "core"))
+                .filter(|m| names.contains(m) && reads(&toks, i + 2, &["("]))
+                .filter(|_| i.checked_sub(1).is_some_and(|b| holder(&toks[b].1)))
                 .map(|m| format!(".{m}("))
-        } else if t == "Table" || t == "Core" {
+        } else if types.contains(&t.as_str()) {
             past_turbofish(&toks, i)
                 .and_then(|m| toks.get(m))
                 .map(|(_, m)| m.as_str())
-                .filter(|m| DECIDERS.contains(m))
+                .filter(|m| names.contains(m))
                 .map(|m| format!("{t}::{m}"))
         } else {
             None
@@ -429,16 +440,33 @@ fn core_calls(source: &str) -> Vec<(usize, String, String)> {
     found
 }
 
+/// Each call of the settlement core table's [`DECIDERS`] in the code of
+/// `source`, on a receiver named `core`, the name the peer table and the link
+/// table give it, or by its type's path, `Table::` or the node's `Core::`. The
+/// node's own `reap_leg`, which runs a reaped leg's outputs, is not one.
+fn core_calls(source: &str) -> Vec<(usize, String, String)> {
+    calls_of(source, |name| name == "core", &["Table", "Core"], DECIDERS)
+}
+
+/// Each call of the peer table's [`STEPS`] in the code of `source`, on a
+/// receiver named `peers`, the name the node gives it, or by its type's path.
+fn table_calls(source: &str) -> Vec<(usize, String, String)> {
+    calls_of(source, |name| name == "peers", &["PeerTable"], STEPS)
+}
+
 /// The settlement core's table is stepped, polled, reaped and closed only
-/// from `crates/fips/src/node/settle/decide.rs`, whose `decide_at`, `core_tick` and
+/// from `crates/fips/src/node/settle/peers/step.rs`, and the peer table's
+/// methods there that do it are called only from
+/// `crates/fips/src/node/settle/decide.rs`, whose `decide_at`, `core_tick` and
 /// `reap` hand the outputs back to the decision sites to run in order and
 /// whose `hear` runs none of its step's outputs, and from the two path
 /// feeds of [`FEEDS`], each with its reason; each feed still steps the core,
-/// and `decide.rs` steps, polls and reaps it. `Table::close` has no caller
+/// and both files step, poll and reap it. `Table::close` has no caller
 /// in fips-mesh. The planted lines show the scan finds each of the
 /// four by a receiver named `core` and by a call of the type's path, and not
 /// the link table's `close`, the node's own `reap_leg`, another machine's
-/// `step`, or a name in a comment or a string.
+/// `step`, or a name in a comment or a string; and a step through the peer
+/// table by either way.
 #[test]
 fn the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide_and_the_two_path_feeds()
 {
@@ -475,9 +503,31 @@ fn the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide_and_
          own reap, another machine's step, a comment or a string"
     );
 
+    let planted = "impl Node {\n\
+                   \x20   fn shortcut(&mut self, input: Input, now: PeerInstant) {\n\
+                   \x20       // self.peers.step(input, now) in a comment steps nothing.\n\
+                   \x20       let out = self.peers.step(input, now);\n\
+                   \x20       node.peers.pathed(input, now);\n\
+                   \x20       let due = PeerTable::poll(&mut self.peers, now);\n\
+                   \x20       let _ = self.peers.step_link(&peer, now, input, &keys, false, &mut buf);\n\
+                   \x20       let _ = machine.step(input, now);\n\
+                   \x20   }\n\
+                   }\n";
+    assert_eq!(
+        table_calls(planted),
+        [
+            at(4, "shortcut", ".step("),
+            at(5, "shortcut", ".pathed("),
+            at(6, "shortcut", "PeerTable::poll"),
+        ],
+        "the scan finds a step of the core through the peer table, and not the \
+         step of a link's rekey machine, another machine's, or a comment"
+    );
+
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&root, &mut files);
+    let mut steps = Vec::new();
     let mut decides = Vec::new();
     let mut feeds = Vec::new();
     let mut found = Vec::new();
@@ -485,6 +535,13 @@ fn the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide_and_
         let source = std::fs::read_to_string(path).expect("the source file reads");
         let file = label(&root, path);
         for (n, function, what) in core_calls(&source) {
+            if file == STEPPED {
+                steps.push(what);
+            } else {
+                found.push(format!("{file}:{n}: {function}: {what}"));
+            }
+        }
+        for (n, function, what) in table_calls(&source) {
             if file == DECIDES {
                 decides.push(what);
             } else if FEEDS.iter().any(|(f, w, _)| *f == file && *w == function) {
@@ -496,8 +553,8 @@ fn the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide_and_
     }
     assert!(
         found.is_empty(),
-        "the settlement core is stepped, polled, reaped or closed outside {DECIDES} \
-         and its path feeds: {found:?}"
+        "the settlement core is stepped, polled, reaped or closed outside {STEPPED}, \
+         or through it outside {DECIDES} and the path feeds: {found:?}"
     );
     for (f, w, _) in FEEDS {
         assert!(
@@ -509,8 +566,12 @@ fn the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide_and_
     }
     for want in [".step(", ".poll(", ".reap_leg("] {
         assert!(
+            steps.iter().any(|w| w == want),
+            "{STEPPED} calls the core's `{want}`: {steps:?}"
+        );
+        assert!(
             decides.iter().any(|w| w == want),
-            "{DECIDES} calls the core's `{want}`: {decides:?}"
+            "{DECIDES} calls the peer table's `{want}`: {decides:?}"
         );
     }
 }

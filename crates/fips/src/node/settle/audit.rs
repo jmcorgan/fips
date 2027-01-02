@@ -34,7 +34,7 @@ pub(in crate::node) fn peer_link(node: &Node) -> Vec<LinkId> {
     node.peers
         .values()
         .map(|peer| peer.link_id())
-        .filter(|link| !node.links.contains_key(link))
+        .filter(|link| !node.peers.links().contains_key(link))
         .collect()
 }
 
@@ -45,7 +45,11 @@ pub(in crate::node) fn link_cache(node: &Node) -> Vec<fips_core::identity::NodeA
     node.peers
         .iter()
         .filter(|(addr, peer)| {
-            let held = node.core.held(addr).and_then(|h| node.links.id(h.link));
+            let held = node
+                .peers
+                .core()
+                .held(addr)
+                .and_then(|h| node.peers.links().id(h.link));
             held != Some(peer.link_id())
         })
         .map(|(addr, _)| *addr)
@@ -59,7 +63,7 @@ pub(in crate::node) fn link_cache(node: &Node) -> Vec<fips_core::identity::NodeA
 pub(in crate::node) fn held_cache(
     node: &Node,
 ) -> Vec<(fips_core::identity::NodeAddr, &'static str)> {
-    use super::decide::{current, last};
+    use super::peers::{current, last};
     node.peers
         .iter()
         .filter_map(|(addr, peer)| {
@@ -69,7 +73,7 @@ pub(in crate::node) fn held_cache(
             if peer.past_feed() {
                 return None;
             }
-            let Some(h) = node.core.held(addr) else {
+            let Some(h) = node.peers.core().held(addr) else {
                 return Some((*addr, "held"));
             };
             let stale = if h.epoch != peer.remote_epoch().unwrap_or_default() {
@@ -96,9 +100,10 @@ pub(in crate::node) fn link_named(node: &Node) -> Vec<LinkId> {
     named.extend(
         node.legs()
             .iter()
-            .filter_map(|leg| node.links.id(leg.link())),
+            .filter_map(|leg| node.peers.links().id(leg.link())),
     );
-    node.links
+    node.peers
+        .links()
         .keys()
         .filter(|link| !named.contains(link))
         .copied()
@@ -112,9 +117,10 @@ pub(in crate::node) fn dial_link(node: &Node) -> Vec<LinkNo> {
         .iter()
         .map(|leg| leg.link())
         .filter(|no| {
-            node.links
+            node.peers
+                .links()
                 .id(*no)
-                .is_none_or(|link| !node.links.contains_key(&link))
+                .is_none_or(|link| !node.peers.links().contains_key(&link))
         })
         .collect()
 }
@@ -122,10 +128,11 @@ pub(in crate::node) fn dial_link(node: &Node) -> Vec<LinkNo> {
 /// `entry-live`: every index entry names a live link. The entries that name
 /// none.
 pub(in crate::node) fn entry_live(node: &Node) -> Vec<(AddrKey, LinkId)> {
-    node.links
+    node.peers
+        .links()
         .index()
         .iter()
-        .filter(|(_, link)| !node.links.contains_key(link))
+        .filter(|(_, link)| !node.peers.links().contains_key(link))
         .map(|(key, link)| (key.clone(), *link))
         .collect()
 }
@@ -135,8 +142,8 @@ pub(in crate::node) fn entry_live(node: &Node) -> Vec<(AddrKey, LinkId)> {
 /// at neither.
 pub(in crate::node) fn entry_pair(node: &Node) -> Vec<(AddrKey, LinkId)> {
     let mut bad = Vec::new();
-    for ((tid, addr), link) in node.links.index().iter() {
-        let Some(at) = node.links.get(link) else {
+    for ((tid, addr), link) in node.peers.links().index().iter() {
+        let Some(at) = node.peers.links().get(link) else {
             continue;
         };
         let setup = at.transport_id() == *tid && at.remote_addr() == addr;
@@ -160,15 +167,15 @@ pub(in crate::node) fn held_entry(node: &Node) -> Vec<LinkId> {
     let held: HashSet<LinkId> = node.peers.values().map(|p| p.link_id()).collect();
     let mut bad = Vec::new();
     for link in held {
-        let Some(at) = node.links.get(&link) else {
+        let Some(at) = node.peers.links().get(&link) else {
             continue;
         };
-        let index = node.links.index();
+        let index = node.peers.links().index();
         let some = index.values().any(|named| *named == link);
         let key = (at.transport_id(), at.remote_addr().clone());
         let other = index
             .get(&key)
-            .is_some_and(|named| node.links.contains_key(named));
+            .is_some_and(|named| node.peers.links().contains_key(named));
         if !some && !other {
             bad.push(link);
         }
@@ -184,15 +191,16 @@ pub(in crate::node) fn leg_entry(node: &Node) -> Vec<LinkId> {
         if entry.leg().is_none() {
             continue;
         }
-        let Some(at) = node.links.get(link) else {
+        let Some(at) = node.peers.links().get(link) else {
             continue;
         };
         let key = (at.transport_id(), at.remote_addr().clone());
         let ok = node
-            .links
+            .peers
+            .links()
             .index()
             .get(&key)
-            .is_some_and(|named| named == link || node.links.contains_key(named));
+            .is_some_and(|named| named == link || node.peers.links().contains_key(named));
         if !ok {
             bad.push(*link);
         }
@@ -209,12 +217,12 @@ pub(in crate::node) fn leg_entry(node: &Node) -> Vec<LinkId> {
 /// it.
 pub(in crate::node) fn redial_leg(node: &Node) -> Vec<fips_core::identity::NodeAddr> {
     let mut bad = Vec::new();
-    for (peer, no) in node.core.redials() {
-        let leg = node.core.legs().get(no).filter(|leg| {
+    for (peer, no) in node.peers.core().redials() {
+        let leg = node.peers.core().legs().get(no).filter(|leg| {
             matches!(leg.kind(), crate::proto::settle::legs::Kind::Answer { .. })
                 && leg.peer() == Some(*peer)
         });
-        let link = node.links.id(no);
+        let link = node.peers.links().id(no);
         let ok = match (leg, link) {
             (Some(leg), Some(link)) => {
                 node.handshakes.get(&link).is_some_and(|e| {
@@ -222,9 +230,10 @@ pub(in crate::node) fn redial_leg(node: &Node) -> Vec<fips_core::identity::NodeA
                         && e.conn_is_inbound()
                         && e.conn_expected_identity().map(|id| *id.node_addr()) == Some(*peer)
                 }) && node.peers_by_index.get(&leg.index()).is_none()
-                    && node.links.contains_key(&link)
+                    && node.peers.links().contains_key(&link)
                     && node
-                        .redials
+                        .peers
+                        .redials()
                         .of(peer)
                         .is_some_and(|r| r.link == link && r.index.as_u32() == leg.index())
             }
@@ -241,8 +250,8 @@ pub(in crate::node) fn redial_leg(node: &Node) -> Vec<fips_core::identity::NodeA
 /// records give now. The pairs where the two differ, each with the link the
 /// cache names there and the link the records do.
 pub(in crate::node) fn index_cache(node: &Node) -> Vec<(AddrKey, Option<LinkId>, Option<LinkId>)> {
-    let cache = node.links.index();
-    let derived = node.links.derived(node.core.links());
+    let cache = node.peers.links().index();
+    let derived = node.peers.links().derived(node.peers.core().links());
     let keys: HashSet<&AddrKey> = cache.keys().chain(derived.keys()).collect();
     keys.into_iter()
         .filter(|key| cache.get(*key) != derived.get(*key))
@@ -373,9 +382,10 @@ pub(in crate::node) fn links_mirror(node: &Node) -> Mirror {
         }
         let link = peer.link_id();
         let Some(rec) = node
-            .links
+            .peers
+            .links()
             .no(&link)
-            .and_then(|no| node.core.links().get(no))
+            .and_then(|no| node.peers.core().links().get(no))
         else {
             found.bad.push(format!("{addr}: link {link} has no record"));
             continue;
@@ -444,7 +454,7 @@ pub(in crate::node) fn live(node: &Node, site: &str) {
     fail(site, "links-mirror", &mirror.bad);
     #[cfg(test)]
     {
-        node.links.count_audit();
+        node.peers.links().count_audit();
         reach::row(node, "audited");
         if !mirror.unmirrored.is_empty() {
             reach::row(node, "unmirrored");

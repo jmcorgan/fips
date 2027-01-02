@@ -163,7 +163,7 @@ pub(crate) struct Observed {
     #[allow(dead_code)]
     // ceiling-only posture: no layer reads the scalar counts (future set-point)
     pub connections: usize,
-    /// `self.links.len()`.
+    /// `self.peers.links().len()`.
     #[allow(dead_code)]
     // ceiling-only posture: no layer reads the scalar counts (future set-point)
     pub links: usize,

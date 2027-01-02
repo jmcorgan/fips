@@ -126,9 +126,10 @@ async fn outbound_denied_at_msg2(
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node_a.links.raw().insert(link_id_a, link_a);
+    node_a.peers.raw_links().raw().insert(link_id_a, link_a);
     node_a
-        .links
+        .peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, remote_addr.clone()), link_id_a);
     node_a.plant_dial_at((transport_id, our_index_a.as_u32()), link_id_a, None);

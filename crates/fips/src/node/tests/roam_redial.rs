@@ -1177,7 +1177,8 @@ async fn delivers_until_the_first_frame(workers: bool) {
     let mut tap = arm_from_tap(&mut pair, 0xD1A1).await;
     let pending = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("precondition: a redial is pending");
     let mut kept = Vec::new();
@@ -1268,7 +1269,7 @@ async fn swap_frees_the_old_link(workers: bool) {
     let p = b.get_peer(&a);
     let state = (
         p.map(|p| p.link_id() != old_link),
-        b.links.get(&old_link).is_none(),
+        b.peers.links().get(&old_link).is_none(),
         !b.peers.indices().is_allocated(old_index),
         !b.peers_by_index.contains_key(&old_index.as_u32()),
         p.map(|p| p.path_match(tid, &old_addr)),
@@ -1329,7 +1330,8 @@ async fn reaped_first(workers: bool) {
     let mut tap = arm_from_tap(&mut pair, 0xD1A3).await;
     let pending = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("precondition: a redial is pending");
     for _ in 0..30 {
@@ -1339,7 +1341,7 @@ async fn reaped_first(workers: bool) {
         pair.step().await;
     }
     assert!(
-        !pair.b_holds_a() && pair.nodes[1].node.redials.of(&a) == Some(pending),
+        !pair.b_holds_a() && pair.nodes[1].node.peers.redials().of(&a) == Some(pending),
         "precondition: B reaped A and kept the redial pending"
     );
     let was = pair.nodes[1].node.stats().handshake.snapshot();

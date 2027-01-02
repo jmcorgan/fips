@@ -227,7 +227,7 @@ impl Node {
     /// identity's silent-session record, and log how many of its refusal
     /// lines were not logged.
     pub(in crate::node) fn note_peer_heard(&mut self, peer: &NodeAddr) {
-        let refused = self.core.take_refused(peer);
+        let refused = self.peers.take_refused(peer);
         let refused = diag::withheld(refused);
         if refused > 0 {
             debug!(
@@ -348,7 +348,7 @@ impl Node {
         &self,
         key: &crate::node::AddrKey,
     ) -> crate::proto::settle::links::Placement {
-        self.links.placement(self.core.links(), key, |id| {
+        self.peers.placement(key, |id| {
             self.connections()
                 .find(|(link, _)| **link == id)
                 .and_then(|(_, entry)| entry.conn_expected_identity())
@@ -629,8 +629,8 @@ impl Node {
             }
         }
         let addr_key = (packet.transport_id, packet.remote_addr.clone());
-        if let Some(&existing_link_id) = self.links.index().get(&addr_key)
-            && let Some(link) = self.links.get(&existing_link_id)
+        if let Some(&existing_link_id) = self.peers.links().index().get(&addr_key)
+            && let Some(link) = self.peers.links().get(&existing_link_id)
             && !self.peers.values().any(|p| p.link_id() == existing_link_id)
         {
             if link.direction() == LinkDirection::Inbound && self.leg(existing_link_id).is_none() {
@@ -828,7 +828,7 @@ impl Node {
                     // dampener, and asks for its answer beside the held
                     // peering. An identity the core no longer holds is a
                     // msg1 from an identity not held, and is run below.
-                    let held = self.core.held(&peer).is_some();
+                    let held = self.peers.core().held(&peer).is_some();
                     let decided = self.decide(SettleInput::Redial(read));
                     if !held {
                         out = decided;
@@ -932,7 +932,7 @@ impl Node {
                         transport: packet.transport_id,
                         addr: packet.remote_addr.clone(),
                     };
-                    if self.core.links().at(&pair).next().is_none() {
+                    if self.peers.core().links().at(&pair).next().is_none() {
                         self.close_each(vec![pair]).await;
                     }
                     return;
@@ -1051,7 +1051,7 @@ impl Node {
             LinkDirection::Inbound,
             Duration::from_millis(self.config().node.base_rtt_ms),
         );
-        self.links.bind(&mut self.core, stamped(link), no);
+        self.peers.bind_link(stamped(link), no);
         let wire_msg2 = build_msg2(our_index, their_index, &wire.msg2_payload);
         // The answer's leg, the settlement core's: the msg1 answered, the
         // framed msg2 a resend of that msg1 draws while the connection is
@@ -1133,7 +1133,7 @@ impl Node {
         silent_backoff: Option<ActiveBackoff>,
     ) {
         let shown = self
-            .core
+            .peers
             .count_refused(peer)
             .is_none_or(|n| self.show(peer, HsLine::Refused, n));
         if shown {
@@ -1247,7 +1247,7 @@ impl Node {
     /// `no` in answer to `packet`'s msg1, and tell the core whether it went
     /// out: a sent one promotes the leg if the core installs it.
     async fn resend_answer(&mut self, no: LinkNo, msg2: &[u8], packet: &ReceivedPacket) {
-        let Some(link) = self.links.id(no) else {
+        let Some(link) = self.peers.links().id(no) else {
             return;
         };
         let Some(transport) = self.runtime.transports.get(&packet.transport_id) else {
@@ -1326,7 +1326,7 @@ impl Node {
     /// max-peers cap is dropped as a refused promotion is.
     pub(in crate::node) fn installed(&mut self, link: LinkId, out: Vec<Output>) -> Installed {
         let mut installed = Installed::No;
-        let no = self.links.no(&link);
+        let no = self.peers.links().no(&link);
         let mut refused = false;
         let mut closes = Vec::new();
         for o in out {
@@ -1422,7 +1422,7 @@ impl Node {
                     error = %e,
                     "Deferred msg2: the transport is between interfaces"
                 );
-                if let Some(no) = self.links.no(&link) {
+                if let Some(no) = self.peers.links().no(&link) {
                     let _ = self.decide(SettleInput::SendFailed { link: no });
                 }
                 return false;
@@ -1431,7 +1431,7 @@ impl Node {
             // The core gives the answer up: its leg goes and its lease comes
             // back, and its close rule closes nothing for it.
             let mut closes = Vec::new();
-            if let Some(no) = self.links.no(&link) {
+            if let Some(no) = self.peers.links().no(&link) {
                 for o in self.decide(SettleInput::Unsendable { link: no }) {
                     match o {
                         Output::Free { lease } => self.free_lease(lease),
@@ -1448,7 +1448,7 @@ impl Node {
                 .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
             return false;
         }
-        let Some(no) = self.links.no(&link) else {
+        let Some(no) = self.peers.links().no(&link) else {
             return true;
         };
         let out = self.decide(SettleInput::Sent { link: no });
@@ -1855,7 +1855,8 @@ impl Node {
         };
         let key = (packet.transport_id, packet.remote_addr.clone());
         let on_link = self
-            .links
+            .peers
+            .links()
             .no(&p.link_id())
             .is_some_and(|no| self.placement(&key).on_link(no));
         let proven = matches!(
@@ -2138,7 +2139,7 @@ impl Node {
             // the entry made at dial goes with it: this leg never promotes.
             // The connection it was set up at is closed, whatever else uses
             // it, and not what the close rule gives.
-            let setup = self.links.get(&link_id).map(|link| Pair {
+            let setup = self.peers.links().get(&link_id).map(|link| Pair {
                 transport: link.transport_id(),
                 addr: link.remote_addr().clone(),
             });
@@ -2182,7 +2183,7 @@ impl Node {
         // dial when the link it holds is this node's own dial, or when this
         // node is the smaller and wins the tie-break, and keeps it on its
         // link otherwise (FRC-1201).
-        let Some(no) = self.links.no(&link_id) else {
+        let Some(no) = self.peers.links().no(&link_id) else {
             debug_assert!(false, "a dial's leg is on a link the core numbered");
             self.stats_mut()
                 .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
@@ -2201,7 +2202,8 @@ impl Node {
         // The peer's pending restart leg, which this dial may have crossed,
         // and what a swap to it would read of the held peering.
         let leg = self
-            .core
+            .peers
+            .core()
             .redials()
             .find(|(p, _)| **p == peer_node_addr)
             .map(|(_, leg)| leg);
@@ -2232,7 +2234,7 @@ impl Node {
                 }
             }
             self.end_handshake(link_id, None, closes).await;
-            if let Some(leg) = self.links.id(leg) {
+            if let Some(leg) = self.peers.links().id(leg) {
                 self.swap_redial(peer_node_addr, leg, rest, swapping, packet.timestamp_ms)
                     .await;
             }

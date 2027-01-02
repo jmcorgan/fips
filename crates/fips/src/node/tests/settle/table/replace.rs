@@ -72,16 +72,13 @@ pub(super) fn dial_of_its_own(node: &mut Node, peer: &NodeAddr) {
     );
     node.forget_leg(held);
     let id = node.allocate_link_id();
-    node.links.open(
-        &mut node.core,
-        crate::transport::Link::new(
-            id,
-            spare.transport,
-            TransportAddr::from_string("spare:3"),
-            fips_core::transport::LinkDirection::Outbound,
-            Duration::from_millis(50),
-        ),
-    );
+    node.peers.open_link(crate::transport::Link::new(
+        id,
+        spare.transport,
+        TransportAddr::from_string("spare:3"),
+        fips_core::transport::LinkDirection::Outbound,
+        Duration::from_millis(50),
+    ));
     node.plant_dial_at(key, id, None);
 }
 
@@ -535,7 +532,7 @@ async fn refused(on: bool) {
     nodes[0].node.handle_msg1(msg1).await;
     let held = nodes[0].node.get_peer(&b).map(|p| p.link_id());
     let old_open = nodes[0].node.get_link(&old).is_some();
-    let leg = nodes[0].node.redials.of(&b);
+    let leg = nodes[0].node.peers.redials().of(&b);
     cleanup_nodes(&mut nodes).await;
     assert_eq!(
         held,

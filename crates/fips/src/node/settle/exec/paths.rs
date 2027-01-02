@@ -17,9 +17,7 @@ use super::plan::{Effect, plan};
 use super::{Facts as Of, Run};
 use crate::node::settle::table::{Cell, Row, Transition, cell};
 use crate::node::{AddrKey, Node};
-use crate::proto::settle::input::Input;
 use crate::proto::settle::links::Pair;
-use crate::proto::settle::output::Output;
 use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{PathRef, Switch};
 use fips_core::transport::LinkId;
@@ -198,7 +196,7 @@ fn key(path: &PathRef) -> AddrKey {
 /// Rebuild the link's lookup at the path's move; the link's record follows
 /// the move when the feed applies it.
 pub(super) fn link_follow(node: &mut Node, _: &mut Run) {
-    node.links.follow(&mut node.core);
+    node.peers.follow_link();
 }
 
 /// Log the path's move.
@@ -238,7 +236,7 @@ pub(super) fn link_claim(node: &mut Node, r: &mut Run) {
     if let Some(f) = of(r)
         && let (Some(link), Some(to)) = (f.link, &f.to)
     {
-        node.links.claimed(&mut node.core, link, key(to));
+        node.peers.claim_path(link, key(to));
     }
 }
 
@@ -334,28 +332,11 @@ impl Node {
     /// unclaim the pair from the link's lookup. The connections the core's
     /// close rule closes for it.
     fn release_core(&mut self, link: LinkId, key: &AddrKey, keep: bool) -> Vec<Pair> {
-        let Some(no) = self.links.no(&link) else {
+        let Some(no) = self.peers.links().no(&link) else {
             return Vec::new();
         };
-        #[cfg(test)]
-        self.resync();
-        let input = Input::Released {
-            link: no,
-            pair: super::super::peers::pair(key),
-            keep,
-        };
-        let out = self.core.step(input, Self::settle_now());
-        self.links.unclaimed(&mut self.core, link, key);
-        self.stepped();
-        out.into_iter()
-            .find_map(|o| {
-                if let Output::Release { closes, .. } = o {
-                    Some(closes)
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_default()
+        self.peers
+            .released((link, no), key, keep, Self::settle_now())
     }
 
     /// Queue the connection at each pair of `closes`, which the core's close

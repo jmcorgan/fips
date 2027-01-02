@@ -33,7 +33,8 @@ async fn check_outcome(nodes: &mut [TestNode], d: usize, r: usize) -> Vec<String
         return bad;
     };
     if dp.our_index() != rp.their_index() || dp.their_index() != rp.our_index() {
-        let direction = |tn: &TestNode, link| tn.node.links.get(&link).map(|l| l.direction());
+        let direction =
+            |tn: &TestNode, link| tn.node.peers.links().get(&link).map(|l| l.direction());
         bad.push(format!(
             "the ends hold different sessions (D our/their {:?}/{:?} on its {:?} link, R \
              our/their {:?}/{:?} on its {:?} link; D's handshake refusals {:?}, R's {:?})",
@@ -294,15 +295,15 @@ fn one_session(nodes: &[TestNode], d: usize, r: usize) -> (bool, String) {
         return (false, "an end holds no peer".into());
     };
     let one = dp.our_index() == rp.their_index() && dp.their_index() == rp.our_index();
-    let dir = |tn: &TestNode, link| tn.node.links.get(&link).map(|l| l.direction());
+    let dir = |tn: &TestNode, link| tn.node.peers.links().get(&link).map(|l| l.direction());
     (
         one,
         format!(
             "D on {:?} (pending legs {}), R on {:?} (pending legs {})",
             dir(&nodes[d], dp.link_id()),
-            nodes[d].node.core.redials().count(),
+            nodes[d].node.peers.core().redials().count(),
             dir(&nodes[r], rp.link_id()),
-            nodes[r].node.core.redials().count(),
+            nodes[r].node.peers.core().redials().count(),
         ),
     )
 }
@@ -381,11 +382,12 @@ async fn both_ends_dialling_after_a_peer_restart_hold_one_session_before_either_
                         .get_peer(&r_addr)
                         .map(|p| (p.link_id(), p.remote_epoch()))
                         == Some(previous);
-                    let leg = nodes[d].node.redials.of(&r_addr).is_some();
+                    let leg = nodes[d].node.peers.redials().of(&r_addr).is_some();
                     let r_own = nodes[r].node.get_peer(&d_addr).is_some_and(|p| {
                         nodes[r]
                             .node
-                            .links
+                            .peers
+                            .links()
                             .get(&p.link_id())
                             .is_some_and(|l| l.direction() == LinkDirection::Outbound)
                     });

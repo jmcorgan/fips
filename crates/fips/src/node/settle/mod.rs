@@ -64,14 +64,10 @@ pub(crate) mod table;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(in crate::node) use decide::{current, held};
 pub(in crate::node) use params::leg_params;
+pub(in crate::node) use peers::{BindMap, HandshakeMap, Lent, PeerMap, PeerTable, Redial};
 #[cfg(test)]
-pub(in crate::node) use peers::recorded;
-pub(in crate::node) use peers::{
-    BindMap, HandshakeMap, Lent, LinkTable, PeerMap, PeerTable, Redial, RedialMap,
-};
+pub(in crate::node) use peers::{LinkTable, recorded};
 
 /// The settlement core's handshake legs as the node holds them, on the peer
 /// clock's instants and keyed by the link table's numbers. The transition
@@ -101,19 +97,19 @@ impl crate::node::Node {
 
     /// The settlement core's restart gates, the node's one copy.
     pub(in crate::node) fn gates(&self) -> &Gates {
-        self.core.gates()
+        self.peers.core().gates()
     }
 
     /// [`Node::gates`], to write past the core's decisions, for a test that
     /// plants a memory (test builds only).
     #[cfg(test)]
     pub(in crate::node) fn gates_mut(&mut self) -> &mut Gates {
-        self.core.gates_mut().0
+        self.peers.raw_core().gates_mut().0
     }
 
     /// The settlement core's handshake legs, the node's one copy.
     pub(in crate::node) fn legs(&self) -> &Legs {
-        self.core.legs()
+        self.peers.core().legs()
     }
 
     /// Mark the node as built past its writers, for a test helper that makes
@@ -121,7 +117,7 @@ impl crate::node::Node {
     /// the rest of the test.
     #[cfg(test)]
     pub(in crate::node) fn plant(&mut self) {
-        self.links.plant();
+        self.peers.raw_links().plant();
     }
 
     /// Whether a test has written any of the node's per-peer maps past its
@@ -129,7 +125,7 @@ impl crate::node::Node {
     #[cfg(test)]
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub(in crate::node) fn planted(&self) -> bool {
-        self.links.planted()
+        self.peers.links().planted()
             || self.peers.planted()
             || self.peers_by_index.planted()
             || self.handshakes.planted()

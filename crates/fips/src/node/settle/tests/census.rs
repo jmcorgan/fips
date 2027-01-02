@@ -81,13 +81,15 @@ const NODE: &[(&str, Held)] = &[
     ("bloom_state", Facets(&[Facet::Bloom])),
     ("coord_cache", Exempt(BY_DEST)),
     ("path_mtus", Facets(&[Facet::PathMtu])),
-    ("links", Table),
     (
         "runtime",
         Facets(&[Facet::Verified, Facet::Connection, Facet::Bootstrap]),
     ),
     ("handshakes", Table),
-    ("peers", Facets(&[])),
+    (
+        "peers",
+        Facets(&[Facet::Dampener, Facet::Silent, Facet::Replayed]),
+    ),
     ("sessions", Facets(&[Facet::Session])),
     ("identity_cache", Facets(&[Facet::Identity])),
     ("tun_hold", Exempt(HELD)),
@@ -104,16 +106,10 @@ const NODE: &[(&str, Held)] = &[
     ("length_budget", Exempt(LATCH)),
     ("handshake_budget", Exempt(LATCH)),
     ("msgtype_budget", Exempt(LATCH)),
-    ("redials", Table),
     (
         "tree_carry",
         Exempt("a mutation-lane break's stamp, taken by the install that follows"),
     ),
-    (
-        "core",
-        Facets(&[Facet::Dampener, Facet::Silent, Facet::Replayed]),
-    ),
-    ("inputs", Exempt(COUNT)),
     ("link_records", Facets(&[Facet::Records])),
     (
         "paths",
@@ -151,6 +147,13 @@ const NODE: &[(&str, Held)] = &[
 /// Every field of the peer table, with what holds it.
 const PEERS: &[(&str, Held)] = &[
     ("peers", Table),
+    (
+        "core",
+        Facets(&[Facet::Dampener, Facet::Silent, Facet::Replayed]),
+    ),
+    ("links", Table),
+    ("redials", Table),
+    ("inputs", Exempt(COUNT)),
     (
         "indices",
         Exempt("allocates the indices the rekey machine holds, whose row says when they go"),
@@ -712,13 +715,8 @@ fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_ta
 
     for (_, field, ty) in fields(&NODE_SOURCE, "Node") {
         let listed = NODE.iter().find(|(f, _)| *f == field).map(|(_, held)| held);
-        // The settlement core's table is no map wrapper: it holds the link
-        // records the link table's index is derived from, the handshake
-        // legs, keyed by the link table's numbers, the restart gates'
-        // facets and the peers it holds. Nor is the peer table, whose own
-        // fields are asked below.
-        let wrapper =
-            ty.starts_with("settle::") && !["settle::Core", "settle::PeerTable"].contains(&ty);
+        // The peer table is no map wrapper: its own fields are asked below.
+        let wrapper = ty.starts_with("settle::") && ty != "settle::PeerTable";
         assert_eq!(
             wrapper,
             matches!(listed, Some(Table)),
@@ -726,6 +724,10 @@ fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_ta
              exactly when the census says the table holds it"
         );
     }
+    // Nor is the settlement core's table, which the peer table holds: it has the
+    // link records the link table's index is derived from, the handshake legs,
+    // keyed by the link table's numbers, the restart gates' facets and the peers
+    // it holds.
     for (_, field, ty) in fields(&PEERS_SOURCE, "PeerTable") {
         let listed = PEERS.iter().find(|(f, _)| *f == field);
         assert_eq!(

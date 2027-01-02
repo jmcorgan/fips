@@ -1858,7 +1858,7 @@ async fn a_redial_our_own_dial_beats_is_closed_at_its_first_frame() {
     let mut names = names(&nodes);
     names.extend([(s2, "S2"), (l2, "L2")]);
     let (s, l) = (*nodes[0].node.node_addr(), *nodes[1].node.node_addr());
-    let redial = nodes[0].node.redials.of(&l);
+    let redial = nodes[0].node.peers.redials().of(&l);
     let redial = redial.expect("precondition: S holds L's dial as a redial");
 
     let tape = Tape::on(&nodes[0].node);

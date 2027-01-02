@@ -227,8 +227,9 @@ async fn chartest_msg1_duplicate_pending_resends_stored_msg2() {
         LinkDirection::Inbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(link_id, link);
-    node.links
+    node.peers.raw_links().raw().insert(link_id, link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, peer_addr.clone()), link_id);
     // The index the node drew for the answer before it wrote the msg2.
@@ -388,8 +389,9 @@ async fn chartest_msg1_inbound_promote_defers_pending_outbound_to_same_identity(
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(out_link, out_l);
-    node.links
+    node.peers.raw_links().raw().insert(out_link, out_l);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, out_addr.clone()), out_link);
     node.plant_dial_at((transport_id, out_index.as_u32()), out_link, None);
@@ -456,8 +458,9 @@ fn seed_dial(
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(out_link, link);
-    node.links
+    node.peers.raw_links().raw().insert(out_link, link);
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((transport_id, addr.clone()), out_link);
     node.plant_dial_at((transport_id, out_index.as_u32()), out_link, None);
@@ -639,12 +642,15 @@ async fn chartest_msg1_at_cap_from_the_address_we_are_dialing_leaves_our_dial_in
     );
     assert_eq!(node.peer_count(), 2, "no peer adopted at the cap");
     assert_eq!(
-        node.links.index().get(&(transport_id, peer_addr.clone())),
+        node.peers
+            .links()
+            .index()
+            .get(&(transport_id, peer_addr.clone())),
         Some(&out_link),
         "our own dial keeps the address mapping it was registered under"
     );
     assert!(
-        node.links.contains_key(&out_link),
+        node.peers.links().contains_key(&out_link),
         "our own dial keeps its link"
     );
     assert!(node.has_pending_leg(&out_link));
@@ -728,7 +734,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
         .start_handshake(keypair_a, epoch_a, LegStamp::at(1000))
         .unwrap();
     let wire_msg1_a = build_msg1(out_index_a, &noise_msg1_a);
-    node_a.links.raw().insert(
+    node_a.peers.raw_links().raw().insert(
         link_a_out,
         Link::connectionless(
             link_a_out,
@@ -739,7 +745,8 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
         ),
     );
     node_a
-        .links
+        .peers
+        .raw_links()
         .raw_index()
         .insert((transport_id_a, remote_addr_b.clone()), link_a_out);
     node_a.plant_dial_at((transport_id_a, out_index_a.as_u32()), link_a_out, None);
@@ -765,7 +772,7 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
         .start_handshake(keypair_b, epoch_b, LegStamp::at(1000))
         .unwrap();
     let wire_msg1_b = build_msg1(out_index_b, &noise_msg1_b);
-    node_b.links.raw().insert(
+    node_b.peers.raw_links().raw().insert(
         link_b_out,
         Link::connectionless(
             link_b_out,
@@ -776,7 +783,8 @@ async fn chartest_cross_connection_tiebreak_winner_and_loser() {
         ),
     );
     node_b
-        .links
+        .peers
+        .raw_links()
         .raw_index()
         .insert((transport_id_b, remote_addr_a.clone()), link_b_out);
     node_b.plant_dial_at((transport_id_b, out_index_b.as_u32()), link_b_out, None);

@@ -59,8 +59,9 @@ tests.
   put in the map. The clause on real nodes is in
   `../../tests/settle/live.rs`.
 - `peers.rs`: the peer table: that links are numbered from one and no number is
-  given twice, and that an index it lent comes back from a session of another key
-  and from a move of a peer it does not hold.
+  given twice, that an index it lent comes back from a session of another key
+  and from a move of a peer it does not hold, and where a move leaves a held
+  peer.
 - `plan.rs`: each transition's plan against the statements its sites ran,
   in their order, written beside each effect; that every transition but a
   cutover has a list and every effect is in one; each announcing
@@ -93,12 +94,14 @@ tests.
   files that close only flows and channels, and a path machine counts under
   either name, `Bundle` or `PeerBundle`; that the settlement core's table
   is stepped, polled, reaped and closed (`Table::step`, `poll`, `reap_leg`,
-  `close`) only from `../decide.rs` and the two path feeds of `../exec/`,
+  `close`) only in `../peers/step.rs`, whose methods that do it are called only
+  from `../decide.rs` and the two path feeds of `../exec/`,
   `pathed_core` and `release_core`, each with its reason; that only
   `crates/fips/src/peer/active.rs` asks the join for a change of machines, one function
   for each, and that only `../exec/` calls those functions in the node's
   code but for a crossing's move and a redial proven on the held link at
-  their sites, and the peer table, which lends them the index allocator; and that the settlement
+  their sites, and the peer table, which lends them the index allocator; and
+  that the settlement
   core's gate constants, the rekey machine's parameters and constants and
   the node-address ordering (`cross_connection_winner`, and a comparison
   or `cmp` of a node address) appear in fips-mesh only on its exempt
@@ -109,8 +112,14 @@ tests.
   comparisons of NAT traversal and the BLE transport, which choose before
   any handshake or below the link layer.
   Each scan finds planted lines of every shape it reads.
+- `writers.rs`: that each method that changes the peer table, but for the steps
+  `scans.rs` lists and those that hand out a peer to change in place, is called
+  only from the functions on its list, each of which still calls it; the same of
+  each function of `Node` that only passes such a change on; and that no code
+  outside the table takes the whole of it to write, by a borrow, a pattern or an
+  assignment, which a call through another name than `peers` takes.
 
-`owners.rs`, `remove.rs` and `scans.rs` walk the source with `crates/fips/src/node/tests/survivors.rs`'s
+`owners.rs`, `remove.rs`, `scans.rs` and `writers.rs` walk the source with `crates/fips/src/node/tests/survivors.rs`'s
 `sources`, and name each file with its `label`: the file's path below `src/`,
 its components joined with `/`, which is what their lists of allowed sites are
 written in. They read each file as it is checked out; every scan in them reads

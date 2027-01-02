@@ -366,9 +366,12 @@ async fn msg2_reply_to_dead_tcp_link_returns_without_dialing() {
         0,
         "a failed msg2 send discards the handshake"
     );
-    assert!(node.links.is_empty(), "the half-built link is torn down");
     assert!(
-        node.links.index().is_empty(),
+        node.peers.links().is_empty(),
+        "the half-built link is torn down"
+    );
+    assert!(
+        node.peers.links().index().is_empty(),
         "the half-built link is unindexed"
     );
     stop_all(&mut node).await;
@@ -415,7 +418,7 @@ fn elsewhere() -> TransportAddr {
 /// as if the node had been the initiator.
 fn make_link_outbound(node: &mut Node, peer: &NodeAddr) {
     let link_id = node.get_peer(peer).unwrap().link_id();
-    let old = node.links.get(&link_id).expect("the peer's link");
+    let old = node.peers.links().get(&link_id).expect("the peer's link");
     let link = Link::new(
         link_id,
         old.transport_id(),
@@ -423,7 +426,7 @@ fn make_link_outbound(node: &mut Node, peer: &NodeAddr) {
         LinkDirection::Outbound,
         old.base_rtt(),
     );
-    node.links.raw().insert(link_id, link);
+    node.peers.raw_links().raw().insert(link_id, link);
 }
 
 /// Age `peer`'s session past the rekey trigger of a default config.
@@ -453,7 +456,7 @@ fn dial_leg(node: &mut Node, addr: &TransportAddr, now_ms: u64, due_ms: u64) -> 
         )
         .unwrap();
     let wire = build_msg1(our_index, &noise_msg1);
-    node.links.raw().insert(
+    node.peers.raw_links().raw().insert(
         link_id,
         Link::new(
             link_id,
@@ -463,7 +466,8 @@ fn dial_leg(node: &mut Node, addr: &TransportAddr, now_ms: u64, due_ms: u64) -> 
             Duration::from_millis(100),
         ),
     );
-    node.links
+    node.peers
+        .raw_links()
         .raw_index()
         .insert((tcp_id, addr.clone()), link_id);
     let mut machine = Handshake::new_outbound(target, LegStamp::at(now_ms));
@@ -1030,7 +1034,7 @@ async fn arm_site(row: ReplySite, bh: &Blackhole) -> (Node, std::net::TcpStream,
             let (mut node, _tx, _) = node_with_udp_and_tcp(CONNECT_TIMEOUT_MS).await;
             let far_end = prime_link(&node, bh).await;
             let link_id = node.allocate_link_id();
-            node.links.raw().insert(
+            node.peers.raw_links().raw().insert(
                 link_id,
                 Link::new(
                     link_id,
@@ -1040,7 +1044,8 @@ async fn arm_site(row: ReplySite, bh: &Blackhole) -> (Node, std::net::TcpStream,
                     Duration::from_millis(100),
                 ),
             );
-            node.links
+            node.peers
+                .raw_links()
                 .raw_index()
                 .insert((tcp_id, link.clone()), link_id);
             // The index the node drew for the answer before it wrote the
@@ -1422,7 +1427,10 @@ fn hold_probing_alias(node: &mut Node, peer: &NodeAddr, tid: TransportId, from: 
         "precondition: the pair is held and Probing"
     );
     let link_id = p.link_id();
-    node.links.raw_index().insert((tid, from.clone()), link_id);
+    node.peers
+        .raw_links()
+        .raw_index()
+        .insert((tid, from.clone()), link_id);
 }
 
 /// [`hold_probing_alias`], with the held path then given up on: Dead, and
@@ -1499,7 +1507,7 @@ async fn a_rekey_msg1_from_a_probing_path_is_answered_as_a_redial_on_its_own_con
     let bh = Blackhole::open(false);
     let (mut node, sender, sender_addr, _far_end) = peer_on_tcp(&bh).await;
     let out = rekey_msg1_from_a_probing_path(&mut node, &sender, &sender_addr).await;
-    let redial = node.redials.of(&sender_addr).is_some();
+    let redial = node.peers.redials().of(&sender_addr).is_some();
     let stats = node.stats().handshake.snapshot();
     stop_all(&mut node).await;
     assert_eq!(
@@ -1526,7 +1534,7 @@ async fn a_rekey_msg1_from_a_never_acked_dead_path_is_answered_as_a_redial_while
     let bh = Blackhole::open(false);
     let (mut node, sender, sender_addr, _far_end) = peer_on_tcp(&bh).await;
     let out = msg1_from(&mut node, &sender, &sender_addr, hold_dead).await;
-    let redial = node.redials.of(&sender_addr).is_some();
+    let redial = node.peers.redials().of(&sender_addr).is_some();
     let stats = node.stats().handshake.snapshot();
     stop_all(&mut node).await;
     assert_eq!(
@@ -1731,7 +1739,7 @@ fn may_dial_allows_only_an_outbound_link_s_dial_address_on_its_transport() {
         (inb, LinkDirection::Inbound),
     ] {
         let link = Link::new(id, tcp, dialed.clone(), dir, Duration::from_millis(100));
-        node.links.raw().insert(id, link);
+        node.peers.raw_links().raw().insert(id, link);
     }
 
     assert!(node.may_dial(out, tcp, &dialed), "outbound, dial address");

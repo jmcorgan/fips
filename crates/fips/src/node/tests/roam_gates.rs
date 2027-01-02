@@ -166,7 +166,8 @@ async fn an_admin_disconnect_of_the_held_peer_drops_its_pending_redial_and_a_lat
     let a = pair.a_addr();
     let pending = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("precondition: armed");
     let npub = pair.nodes[0].node.npub();
@@ -177,9 +178,9 @@ async fn an_admin_disconnect_of_the_held_peer_drops_its_pending_redial_and_a_lat
         .expect("precondition: the disconnect runs");
     let b = &pair.nodes[1].node;
     assert!(
-        b.redials.of(&a).is_none()
+        b.peers.redials().of(&a).is_none()
             && b.handshakes.get(&pending.link).is_none()
-            && b.links.get(&pending.link).is_none()
+            && b.peers.links().get(&pending.link).is_none()
             && !b.peers.indices().is_allocated(pending.index),
         "defect: the pending redial outlived the disconnect"
     );
@@ -228,7 +229,7 @@ async fn a_redial_from_an_identity_the_acl_denies_is_refused_before_an_index_is_
         r.redials == 0
             && r.bad_state >= 1
             && most == allocated
-            && pair.nodes[1].node.redials.of(&a).is_none(),
+            && pair.nodes[1].node.peers.redials().of(&a).is_none(),
         "defect: {r:?} indices {allocated} -> at most {most}"
     );
     cleanup_nodes(&mut pair.nodes).await;
@@ -259,7 +260,9 @@ async fn a_redial_during_the_silent_session_back_off_is_refused() {
     pair.run(10).await;
     let r = since(&counters(&pair), &was);
     assert!(
-        r.redials == 0 && r.silent_backoff >= 1 && pair.nodes[1].node.redials.of(&a).is_none(),
+        r.redials == 0
+            && r.silent_backoff >= 1
+            && pair.nodes[1].node.peers.redials().of(&a).is_none(),
         "defect: {r:?}"
     );
     cleanup_nodes(&mut pair.nodes).await;
@@ -407,7 +410,7 @@ async fn a_second_msg1_of_a_two_path_dial_within_1_s_of_an_unheard_peering_is_re
         r.redials == 0
             && r.bad_state == 1
             && !slow_answered
-            && pair.nodes[1].node.redials.of(&a).is_none()
+            && pair.nodes[1].node.peers.redials().of(&a).is_none()
             && pair.nodes[1].node.get_peer(&a).map(|p| p.link_id()) == Some(link_f),
         "defect: S's msg1 inside the unheard floor was not refused as a replacement: {r:?} answered {slow_answered}"
     );
@@ -428,7 +431,7 @@ async fn a_second_msg1_of_a_two_path_dial_within_1_s_of_an_unheard_peering_is_re
     assert!(
         b.get_peer(&a)
             .is_some_and(|p| p.link_id() == link_f && p.heard())
-            && b.redials.of(&a).is_none(),
+            && b.peers.redials().of(&a).is_none(),
         "defect: B does not hold one proven peering on F"
     );
     cleanup_nodes(&mut pair.nodes).await;

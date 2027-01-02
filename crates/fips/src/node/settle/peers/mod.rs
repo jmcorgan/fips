@@ -1,18 +1,22 @@
-//! Everything the node holds of its peers, in one owner.
+//! What the node holds of its peers, in one owner.
 //!
-//! [`PeerTable`] holds the authenticated peers, the session indices that are
-//! out and the links' numbers. It decides and never acts: it opens no
-//! connection, sends nothing, reads no clock and logs nothing, and names no part
-//! of the node. What needs any of those is given to it, or is left to the
-//! caller. Two of its calls of an active peer, which build a peer and move one
-//! onto another session, have the peer read the peer clock itself.
+//! [`PeerTable`] holds the authenticated peers, the settlement core, the links,
+//! the pending redials, the session indices and the links' numbers. It decides
+//! and never acts: it opens no connection, sends nothing, reads no clock and
+//! logs nothing, and names no part of the node. What needs any of those is given
+//! to it, or is left to the caller. So nothing of these changes but by a method
+//! here, and a method that changes the core rebuilds what is cached of it. Two
+//! of its calls of an active peer, which build a peer and move one onto another
+//! session, have the peer read the peer clock itself.
 
 mod links;
 mod machines;
 mod maps;
+mod step;
 
 use std::ops::Deref;
 
+use crate::node::settle::Core;
 use crate::peer::ActivePeer;
 use crate::utils::index::IndexAllocator;
 use fips_core::identity::NodeAddr;
@@ -23,6 +27,8 @@ pub(in crate::node) use links::{LinkTable, pair};
 pub(in crate::node) use links::{Paths, recorded};
 pub(in crate::node) use machines::Lent;
 pub(in crate::node) use maps::{BindMap, HandshakeMap, PeerMap, Redial, RedialMap};
+#[cfg(any(test, debug_assertions))]
+pub(in crate::node) use step::{current, last};
 
 /// The node's peers.
 ///
@@ -32,6 +38,30 @@ pub(in crate::node) use maps::{BindMap, HandshakeMap, PeerMap, Redial, RedialMap
 pub(in crate::node) struct PeerTable {
     /// The authenticated peers, by their verified address.
     peers: PeerMap,
+    /// The settlement core's table, the one copy of each of its parts the
+    /// node holds ([`Core`]). Its link records are those the link table's index
+    /// is derived from (`links`). Its handshake legs are those in flight: each
+    /// dial's and each answer's msg1, resend schedule, deadline and the session
+    /// index lease it holds, keyed by the link table's number for its link; a
+    /// dial's msg2 is found by the index its msg1 carried. Its restart gates
+    /// remember of each peer identity when its last accepted restart or
+    /// replacement of a heard peering stamped the dampener, the ephemerals of
+    /// the msg1s that promoted a peering not yet heard from, and its link
+    /// sessions that ended without one authenticated frame, which drive the
+    /// msg1 refusal, with the msg1s that refusal has refused, for the lines
+    /// that report them; keyed on identity and held here rather than on
+    /// [`ActivePeer`], because the teardown, replacement or removal they bound
+    /// destroys the peer entry itself.
+    core: Core,
+    /// The active links, with the lookup of the link at a pair.
+    links: LinkTable,
+    /// The pending redials, one per held identity at most: a cache of
+    /// `core`'s, by each leg's link and index, rebuilt after every step.
+    redials: RedialMap,
+    /// How many inputs of each kind the core was handed, by the input's name
+    /// (test builds only).
+    #[cfg(test)]
+    inputs: std::collections::BTreeMap<&'static str, u64>,
     /// The session indices that are out, each drawn for a handshake or a
     /// rekey and given back when its lease goes.
     indices: IndexAllocator,
@@ -57,10 +87,15 @@ impl<'a> IntoIterator for &'a PeerTable {
 }
 
 impl PeerTable {
-    /// The table of a node with no peers.
-    pub(in crate::node) fn new() -> Self {
+    /// The table of a node with no peers, which decides by `core`.
+    pub(in crate::node) fn new(core: Core) -> Self {
         Self {
             peers: PeerMap::default(),
+            core,
+            links: LinkTable::default(),
+            redials: RedialMap::default(),
+            #[cfg(test)]
+            inputs: std::collections::BTreeMap::new(),
             indices: IndexAllocator::new(),
             next_link: 1,
         }

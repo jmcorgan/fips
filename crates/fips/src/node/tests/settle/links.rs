@@ -47,7 +47,7 @@ async fn crossed_entry(on: bool, dial: Dial) {
         "precondition: the smaller node moved to its outbound session"
     );
     let link = held(&nodes[s], &l_addr);
-    let index = nodes[s].node.links.index().clone();
+    let index = nodes[s].node.peers.links().index().clone();
     cleanup_nodes(&mut nodes).await;
     assert_eq!(
         index.get(&to).copied(),
@@ -105,7 +105,7 @@ async fn roamed_pair(on: bool) {
         .and_then(|p| p.active_path())
         .map(|p| (p.transport_id(), p.addr().clone()));
     let link = held(&nodes[0], &peer);
-    let index = nodes[0].node.links.index().clone();
+    let index = nodes[0].node.peers.links().index().clone();
     cleanup_nodes(&mut nodes).await;
     assert_eq!(
         active,
@@ -150,7 +150,8 @@ async fn a_second_path_proven_through_frames_is_named_in_the_link_index_with_mul
         .past_feed();
     let named = nodes[0]
         .node
-        .links
+        .peers
+        .links()
         .index()
         .get(&(t2(), b2.clone()))
         .copied();

@@ -181,7 +181,7 @@ async fn second_path_then_genuine_rekey(other_transport: bool) {
     );
     assert!(
         receives(&s.sock_b).await
-            && s.node.redials.of(&s.sender_addr).is_some()
+            && s.node.peers.redials().of(&s.sender_addr).is_some()
             && off_link(&s.node) == refused_before,
         "defect: the second-path msg1 must be answered at its source as a redial"
     );
@@ -271,7 +271,7 @@ async fn a_second_path_msg1_does_not_make_us_abandon_our_own_rekey() {
         "a msg1 off the established link must arm no pending"
     );
     assert!(
-        s.node.redials.of(&sender_addr).is_some() && off_link(&s.node) == refused_before,
+        s.node.peers.redials().of(&sender_addr).is_some() && off_link(&s.node) == refused_before,
         "defect: the second-path msg1 must be answered as a redial"
     );
 

@@ -366,7 +366,7 @@ async fn a_copy_of_a_rekey_msg1_on_a_second_transport_is_refused_and_logs_that_i
     assert_eq!(field(&line, "remote_addr"), addr2.to_string(), "{line}");
     assert_eq!(field(&line, "msg1_dg"), msg1_tag(&rekey), "{line}");
     assert!(
-        e.node.redials.of(&e.peer).is_none(),
+        e.node.peers.redials().of(&e.peer).is_none(),
         "the refused copy armed no redial"
     );
     stop_transport(&mut e.node, tid).await;
@@ -549,8 +549,11 @@ pub(super) fn pending_inbound(node: &mut Node, tid: TransportId, addr: &Transpor
         LinkDirection::Inbound,
         Duration::from_millis(100),
     );
-    node.links.raw().insert(link_id, link);
-    node.links.raw_index().insert((tid, addr.clone()), link_id);
+    node.peers.raw_links().raw().insert(link_id, link);
+    node.peers
+        .raw_links()
+        .raw_index()
+        .insert((tid, addr.clone()), link_id);
     // The index the node drew for the answer before it wrote the msg2.
     let lease = node.peers.lease().unwrap();
     node.seed_handshake(
@@ -705,7 +708,7 @@ async fn dial(from: &mut Side, to: &Side) -> (Vec<u8>, SessionIndex) {
         .unwrap();
     let wire = build_msg1(our_index, &noise_msg1);
     machine.set_conn_handshake_msg1(wire.clone());
-    from.node.links.raw().insert(
+    from.node.peers.raw_links().raw().insert(
         link_id,
         Link::connectionless(
             link_id,
@@ -716,7 +719,8 @@ async fn dial(from: &mut Side, to: &Side) -> (Vec<u8>, SessionIndex) {
         ),
     );
     from.node
-        .links
+        .peers
+        .raw_links()
         .raw_index()
         .insert((tid, to.addr.clone()), link_id);
     from.node

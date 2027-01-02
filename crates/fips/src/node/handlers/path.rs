@@ -493,11 +493,14 @@ impl Node {
             .peers
             .get(node_addr)
             .is_some_and(|p| !self.peer_allowed(p.identity()));
+        let Some(peer) = self.peers.get(node_addr) else {
+            return Ran::default();
+        };
+        let link = self.peers.links().no(&peer.link_id());
         let Some(peer) = self.peers.get_mut(node_addr) else {
             return Ran::default();
         };
         let cost = peer.live_cost();
-        let link = self.links.no(&peer.link_id());
         let Some(bundle) = peer.bundle_mut() else {
             return Ran::default();
         };
@@ -898,8 +901,8 @@ impl Node {
         out: Outputs<UdpSlot>,
     ) {
         let held = self.peers.get(node_addr).map(|p| p.link_id());
-        let no = held.and_then(|link| self.links.no(&link));
-        let gone = left.and_then(|link| self.links.no(&link));
+        let no = held.and_then(|link| self.peers.links().no(&link));
+        let gone = left.and_then(|link| self.peers.links().no(&link));
         let link = left.or(held);
         let bundle = self.peers.get(node_addr).and_then(|p| p.bundle());
         let steps = pathed(*node_addr, out, bundle, no, gone);

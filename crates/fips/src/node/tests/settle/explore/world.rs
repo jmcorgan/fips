@@ -779,7 +779,8 @@ fn dial_seen(world: &World, from: usize, to: usize) -> Option<(LinkState, bool, 
     let node = &world.nodes[from].node;
     let (tid, addr) = &world.ends[to][0];
     let link = node
-        .links
+        .peers
+        .links()
         .values()
         .find(|l| l.transport_id() == *tid && l.remote_addr() == addr)?;
     let id = link.link_id();
@@ -988,7 +989,7 @@ async fn second_transport(on: bool) {
             let node = &world.nodes[at].node;
             let addr = world.nodes[peer].node.node_addr();
             node.get_peer(addr)
-                .and_then(|p| node.links.get(&p.link_id()))
+                .and_then(|p| node.peers.links().get(&p.link_id()))
                 .map(|l| l.transport_id())
         })
         .collect();
@@ -1298,7 +1299,7 @@ fn held_on(world: &World) -> Vec<Option<TransportId>> {
             let node = &world.nodes[at].node;
             let addr = world.nodes[peer].node.node_addr();
             node.get_peer(addr)
-                .and_then(|p| node.links.get(&p.link_id()))
+                .and_then(|p| node.peers.links().get(&p.link_id()))
                 .map(|l| l.transport_id())
         })
         .collect()

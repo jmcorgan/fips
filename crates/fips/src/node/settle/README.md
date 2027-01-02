@@ -21,48 +21,45 @@ field, at once.
 - `mod.rs`: the module doc, the `reads!` macro that gives each wrapper its
   `Deref`, its `&wrapper` iteration and, under `cfg(test)`, its `raw` and
   `planted`, the re-exports `Node` uses, `Core`, `Legs` and `Gates`, the
-  settlement core's table, handshake legs and restart gates as the node
-  holds them (`Node.core` is its one copy of the table, in any build, and
-  decides through `Table::step`), and the `Node` methods of this level:
-  `gates` and `legs`, which read those parts of `Node.core`, and under
-  `cfg(test)` `gates_mut`, for a test that plants a memory; `audit_live`, which each node entry that can
-  change a map calls on its way out (the audit in a debug build, nothing
-  in a release one); and, for tests, `plant` and `planted`.
-- `peers/`: `PeerTable`, the owner of what the node holds of its peers
-  (`Node.peers`), and the map wrappers: the peers, the links with the lookup by
-  pair, the handshakes in flight, the session indices and the pending redials.
-  It holds the index allocator and the next link's number too.
-  It has a README of its own.
+  settlement core's table, handshake legs and restart gates as the node holds
+  them (the one copy of the table, in any build, is the peer table's `core`),
+  and the `Node` methods of this level: `gates` and `legs`, which read those
+  parts of it, and under `cfg(test)` `gates_mut`, for a test that plants a
+  memory; `audit_live`, which each node entry that can change a map calls on its
+  way out (the audit in a debug build, nothing in a release one); and, for
+  tests, `plant` and `planted`.
+- `peers/`: `PeerTable` (`Node.peers`), the owner of what the node holds of its
+  peers: the authenticated peers, the settlement core with every step of it, the
+  links with the lookup by pair, the pending redials, the index allocator and the
+  next link's number. The wrappers of the handshakes in flight and of the bound
+  session indices, which `Node` still holds as fields, are defined there too. It
+  has a README of its own.
 - `params.rs`: `settle_params`, the settlement core's parameters for a
   node's configuration: the core's defaults with the handshake timeout,
   the msg1 resend interval, multiplier and count, the cap on answers in
   flight and the max-peers cap taken from the configuration, and nothing
   else, so the gate constants stay the core's; and `leg_params`, the same
-  for the node's own handshake legs (the core's, in `Node.core`), with the deadline one
+  for the node's own handshake legs (the core's), with the deadline one
   millisecond later, since the node reaps a leg once it has been idle
   longer than the timeout in whole milliseconds and the core reaps at its
-  deadline. The node's restart gates (the core's `Gates`, in `Node.core`)
-  read `settle_params`, and `Node.core`, the node's one copy of the core's
-  table, is built with them. The handshake legs in that table are counted
+  deadline. The node's restart gates (the core's `Gates`)
+  read `settle_params`, and the node's one copy of the core's
+  table is built with them. The handshake legs in that table are counted
   from `leg_params`' deadline, so a leg opened at the instant the node
   stamped it is reaped at the node's tick.
-- `decide.rs`: the settlement core's decisions, taken by the node. Each
-  decision site builds the core's `Input` after any Noise read and hands
-  it to `Node::decide` (or `decide_at`, for an input that opens a leg the
-  node stamped earlier), which steps `Node.core` at `Node::settle_now` and
-  returns the outputs for the site to run in order; `Node::core_tick` runs
-  the legs' timers and `Node::reap` one leg's reap. `Node::stepped`, after
-  every step, rebuilds the caches of the core's state the node reads on
-  its hot paths: the link table's index and the pending redials by their
-  legs' indices (`RedialMap`). `decide_removal` runs a removal the core
-  decides (a dead link, an orphaned bundle, a `Disconnect`, an operator
-  disconnect or a rekey teardown), `give_up` tells the core of a dial the
-  node gave up for a cause the core has no timer for, and `close_each`
-  closes the connections a close rule named. `unadopt`, in test builds
-  only, stops holding a peer in the core after a test removed it by a
-  removal of its own (`exec/remove.rs`). In a test build `decide` first runs the
-  node's `resync`, which writes into `Node.core` what a test wrote past
-  the writers, and counts the inputs by kind (`Node::seen`).
+- `decide.rs`: the settlement core's decisions, taken by the node. Each decision
+  site builds the core's `Input` after any Noise read and hands it to
+  `Node::decide` (or `decide_at`, for an input that opens a leg the node stamped
+  earlier), which steps the core through the peer table at `Node::settle_now`
+  and returns the outputs for the site to run in order; `Node::core_tick` runs
+  the legs' timers and `Node::reap` one leg's reap. `decide_removal` runs a
+  removal the core decides (a dead link, an orphaned bundle, a `Disconnect`, an
+  operator disconnect or a rekey teardown), `give_up` tells the core of a dial
+  the node gave up for a cause the core has no timer for, and `close_each`
+  closes the connections a close rule named. `unadopt`, in test builds only,
+  stops holding a peer in the core after a test removed it by a removal of its
+  own (`exec/remove.rs`), and `seen` gives how many inputs of a kind the core
+  was handed.
 - `audit.rs`: the coherence of the maps, one function per clause, each
   naming what breaks it, and `live`, which runs every clause and panics on
   the first that fails, naming the node entry and the clause. Compiled in
@@ -110,11 +107,12 @@ field, at once.
   map is a change of behaviour and is made, and tested, as one.
 - The link table's lookup is derived from the core's link records, not
   written: each of the table's writers changes the records, through the
-  core, and rebuilds the lookup before it returns, and the records are
-  private to the table, so nothing else can change them. A new way to
+  core, and rebuilds the lookup before it returns, and the peer table hands
+  neither the core nor the link table out to be written, so nothing else can
+  change them. A new way to
   change a record is a new writer that rebuilds.
 - `raw` and the other `raw_*` methods are for tests that build a state no
-  writer builds. They set the wrapper's `planted` flag, which marks the node
+  writer builds. A wrapper's set its `planted` flag, which marks the node
   as written past its writers, and the live audit skips a marked node for
   the rest of the test. A test that can build its state through the writers
   uses them: every mark costs the audit that node. `testing/check-audit-reach.py`
@@ -129,13 +127,14 @@ field, at once.
   change of machines, and only `exec/` asks the active peer, but for a
   crossing's move at its site and a redial proven on the held link at its
   site (`handlers/redial.rs`'s `adopt_redial`), each through the method of the
-  same name of the peer table, which lends the machines its index allocator. `tests/scans.rs` holds the
-  code to each, with its exemptions and their reasons.
+  same name of the peer table, which lends the machines its index allocator.
+  `tests/scans.rs` holds the code to each, with its exemptions and their reasons.
   Its rule states what the code does today; a cell the code does not match is
   a wrong cell or a wrong site, and a change of what a transition does changes
   the cell and its golden line in the same commit.
 - The settlement core's table is stepped, polled, reaped and closed only
-  from `decide.rs`, which hands the outputs back to the decision sites to
+  in `peers/step.rs`, by methods that rebuild the caches of its state. Those are
+  called only from `decide.rs`, which hands the outputs back to the decision sites to
   run in order (its `hear` runs none of a heard frame's outputs), and from
   the two path feeds of `exec/`: `pathed_core`, which makes the core's link
   record follow a path input the bundle already decided and runs none of

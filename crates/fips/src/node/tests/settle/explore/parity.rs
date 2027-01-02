@@ -331,7 +331,8 @@ impl Walk {
             None => return Err("it holds its peer with no session".to_string()),
         };
         let link = node
-            .links
+            .peers
+            .links()
             .get(&peer.link_id())
             .ok_or("it holds its peer with no link record")?;
         let dir = match link.direction() {

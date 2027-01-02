@@ -53,16 +53,12 @@ use fips_core::transport::{LinkDirection, LinkId};
 /// link's bundle reports through the core's join. It names each live link at
 /// its setup pair, unless the bundle released the path there, and at each of
 /// its Live or acknowledged paths; a pair several links use names the link
-/// with the newest number. The records are the node's settlement core's
-/// (`Node.core`), the one copy in any build; the table holds the numbers
-/// and the index, and each writer takes the records. The table keeps the
-/// index as a cache, rebuilt by every writer and after every step of the
-/// core over the records, since every change to them goes through one: the
-/// feed reaches them through [`Node::feed`](crate::node::Node::feed), and the
-/// legs' resends and reaps through
-/// [`Node::core_tick`](crate::node::Node::core_tick) and
-/// [`Node::reap`](crate::node::Node::reap), each of which rebuilds it through
-/// [`LinkTable::stepped`] after the core runs. A test that drives the table
+/// with the newest number. The records are those of the settlement core the
+/// peer table holds beside this one, the one copy in any build; the table holds
+/// the numbers and the index, and each writer takes the records. The table keeps
+/// the index as a cache, rebuilt by every writer and after every step of the core
+/// over the records ([`LinkTable::stepped`]), since every change to them goes
+/// through one. A test that drives the table
 /// alone uses `LinkTable::mirror` and `LinkTable::hold` (test builds only),
 /// which rebuild it too. The live audit's `index-cache` clause holds the
 /// cache to the records.
@@ -400,7 +396,7 @@ impl LinkTable {
 
     /// Apply what a link's bundle reported, `input`, to the core's record of
     /// the link, and rebuild the index, as a test drives the table alone
-    /// (the node steps the core with it, [`Node::feed`]).
+    /// (the node steps the core with it, `Node::feed`).
     #[cfg(test)]
     pub(in crate::node) fn mirror(&mut self, core: &mut Core, input: &Input) {
         let _closes = core.records().mirror(input);

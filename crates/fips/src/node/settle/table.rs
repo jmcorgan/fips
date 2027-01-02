@@ -499,12 +499,12 @@ listed! {
         Bloom,
         /// The tree state.
         Tree,
-        /// The restart gates' dampener stamps (`core`'s gates).
+        /// The restart gates' dampener stamps (the settlement core's).
         Dampener,
-        /// The restart gates' silent-session records (`core`'s gates), and the
+        /// The restart gates' silent-session records (the core's), and the
         /// refusals counted against them (`refusals`).
         Silent,
-        /// The restart gates' replay memory (`core`'s gates).
+        /// The restart gates' replay memory (the core's).
         Replayed,
         /// `link_records`.
         Records,

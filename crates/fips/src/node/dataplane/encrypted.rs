@@ -111,7 +111,7 @@ impl Node {
         if let Some(header) = EncryptedHeader::parse(&packet.data) {
             let key = header.receiver_idx.as_u32();
             if self.peers_by_index.get(&key).is_none()
-                && let Some((peer, redial)) = self.redials.by_index(key)
+                && let Some((peer, redial)) = self.peers.redials().by_index(key)
                 && !self.redial_frame(peer, redial, &header, &packet).await
             {
                 self.audit_live("handle_encrypted_frame");

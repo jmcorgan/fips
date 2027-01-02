@@ -966,7 +966,7 @@ async fn copies_once_heard(on: bool) {
         let c = since(&rig.counters(), &was);
         if rig.held.len() != links
             || c.redials != 0
-            || rig.nodes[P].node.redials.of(&d).is_some()
+            || rig.nodes[P].node.peers.redials().of(&d).is_some()
             || peer.is_none_or(|p| p.pending_role().is_some())
         {
             wrong.push(format!("{when}: {}", rig.state()));

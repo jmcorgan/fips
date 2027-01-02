@@ -351,7 +351,7 @@ async fn a_connect_at_a_pair_another_link_uses_stays_open() {
         LinkDirection::Outbound,
         Duration::from_millis(100),
     );
-    a.links.raw().insert(id, leg);
+    a.peers.raw_links().raw().insert(id, leg);
     let peer = a
         .get_peer_mut(&c)
         .expect("precondition: node 0 holds its second peer");

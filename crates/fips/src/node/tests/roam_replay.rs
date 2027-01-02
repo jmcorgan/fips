@@ -120,7 +120,8 @@ async fn replay_expires(mp: Multipath, age_secs: u64, workers: bool) {
     let a = pair.a_addr();
     let pending = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("defect: the capture was not answered into a pending redial");
     let armed_at = pair.t;
@@ -134,7 +135,7 @@ async fn replay_expires(mp: Multipath, age_secs: u64, workers: bool) {
             "defect: the replay disturbed the peering at {} ms",
             pair.t - armed_at
         );
-        if gone_at.is_none() && pair.nodes[1].node.redials.of(&a).is_none() {
+        if gone_at.is_none() && pair.nodes[1].node.peers.redials().of(&a).is_none() {
             gone_at = Some(pair.t - armed_at);
         }
     }
@@ -147,8 +148,13 @@ async fn replay_expires(mp: Multipath, age_secs: u64, workers: bool) {
             && r.redial_session_reopens == 0
             && gone_at.is_some_and(|t| (29_500..=30_500).contains(&t))
             && !b.peers.indices().is_allocated(pending.index)
-            && b.links.get(&pending.link).is_none()
-            && !b.links.index().values().any(|link| *link == pending.link)
+            && b.peers.links().get(&pending.link).is_none()
+            && !b
+                .peers
+                .links()
+                .index()
+                .values()
+                .any(|link| *link == pending.link)
             && b.handshakes.get(&pending.link).is_none(),
         "defect: msg2s {} redials {:?} gone at {gone_at:?}",
         tap.msg2s.len(),
@@ -261,7 +267,9 @@ async fn a_setup_msg1_with_the_ephemerals_first_byte_changed_from_another_addres
     tap.gather();
     let r = since(&counters(&pair), &was);
     assert!(
-        r.redials == 0 && tap.msg2s.is_empty() && pair.nodes[1].node.redials.of(&a).is_none(),
+        r.redials == 0
+            && tap.msg2s.is_empty()
+            && pair.nodes[1].node.peers.redials().of(&a).is_none(),
         "defect: a copy of the link's setup msg1 armed a redial, {} msg2s: {r:?}",
         tap.msg2s.len()
     );
@@ -419,7 +427,8 @@ async fn a_frame_that_fails_to_open_under_a_pending_redial_changes_nothing_and_c
         .expect("precondition: B holds A at an address");
     let pending = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("precondition: armed");
     let unopened = || pair.nodes[1].node.metrics().dataplane.redial_unopened.get();
@@ -448,7 +457,7 @@ async fn a_frame_that_fails_to_open_under_a_pending_redial_changes_nothing_and_c
         now - was == 3
             && failures == Some(0)
             && b_session(&pair) == before
-            && pair.nodes[1].node.redials.of(&a) == Some(pending),
+            && pair.nodes[1].node.peers.redials().of(&a) == Some(pending),
         "defect: unopened {} failures {failures:?}",
         now - was
     );
@@ -519,14 +528,16 @@ async fn a_pending_redial_promoted_by_a_msg2_resend_after_the_old_peering_was_re
     let a = pair.a_addr();
     let pending = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("precondition: armed");
     pair.nodes[1].node.remove_active_peer(&a);
     replay(&mut pair, &tap.addr.clone(), data).await;
     let b = &pair.nodes[1].node;
     assert!(
-        b.redials.of(&a).is_none() && b.get_peer(&a).is_some_and(|p| p.link_id() == pending.link),
+        b.peers.redials().of(&a).is_none()
+            && b.get_peer(&a).is_some_and(|p| p.link_id() == pending.link),
         "defect: the resend's promotion left the redial's entry or promoted nothing"
     );
     cleanup_nodes(&mut pair.nodes).await;
@@ -561,7 +572,7 @@ async fn a_capture_of_the_previous_links_setup_msg1_arms_no_redial() {
     replay(&mut pair, &tap.addr.clone(), setup).await;
     let r = since(&counters(&pair), &was);
     assert!(
-        r.redials == 0 && pair.nodes[1].node.redials.of(&a).is_none(),
+        r.redials == 0 && pair.nodes[1].node.peers.redials().of(&a).is_none(),
         "defect: a capture of the previous link's setup msg1 armed a redial: {r:?}"
     );
     cleanup_nodes(&mut pair.nodes).await;
@@ -622,7 +633,7 @@ async fn a_replayed_msg1_spoofed_from_another_held_peers_address_leaves_that_pee
             Node::now_ms(),
         ))
         .await;
-    let armed = nodes[b].node.redials.of(&a_addr).is_some();
+    let armed = nodes[b].node.peers.redials().of(&a_addr).is_some();
     drain_all_packets(&mut nodes, false).await;
     let rekeyed = nodes[c]
         .node
@@ -673,11 +684,12 @@ async fn a_second_redial_within_1_s_of_the_first_is_refused_and_the_first_settle
     let mut first = arm_from_tap(&mut pair, 0xF1).await;
     let pending = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("precondition: the first redial is pending");
     let (_second, _tap, answered) = second_redial(&mut pair, 1, 0xF2).await;
-    let kept = pair.nodes[1].node.redials.of(&a) == Some(pending);
+    let kept = pair.nodes[1].node.peers.redials().of(&a) == Some(pending);
     first.dialer.answered(&first.msg2);
     let frame = first.frame(tid);
     pair.nodes[1].node.process_packet(frame).await;
@@ -713,14 +725,15 @@ async fn a_redial_more_than_2_5_s_after_an_unproven_one_replaces_it_and_frees_it
     let _first = arm_from_tap(&mut pair, 0xF1).await;
     let old = pair.nodes[1]
         .node
-        .redials
+        .peers
+        .redials()
         .of(&a)
         .expect("precondition: the first redial is pending");
     let (mut second, mut tap, answered) = second_redial(&mut pair, 6, 0xF2).await;
-    let pending = pair.nodes[1].node.redials.of(&a);
+    let pending = pair.nodes[1].node.peers.redials().of(&a);
     let b = &pair.nodes[1].node;
     let freed = !b.peers.indices().is_allocated(old.index)
-        && b.links.get(&old.link).is_none()
+        && b.peers.links().get(&old.link).is_none()
         && b.handshakes.get(&old.link).is_none();
     let msg2 = tap.msg2s.pop();
     if let Some(msg2) = msg2 {

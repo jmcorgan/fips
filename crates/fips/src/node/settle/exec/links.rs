@@ -140,8 +140,7 @@ impl Node {
     /// rebuild the caches. The node runs a roam's reset itself, at the
     /// path's own output, so the core's reset is not run here.
     fn pathed_core(&mut self, input: Input) {
-        let _ = self.core.step(input, Self::settle_now());
-        self.stepped();
+        self.peers.pathed(input, Self::settle_now());
     }
 
     /// The one path of `peer`'s link `link` moved inside its transport from
@@ -158,7 +157,7 @@ impl Node {
         to: &AddrKey,
         standby: bool,
     ) {
-        let Some(link) = self.links.no(&link) else {
+        let Some(link) = self.peers.links().no(&link) else {
             return;
         };
         // The mutation lane's break: the roam never reaches the record.

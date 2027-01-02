@@ -295,7 +295,7 @@ async fn a_message_on_a_redial_leg_spends_the_legs_counter_and_a_refused_one_is_
         let _tap = arm_from_tap(&mut pair, 0xD1A1).await;
         loopback(&pair.nodes[1], tid).set_unconnected(refused);
         let node = &mut pair.nodes[1].node;
-        let redial = node.redials.of(&a);
+        let redial = node.peers.redials().of(&a);
         let link = redial.expect("precondition: a redial is pending").link;
         let on_leg = |node: &Node| {
             let leg = node.handshakes.get(&link).and_then(|entry| entry.leg());

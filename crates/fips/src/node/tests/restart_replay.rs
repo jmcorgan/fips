@@ -229,7 +229,7 @@ async fn a_genuine_restart_within_15_s_of_a_replayed_one_re_peers_at_its_first_f
     quiet_for_16_s(&mut pair).await;
     let _tap = replay(&mut pair, data).await;
     assert!(
-        pair.nodes[1].node.redials.of(&a).is_some(),
+        pair.nodes[1].node.peers.redials().of(&a).is_some(),
         "precondition: the replay is held as a leg"
     );
     // A's process dies with its frames still lost, and a new run of it
@@ -303,7 +303,7 @@ async fn a_replayed_restart_msg1_sent_again_from_its_own_address_draws_only_the_
     quiet_for_16_s(&mut pair).await;
     let (from, mut rx) = loopback_tap(pair.nodes[1].transport_id);
     replay_at(&mut pair, &from, data.clone()).await;
-    let leg = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let leg = pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link);
     let first: Vec<Vec<u8>> = std::iter::from_fn(|| rx.try_recv().ok())
         .filter(|p| phase(p) == Some(PHASE_MSG2))
         .map(|p| p.data)
@@ -314,7 +314,7 @@ async fn a_replayed_restart_msg1_sent_again_from_its_own_address_draws_only_the_
         .filter(|p| phase(p) == Some(PHASE_MSG2))
         .map(|p| p.data)
         .collect();
-    let after = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let after = pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link);
     cleanup_nodes(&mut pair.nodes).await;
     assert!(
         leg.is_some() && first.len() == 1,
@@ -425,7 +425,8 @@ async fn a_genuine_restart_replaces_the_peering_at_its_first_frame() {
 
 /// The pair `node`'s link `id` is set up at, if `node` has the link.
 fn pair_of(node: &Node, id: LinkId) -> Option<(TransportId, TransportAddr)> {
-    node.links
+    node.peers
+        .links()
         .iter()
         .find(|(l, _)| **l == id)
         .map(|(_, link)| (link.transport_id(), link.remote_addr().clone()))
@@ -450,7 +451,7 @@ async fn a_rekey_msg1_at_the_pair_a_restart_leg_shares_with_the_held_link_is_ans
     pair.cut_b(false);
     let node = &pair.nodes[1].node;
     let (Some(leg), Some(held)) = (
-        node.redials.of(&a).map(|r| r.link),
+        node.peers.redials().of(&a).map(|r| r.link),
         node.get_peer(&a).map(|p| p.link_id()),
     ) else {
         panic!("precondition: B holds A beside a pending restart leg");
@@ -481,7 +482,7 @@ async fn a_rekey_msg1_at_the_pair_a_restart_leg_shares_with_the_held_link_is_ans
     let node = &pair.nodes[1].node;
     let d = since(&node.stats().handshake.snapshot(), &was);
     let pending = node.get_peer(&a).and_then(|p| p.pending_role());
-    let left = node.redials.of(&a).map(|r| r.link);
+    let left = node.peers.redials().of(&a).map(|r| r.link);
     cleanup_nodes(&mut pair.nodes).await;
     assert_eq!(msg1s, 1, "precondition: A's rekey msg1 reached B");
     // Off the held link, the msg1 is a redial, held back by the pending
@@ -505,7 +506,7 @@ async fn leg_outliving_the_peering(pair: &mut Pair) -> (Vec<u8>, LinkId) {
     let data = capture(pair, EARLIER_EPOCH, 0xC0FFEE);
     quiet_for_16_s(pair).await;
     let mut first = replay(pair, data.clone()).await;
-    let leg = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let leg = pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link);
     for _ in 0..20 {
         if !pair.b_holds_a() {
             break;
@@ -518,7 +519,7 @@ async fn leg_outliving_the_peering(pair: &mut Pair) -> (Vec<u8>, LinkId) {
     );
     let leg = leg.expect("precondition: the capture is held as a leg");
     assert_eq!(
-        pair.nodes[1].node.redials.of(&a).map(|r| r.link),
+        pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link),
         Some(leg),
         "precondition: the leg is still pending after the loss"
     );
@@ -545,7 +546,7 @@ async fn a_replayed_restart_msg1_sent_again_from_another_address_after_the_peeri
     drop(guard);
     let drawn = msg2s(&mut second);
     let held = pair.b_holds_a();
-    let after = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let after = pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link);
     cleanup_nodes(&mut pair.nodes).await;
     assert!(
         drawn == 0 && !held && after == Some(leg),
@@ -571,7 +572,7 @@ async fn a_replayed_restart_msg1_sent_again_from_another_address_does_not_replac
     let before = b_session(&pair);
     // Past the floor under which an unheard peering is never replaced.
     pair.run(3).await;
-    let pending = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let pending = pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link);
     let stood = b_session(&pair);
     let mut copied = replay(&mut pair, data).await;
     let drawn = msg2s(&mut copied);
@@ -608,7 +609,7 @@ async fn a_restart_after_a_refused_copy_of_a_pending_restarts_msg1_is_answered_a
         .expect("precondition: A's new run dialed B");
     let data = capture(&pair, epoch, 0xC0FFEE);
     let mut tap = replay(&mut pair, data.clone()).await;
-    let leg = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let leg = pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link);
     pair.cut_b(true);
     for _ in 0..8 {
         if !pair.b_holds_a() {
@@ -628,7 +629,7 @@ async fn a_restart_after_a_refused_copy_of_a_pending_restarts_msg1_is_answered_a
     );
     quiet_for_16_s(&mut pair).await;
     let before = b_session(&pair);
-    let pending = pair.nodes[1].node.redials.of(&a).map(|r| r.link);
+    let pending = pair.nodes[1].node.peers.redials().of(&a).map(|r| r.link);
     assert_eq!(pending, leg, "precondition: the leg is still pending");
     let (logs, guard) = crate::testutil::capture_logs_scoped();
     replay_at(&mut pair, &a_at, data).await;

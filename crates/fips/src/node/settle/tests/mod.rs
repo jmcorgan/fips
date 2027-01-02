@@ -20,6 +20,7 @@ mod peers;
 mod plan;
 mod remove;
 mod scans;
+mod writers;
 
 /// A peer's handshake entry, with no handshake started.
 fn entry() -> Handshake {
@@ -388,7 +389,7 @@ fn the_live_audit_fails_a_peer_whose_link_is_not_in_the_link_map() {
 #[should_panic(expected = "audit_live: test: link-named")]
 fn the_live_audit_fails_a_link_no_peer_handshake_or_dial_names() {
     let mut node = bare();
-    node.links.open(&mut node.core, link(1, "10.0.0.1:2121"));
+    node.peers.open_link(link(1, "10.0.0.1:2121"));
     audit::live(&node, "test");
 }
 
@@ -397,9 +398,9 @@ fn the_live_audit_fails_a_link_no_peer_handshake_or_dial_names() {
 #[should_panic(expected = "audit_live: test: dial-link")]
 fn the_live_audit_fails_a_pending_dial_whose_link_is_not_in_the_link_map() {
     let mut node = bare();
-    node.links.open(&mut node.core, link(1, "10.0.0.1:2121"));
+    node.peers.open_link(link(1, "10.0.0.1:2121"));
     node.plant_dial_at((TransportId::new(1), 5), LinkId::new(1), None);
-    node.links.close(&mut node.core, &LinkId::new(1));
+    node.peers.close_link(&LinkId::new(1));
     audit::live(&node, "test");
 }
 
@@ -408,9 +409,11 @@ fn the_live_audit_fails_a_pending_dial_whose_link_is_not_in_the_link_map() {
 #[should_panic(expected = "audit_live: test: entry-live")]
 fn the_live_audit_fails_an_index_entry_naming_no_live_link() {
     let mut node = bare();
-    node.links.open(&mut node.core, link(1, "10.0.0.1:2121"));
+    node.peers.open_link(link(1, "10.0.0.1:2121"));
     node.plant_dial_at((TransportId::new(1), 5), LinkId::new(1), None);
-    node.links.plant_entry(key("10.0.0.2:2121"), LinkId::new(2));
+    node.peers
+        .raw_links()
+        .plant_entry(key("10.0.0.2:2121"), LinkId::new(2));
     audit::live(&node, "test");
 }
 
@@ -420,9 +423,10 @@ fn the_live_audit_fails_an_index_entry_naming_no_live_link() {
 fn the_live_audit_fails_an_index_entry_off_its_links_pair_and_every_path() {
     let mut node = bare();
     let one = LinkId::new(1);
-    node.links.open(&mut node.core, link(1, "10.0.0.1:2121"));
+    node.peers.open_link(link(1, "10.0.0.1:2121"));
     node.plant_dial_at((TransportId::new(1), 5), one, None);
-    node.links.claim(&mut node.core, one, key("10.0.0.9:2121"));
+    let (links, core) = node.peers.raw_parts();
+    links.claim(core, one, key("10.0.0.9:2121"));
     audit::live(&node, "test");
 }
 
@@ -432,9 +436,9 @@ fn the_live_audit_fails_an_index_entry_off_its_links_pair_and_every_path() {
 fn the_live_audit_fails_a_held_link_no_index_entry_names() {
     let mut node = bare();
     let one = LinkId::new(1);
-    node.links.open(&mut node.core, link(1, "10.0.0.1:2121"));
-    node.links
-        .unclaim(&mut node.core, one, &key("10.0.0.1:2121"));
+    node.peers.open_link(link(1, "10.0.0.1:2121"));
+    let (links, core) = node.peers.raw_parts();
+    links.unclaim(core, one, &key("10.0.0.1:2121"));
     let (addr, held) = peer(one);
     node.peers.install(addr, held);
     audit::live(&node, "test");
@@ -449,9 +453,9 @@ fn the_live_audit_fails_a_handshake_leg_whose_pair_names_no_live_link() {
     let identity = PeerIdentity::from_pubkey(Identity::generate().pubkey());
     node.seed_handshake(crate::node::HandshakeSeed::outbound(one, identity, 1000))
         .expect("precondition: the leg is seeded");
-    node.links.open(&mut node.core, link(1, "10.0.0.1:2121"));
-    node.links
-        .unclaim(&mut node.core, one, &key("10.0.0.1:2121"));
+    node.peers.open_link(link(1, "10.0.0.1:2121"));
+    let (links, core) = node.peers.raw_parts();
+    links.unclaim(core, one, &key("10.0.0.1:2121"));
     audit::live(&node, "test");
 }
 

@@ -496,7 +496,7 @@ async fn an_own_dials_session_reaped_before_the_peers_first_frame_counts_in_the_
     let planted = nodes[1].node.planted();
     let counts = (
         nodes[1].node.gates().silent(&a),
-        nodes[1].node.core.gates().silent(&a),
+        nodes[1].node.peers.core().gates().silent(&a),
     );
     cleanup_nodes(&mut nodes).await;
     assert!(
@@ -527,12 +527,17 @@ async fn an_unheard_session_whose_promotion_a_test_backdated_counts_in_the_node_
     // The node's next entry takes the backdate into the core as a plant,
     // as a msg1's would before it replaced the peering.
     rig.node.resync();
-    let planted = rig.node.core.held(&peer).map(|h| (h.heard, h.installed));
+    let planted = rig
+        .node
+        .peers
+        .core()
+        .held(&peer)
+        .map(|h| (h.heard, h.installed));
     let promoted = rig.node.get_peer(&peer).map(|p| (false, p.promoted_at()));
     rig.reap().await;
     let counts = (
         rig.node.gates().silent(&peer),
-        rig.node.core.gates().silent(&peer),
+        rig.node.peers.core().gates().silent(&peer),
     );
     assert_eq!(
         planted, promoted,
