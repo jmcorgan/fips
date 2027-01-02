@@ -1,9 +1,7 @@
-//! FMP connection-lifecycle subsystem unit tests. Shared helpers live in
-//! `util`.
+//! Unit tests of the FMP link layer.
 
 mod core;
 mod limits;
 mod silent;
 mod state;
-mod util;
 mod wire;

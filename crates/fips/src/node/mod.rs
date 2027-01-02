@@ -81,7 +81,6 @@ use crate::node::session::SessionEntry;
 use crate::peer::handshake::{DialOrigin, Handshake};
 use crate::peer::{ActivePeer, ConnectivityState};
 use crate::proto::bloom::{BloomFilter, BloomState};
-use crate::proto::fmp::Fmp;
 use crate::proto::fmp::wire::{
     ESTABLISHED_HEADER_SIZE, FLAG_CE, FLAG_KEY_EPOCH, FLAG_SP, build_encrypted,
     build_established_header, prepend_inner_header,
@@ -651,9 +650,6 @@ pub struct Node {
     coord_hint_budget: PeerBudget,
     /// Routing-subsystem state (routing error-signal rate limiter).
     routing: Router<crate::time::HostInstant>,
-    /// FMP connection-lifecycle decision anchor (stateless; drives the
-    /// tick-poll maintain/teardown decisions).
-    fmp: Fmp,
     /// MMP reporting decision anchor (stateless; drives the report-fan-out /
     /// liveness / heartbeat decisions).
     mmp: Mmp,
@@ -934,7 +930,6 @@ impl Node {
             peer_error_budget: PeerBudget::new(),
             coord_hint_budget: PeerBudget::coord_hints(),
             routing: Router::new(),
-            fmp: Fmp::new(),
             mmp: Mmp::new(),
             broken_quorum: LinkQuorum::new(),
             probes: probes::Probes::new(),

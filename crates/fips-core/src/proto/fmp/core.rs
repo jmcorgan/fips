@@ -1,23 +1,16 @@
-//! Sans-IO FMP connection-lifecycle decision core.
+//! What an FMP handshake yields and how it is refused.
 //!
-//! Pure, runtime-agnostic maintain/teardown decisions for the FMP peer
-//! connection lifecycle: handshake-connection timeout/teardown and outbound
-//! msg1 resend scheduling. Link rekeys are decided by each link's rekey
-//! machine (`proto::rekey`), not here. The async I/O adapters in
-//! `node::handlers::timeout` build a [`LifecycleView`] over live node state (pre-computing every clock
-//! read into plain `u64`/`bool` snapshot fields), call the `poll_*` decisions,
-//! and drive the returned [`ConnAction`]s — the actual sends, registry
-//! mutations, metrics, and logging. No I/O, no clock, no metrics, no logging
-//! here.
+//! Plain values the node's handshake handlers pass around: the outcome of the
+//! Noise read of a msg1 ([`WireOutcome`]), the refusals a msg1 is counted under
+//! ([`InboundReject`]), the digests a msg1 is recognised by, the result of a
+//! promotion, and the tie-break between two crossing connections. Nothing here
+//! sends, reads a clock, counts or logs.
 //!
-//! The establish leaf's Noise wire construction and the promotion's effects
-//! stay shell-side; handshake message bytes are carried as opaque blobs only.
-//! Each handshake is classified by the settlement core (`proto::settle`);
-//! this module keeps the msg1 outcome the shell's Noise step yields
-//! ([`WireOutcome`]), the refusals it counts ([`InboundReject`]) and the
-//! cross-connection tie-break.
+//! Each handshake is classified, timed out and given up by the settlement core
+//! (`proto::settle`), and link rekeys are decided by each link's rekey machine
+//! (`proto::rekey`). The Noise wire construction and the promotion's effects
+//! stay with the node; handshake message bytes are opaque here.
 
-use super::state::Fmp;
 use crate::identity::{NodeAddr, PeerIdentity};
 use crate::transport::LinkId;
 use crate::utils::index::SessionIndex;
@@ -106,23 +99,6 @@ impl PromotionResult {
             PromotionResult::Promoted(_) => None,
         }
     }
-}
-
-/// A snapshot of one handshake connection's lifecycle-relevant state, taken by
-/// the shell so the core decides without touching live `Node` state or reading
-/// a clock.
-///
-/// Produced by the [`LifecycleView`] read-seam for the teardown decision,
-/// [`Fmp::poll_timeouts`].
-pub struct ConnSnapshot {
-    /// The connection's link identifier (the teardown target).
-    pub link: LinkId,
-    /// Teardown path: is this an outbound connection? Drives retry scheduling
-    /// (only outbound auto-connect peers are retried).
-    pub is_outbound: bool,
-    /// Teardown path: the retry target learned from the connection's expected
-    /// identity, if any. `None` when no identity is known.
-    pub retry_addr: Option<NodeAddr>,
 }
 
 /// A digest of one link handshake msg1 exactly as it arrived, header included.
@@ -215,37 +191,6 @@ pub struct WireOutcome {
     pub msg1_digest: Msg1Digest,
 }
 
-/// A registry/transport effect the async shell performs on the core's behalf.
-///
-/// The maintain/teardown subset (`Teardown`, `ScheduleRetry`) covers the
-/// tick-poll half of the lifecycle.
-pub enum ConnAction {
-    /// Tear down and free the handshake connection on `link`
-    /// (`cleanup_stale_connection`): frees the session index, removes the
-    /// `pending_outbound` entry, and cleans up the link + address mapping.
-    Teardown { link: LinkId },
-    /// Schedule an auto-connect retry toward `peer` (`schedule_retry`) before
-    /// its failed/stale outbound connection on `link` is torn down.
-    ScheduleRetry { peer: NodeAddr, link: LinkId },
-}
-
-/// Read-only view of FMP connection/peer state the lifecycle core needs.
-///
-/// The core defines this interface; the async shell (`node`) implements it over
-/// the live handshake and peer maps — handshake-phase state is read off the
-/// entries still carrying a pending handshake, active-peer state off
-/// `peers`. It is a **snapshot-iterator** seam: each method returns owned
-/// snapshot vectors with all clock reads already resolved shell-side, so the
-/// pure decisions never borrow `Node` and never
-/// read a clock. Keeping it a trait keeps `proto` free of a `node` dependency
-/// and lets the decisions be unit-tested against hand-built snapshots.
-pub trait LifecycleView {
-    /// Snapshot every handshake connection that is stale (idle past
-    /// `timeout_ms`) or failed, as of `now_ms`. The shell resolves the
-    /// timeout/failed predicate; the core decides retry-then-teardown.
-    fn stale_connections(&self, now_ms: u64, timeout_ms: u64) -> Vec<ConnSnapshot>;
-}
-
 /// Why an inbound msg1 was rejected. Every variant rejects identically
 /// (rate-limiter complete, the local not-yet-registered connection dropped),
 /// and the shell counts each variant under a handshake reject reason of its
@@ -261,28 +206,4 @@ pub enum InboundReject {
     /// started is still running. Checked only where the msg1 would promote a
     /// new session.
     SilentBackoff,
-}
-
-impl Fmp {
-    /// Decide the teardown choreography for the stale/failed connections the
-    /// shell snapshotted. For each connection, an outbound one with a known
-    /// identity first gets an auto-connect retry scheduled, then every
-    /// connection is torn down. Pure over the snapshots.
-    ///
-    /// Preserves the pre-refactor per-connection order (retry before teardown).
-    pub fn poll_timeouts(&self, stale: Vec<ConnSnapshot>) -> Vec<ConnAction> {
-        let mut actions = Vec::new();
-        for snap in stale {
-            if snap.is_outbound
-                && let Some(peer) = snap.retry_addr
-            {
-                actions.push(ConnAction::ScheduleRetry {
-                    peer,
-                    link: snap.link,
-                });
-            }
-            actions.push(ConnAction::Teardown { link: snap.link });
-        }
-        actions
-    }
 }

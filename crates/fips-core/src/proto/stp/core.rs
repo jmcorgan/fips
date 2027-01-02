@@ -18,7 +18,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use super::TreeState;
 use crate::identity::NodeAddr;
 
-/// Empty namespace anchor for the STP classify ladder (like `Mmp`/`Fmp`).
+/// Empty namespace anchor for the STP classify ladder (like `Mmp`).
 ///
 /// The tree state lives on the (soon in-core) [`TreeState`], not here; `Stp`
 /// exists only to namespace the pure classification functions.

@@ -1,53 +1,7 @@
-//! Tests for the sans-IO FMP connection-lifecycle decision core.
+//! Tests of the tie-break between two crossing connections.
 
-use super::util::stale_snapshot;
-use crate::proto::fmp::{ConnAction, Fmp, cross_connection_winner};
+use crate::proto::fmp::cross_connection_winner;
 use crate::testutil::make_node_addr;
-use crate::transport::LinkId;
-use alloc::vec;
-use alloc::vec::Vec;
-
-#[test]
-fn empty_stale_set_yields_no_actions() {
-    let fmp = Fmp::new();
-    assert!(fmp.poll_timeouts(Vec::new()).is_empty());
-}
-
-#[test]
-fn inbound_stale_connection_is_torn_down_without_retry() {
-    let fmp = Fmp::new();
-    let link = LinkId::new(7);
-    let actions = fmp.poll_timeouts(vec![stale_snapshot(
-        link,
-        false,
-        Some(make_node_addr(0x22)),
-    )]);
-    assert_eq!(actions.len(), 1);
-    assert!(matches!(actions[0], ConnAction::Teardown { link: l } if l == link));
-}
-
-#[test]
-fn outbound_stale_with_identity_schedules_retry_then_tears_down() {
-    let fmp = Fmp::new();
-    let link = LinkId::new(9);
-    let peer = make_node_addr(0x33);
-    let actions = fmp.poll_timeouts(vec![stale_snapshot(link, true, Some(peer))]);
-    assert_eq!(actions.len(), 2);
-    // Retry is scheduled before teardown, matching the pre-refactor order.
-    assert!(
-        matches!(actions[0], ConnAction::ScheduleRetry { peer: p, link: l } if p == peer && l == link)
-    );
-    assert!(matches!(actions[1], ConnAction::Teardown { link: l } if l == link));
-}
-
-#[test]
-fn outbound_stale_without_identity_only_tears_down() {
-    let fmp = Fmp::new();
-    let link = LinkId::new(11);
-    let actions = fmp.poll_timeouts(vec![stale_snapshot(link, true, None)]);
-    assert_eq!(actions.len(), 1);
-    assert!(matches!(actions[0], ConnAction::Teardown { link: l } if l == link));
-}
 
 #[test]
 fn test_cross_connection_smaller_node_wins_outbound() {
@@ -81,5 +35,3 @@ fn test_cross_connection_symmetric() {
     // Exactly one survives
     assert!(a_outbound_wins != a_inbound_wins);
 }
-
-// --- rekey role gate: a pending session this node answered ---

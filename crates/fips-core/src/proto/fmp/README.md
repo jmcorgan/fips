@@ -1,32 +1,29 @@
 # crates/fips-core/src/proto/fmp
 
-The FIPS Mesh Protocol link layer: the lifecycle of a connection to a
-direct peer, from the Noise IK handshake through rekeying to teardown,
-and the framing of every frame on a link. The fips-mesh crate's peer and
-node handlers own the sockets and the handshakes in flight, and hold
-each established link's sessions in a rekey machine on the `rekey/`
-profile, which decides each link's rekeys; they ask this module what to
-do with a connection on each tick and each handshake message, and carry
-it out. Handshake message bytes are opaque here.
+The FIPS Mesh Protocol link layer: the values of a link handshake and its
+bookkeeping, and the framing of every frame on a link. It decides nothing
+about a connection's life. The settlement core (`proto::settle`) classifies
+each handshake, resends and times out a dial and gives a handshake up, and an
+established link's sessions are held in a rekey machine on the `rekey/`
+profile, which decides its rekeys. The fips-mesh crate's peer and node handlers
+own the sockets and the handshakes in flight, and carry out what those two
+decide. Handshake message bytes are opaque here.
 
 ## Files
 
 - `mod.rs`: declares the files and re-exports their public items.
-  The re-exports of the lifecycle core (`Fmp`, `ConnectionState`,
-  `PromotionResult`, the digests, `ActiveBackoff`, `LegStamp`,
-  `backoff_ms` and the `LifecycleView` interface) are `#[doc(hidden)]`:
-  a driver steps them, but their shape may still change, so they are
-  outside the crate's semver promise. `wire` and its re-exports,
+  The re-exports of what the node passes around (`ConnectionState`,
+  `PromotionResult`, `WireOutcome`, `InboundReject`, the digests,
+  `ActiveBackoff`, `LegStamp` and `backoff_ms`) are `#[doc(hidden)]`:
+  their shape may still change, so they are outside the crate's semver
+  promise. `wire` and its re-exports,
   `HandshakeMessageType` among them, are documented, and so is
   `cross_connection_winner`, the protocol's tie-break between crossing
   connections.
-- `core.rs`: the `LifecycleView` trait through which fips-mesh's
-  `Node` shows its connections, the `ConnAction` vocabulary, the
-  snapshot type, the msg1 digests (`Msg1Digest` of the
+- `core.rs`: the msg1 digests (`Msg1Digest` of the
   whole wire message, which recognises resends, and `EphemeralDigest` of
   the last 32 bytes of the msg1's ephemeral, which recognises a copy
-  whatever its header and the ephemeral's first byte say), the
-  `poll_timeouts` decision (handshake timeout), the outcome of the
+  whatever its header and the ephemeral's first byte say), the outcome of the
   shell's Noise read of a msg1 (`WireOutcome`), the refusals a msg1 is
   counted under (`InboundReject`), the promotion's result and the
   cross-connection tie-break. Each handshake msg1 and msg2 is classified
@@ -39,7 +36,7 @@ it out. Handshake message bytes are opaque here.
   hands that lease to the link's machine, and stamps its activity with a
   `LegStamp`: a wall-clock reading for the start and idle times operators
   are shown, and the caller's interval-clock reading, which the handshake
-  timeout reads; and `Fmp`, the stateless lifecycle anchor `Node` holds.
+  timeout reads.
 - `silent.rs`: `ActiveBackoff`, the refusal in force for an identity
   whose link sessions ended without an authenticated frame, as the msg1
   refusal's log reads it. The node keeps the record of those sessions in

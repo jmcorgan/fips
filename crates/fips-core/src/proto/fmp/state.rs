@@ -21,9 +21,6 @@
 //! [`IndexLease`], minted by the rekey machine's `lease::allocate`, so the
 //! promotion can hand it to the link's rekey machine as the index of its
 //! first epoch.
-//!
-//! [`Fmp`] is the separate, stateless lifecycle anchor owned by
-//! `Node`; see its doc below.
 
 use super::core::Msg1Digest;
 use crate::identity::PeerIdentity;
@@ -374,32 +371,5 @@ impl ConnectionState {
     /// `interval_now`, a reading of the caller's interval clock.
     pub fn is_timed_out(&self, interval_now: u64, timeout_ms: u64) -> bool {
         self.idle_time(interval_now) > timeout_ms
-    }
-}
-
-/// FMP connection-lifecycle subsystem anchor owned by
-/// `Node`.
-///
-/// Unlike [`Router`](crate::proto::routing::Router), the FMP lifecycle core
-/// owns **no** mutable state: every registry mutation (index allocation,
-/// `peers_by_index`/link index/`connections` insertion and removal,
-/// decrypt-worker register/unregister) stays shell-side, driven by the
-/// [`ConnAction`](super::ConnAction)s the pure `poll_*` decisions emit. `Fmp`
-/// is therefore an empty namespace anchor: it exists so the maintain/teardown
-/// decisions can hang off a `Node` field (`self.fmp`) in the same shape the
-/// other migrated subsystems use, not to hold data.
-pub struct Fmp;
-
-/// The same as `Fmp::new`.
-impl Default for Fmp {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Fmp {
-    /// Create the (stateless) FMP lifecycle anchor.
-    pub fn new() -> Self {
-        Self
     }
 }

@@ -5,7 +5,6 @@ use crate::node::Node;
 use crate::node::handlers::path_intake::Feed;
 use crate::node::session::SessionInstant;
 use crate::peer::handshake::DialOrigin;
-use crate::proto::fmp::{ConnAction, ConnSnapshot, LifecycleView};
 use crate::proto::settle::input::Input as Settle;
 use crate::proto::settle::links::LinkNo;
 use crate::proto::settle::output::Output;
@@ -17,29 +16,16 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tracing::{debug, info};
 
-impl LifecycleView for Node {
-    fn stale_connections(&self, interval_now: u64, timeout_ms: u64) -> Vec<ConnSnapshot> {
-        // `is_failed()` legs are always reaped here (~1s), as before. The
-        // idle-timeout is reaped here ONLY for handshakes with no leg in the
-        // settlement core's legs, which the core does not time out. A
-        // dial's leg is reaped by the core's poll at its deadline
-        // (`drive_peer_timers`), and an answer's by the core's reap above,
-        // so excluding them here avoids a double reap.
-        self.handshakes
-            .iter()
-            .filter(|(_, entry)| entry.leg().is_some())
-            .filter(|(link_id, entry)| {
-                entry.is_failed()
-                    || (entry.conn_is_timed_out(interval_now, timeout_ms)
-                        && self.leg(**link_id).is_none())
-            })
-            .map(|(link_id, entry)| ConnSnapshot {
-                link: *link_id,
-                is_outbound: entry.conn_is_outbound(),
-                retry_addr: entry.conn_expected_identity().map(|id| *id.node_addr()),
-            })
-            .collect()
-    }
+/// A handshake the stale-connection sweep ends.
+#[derive(Debug)]
+pub(in crate::node) struct Stale {
+    /// Its link.
+    pub(in crate::node) link: LinkId,
+    /// Whether it failed, rather than idled past its timeout.
+    failed: bool,
+    /// The peer the failure is counted against: the one this node dialled.
+    /// An answer has none, though its msg1 may have named the sender.
+    pub(in crate::node) retry: Option<NodeAddr>,
 }
 
 impl Node {
@@ -48,9 +34,10 @@ impl Node {
     /// Called periodically by the RX event loop. Removes connections that have
     /// been idle longer than the configured handshake timeout or are in Failed state.
     ///
-    /// The stale/failed predicate and every registry mutation stay shell-side;
-    /// the retry-then-teardown choreography is the pure
-    /// [`Fmp::poll_timeouts`](crate::proto::fmp::Fmp::poll_timeouts) decision.
+    /// They are ended one at a time, and a dial is counted as failed before it
+    /// is ended: a peer's round of dials ends with the last one still open, so
+    /// counting several before ending any would leave each holding the round
+    /// open for the others.
     pub(in crate::node) async fn check_timeouts(&mut self) {
         self.timeouts_body().await;
         self.audit_live("check_timeouts");
@@ -83,58 +70,82 @@ impl Node {
         let peering_now = Self::peering_now();
         let timeout_ms = self.config().node.rate_limit.handshake_timeout_secs * 1000;
 
-        let stale = self.stale_connections(interval_now, timeout_ms);
-        for action in self.fmp.poll_timeouts(stale) {
-            match action {
-                ConnAction::ScheduleRetry { peer, link } => {
-                    self.note_leg_timeout(peer, link, peering_now)
-                }
-                ConnAction::Teardown { link } => {
-                    // Log before cleanup (needs live connection state): the
-                    // handshake entry carries the failure signal, the
-                    // direction and the idle time for the log fields.
-                    let is_failed = self
-                        .handshakes
-                        .get(&link)
-                        .is_some_and(|entry| entry.is_failed());
-                    if let Some(entry) = self
-                        .handshakes
-                        .get(&link)
-                        .filter(|entry| entry.leg().is_some())
-                    {
-                        let direction = entry.conn_direction();
-                        if is_failed {
-                            debug!(
-                                link_id = %link,
-                                direction = %direction,
-                                "Failed handshake connection cleaned up"
-                            );
-                        } else {
-                            debug!(
-                                link_id = %link,
-                                direction = %direction,
-                                idle_secs =
-                                    now_ms.saturating_sub(self.connection_last_activity(link)) / 1000,
-                                "Stale handshake connection timed out"
-                            );
-                        }
-                    }
-                    if let Some((peer, _)) = self.redials.iter().find(|(_, r)| r.link == link) {
-                        debug!(
-                            peer = %self.peer_display_name(peer),
-                            link_id = %link,
-                            "Pending redial expired with no frame"
-                        );
-                    }
-                    // A failed leg, or one past its timeout with no leg in
-                    // the core's legs, is given up for the core too, by the
-                    // cleanup.
-                    self.cleanup_stale_connection(link, now_ms).await;
-                }
-                #[allow(unreachable_patterns)]
-                _ => {}
+        for Stale {
+            link,
+            failed,
+            retry,
+        } in self.stale_connections(interval_now, timeout_ms)
+        {
+            if let Some(peer) = retry {
+                self.note_leg_timeout(peer, link, peering_now);
             }
+            // Logged before the cleanup, which drops the entry the fields are
+            // read from.
+            if let Some(entry) = self
+                .handshakes
+                .get(&link)
+                .filter(|entry| entry.leg().is_some())
+            {
+                let direction = entry.conn_direction();
+                if failed {
+                    debug!(
+                        link_id = %link,
+                        direction = %direction,
+                        "Failed handshake connection cleaned up"
+                    );
+                } else {
+                    debug!(
+                        link_id = %link,
+                        direction = %direction,
+                        idle_secs =
+                            now_ms.saturating_sub(self.connection_last_activity(link)) / 1000,
+                        "Stale handshake connection timed out"
+                    );
+                }
+            }
+            if let Some((peer, _)) = self.redials.iter().find(|(_, r)| r.link == link) {
+                debug!(
+                    peer = %self.peer_display_name(peer),
+                    link_id = %link,
+                    "Pending redial expired with no frame"
+                );
+            }
+            // A failed leg, or one past its timeout with no leg in the core's
+            // legs, is given up for the core too, by the cleanup.
+            self.cleanup_stale_connection(link, now_ms).await;
         }
+    }
+
+    /// The handshakes the sweep ends at `interval_now`, a reading of the
+    /// interval clock: every failed one, and each idle for longer than
+    /// `timeout_ms` that has no leg in the settlement core's legs. The core
+    /// times out the ones that have: a dial at its deadline, by its poll
+    /// ([`Self::drive_peer_timers`]), and an answer by the sweep's own reap of
+    /// answers, which runs first. So none is reaped twice.
+    pub(in crate::node) fn stale_connections(
+        &self,
+        interval_now: u64,
+        timeout_ms: u64,
+    ) -> Vec<Stale> {
+        self.handshakes
+            .iter()
+            .filter(|(_, entry)| entry.leg().is_some())
+            .filter(|(link_id, entry)| {
+                entry.is_failed()
+                    || (entry.conn_is_timed_out(interval_now, timeout_ms)
+                        && self.leg(**link_id).is_none())
+            })
+            .map(|(link_id, entry)| {
+                let dialled = entry
+                    .conn_expected_identity()
+                    .filter(|_| entry.conn_is_outbound());
+                Stale {
+                    link: *link_id,
+                    failed: entry.is_failed(),
+                    retry: dialled.map(|id| *id.node_addr()),
+                }
+            })
+            .collect()
     }
 
     /// Drop each adopted NAT traversal transport that nothing has been on for

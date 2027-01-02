@@ -124,7 +124,6 @@ const NODE: &[(&str, Held)] = &[
     ("peer_error_budget", Exempt(BUDGET)),
     ("coord_hint_budget", Exempt(BUDGET)),
     ("routing", Exempt(BY_DEST)),
-    ("fmp", Exempt(ANCHOR)),
     ("mmp", Exempt(ANCHOR)),
     ("broken_quorum", Exempt(BY_DEST)),
     ("peering", Facets(&[Facet::Reconnect])),

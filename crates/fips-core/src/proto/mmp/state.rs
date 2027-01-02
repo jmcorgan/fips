@@ -23,14 +23,14 @@ use super::{MmpMode, SESSION_COLD_START_INTERVAL_MS};
 
 /// MMP reporting subsystem anchor owned by `Node`.
 ///
-/// Like [`Fmp`](crate::proto::fmp::Fmp), the MMP reporting core owns **no**
-/// mutable state: the per-peer/per-session timing and backoff state lives on
-/// the peers'/sessions' [`MmpPeerState`]/[`MmpSessionState`] structs (defined in
-/// this module, held shell-side), and every registry mutation and send stays
-/// shell-side, driven by the [`MmpAction`](super::MmpAction)s the pure `plan_*`
-/// decisions emit. `Mmp` is therefore an empty namespace anchor: it exists so
-/// the reporting decisions can hang off a `Node` field (`self.mmp`) in the same
-/// shape the other migrated subsystems use, not to hold data.
+/// The MMP reporting core owns **no** mutable state: the per-peer/per-session
+/// timing and backoff state lives on the peers'/sessions'
+/// [`MmpPeerState`]/[`MmpSessionState`] structs (defined in this module, held
+/// shell-side), and every registry mutation and send stays shell-side, driven by
+/// the [`MmpAction`](super::MmpAction)s the pure `plan_*` decisions emit. `Mmp`
+/// is therefore an empty namespace anchor: it exists so the reporting decisions
+/// can hang off a `Node` field (`self.mmp`) in the same shape the other migrated
+/// subsystems use, not to hold data.
 pub struct Mmp;
 
 /// The same as `Mmp::new`.

@@ -5128,8 +5128,6 @@ async fn dns_local_addr_stays_none_when_the_bind_fails() {
 /// holding a peering-budget slot and a wrong `connection_count` permanently.
 #[test]
 fn test_failed_connection_is_retained_and_reaped() {
-    use crate::proto::fmp::LifecycleView;
-
     let mut node = make_node();
     let link_id = LinkId::new(1);
     let peer_identity = make_peer_identity();
@@ -5194,8 +5192,6 @@ fn test_failed_connection_is_retained_and_reaped() {
 /// each reports "absent".
 #[test]
 fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
-    use crate::proto::fmp::LifecycleView;
-
     let mut node = make_node();
     let link_id = LinkId::new(31);
     let transport_id = TransportId::new(9);
@@ -5301,13 +5297,10 @@ fn handshake_presence_tracks_the_carrier_not_the_noise_handles() {
 
 /// The identity a responder discovers in msg1 must land on the surviving
 /// carrier, not only on the pending leg. Everything that names an inbound
-/// peer mid-handshake reads the carrier: the stale-connection sweep's
-/// `retry_addr` decides whether a reaped leg is retried or torn down, and a
-/// blank identity there silently changes that choreography.
+/// peer mid-handshake reads the carrier: the control socket's list of pending
+/// handshakes, and the count of dials in flight to a peer.
 #[test]
 fn inbound_msg1_records_the_learned_identity_on_the_carrier() {
-    use crate::proto::fmp::LifecycleView;
-
     let mut node = make_node();
     let link_id = LinkId::new(77);
 
@@ -5342,16 +5335,16 @@ fn inbound_msg1_records_the_learned_identity_on_the_carrier() {
     // the sweep to reclaim.
     machine.fail();
 
+    assert_eq!(
+        node.connection_expected_identity(link_id),
+        Some(sender_identity),
+        "a failed inbound leg still names the peer it learned from msg1"
+    );
     let stale = node.stale_connections(2000, 30_000);
     assert_eq!(
-        stale.len(),
-        1,
-        "the failed inbound leg must reach the sweep"
-    );
-    assert_eq!(
-        stale[0].retry_addr,
-        Some(*sender_identity.node_addr()),
-        "a failed inbound leg still names the peer it learned from msg1"
+        stale.iter().map(|s| (s.link, s.retry)).collect::<Vec<_>>(),
+        [(link_id, None)],
+        "the failed inbound leg must reach the sweep, which owes its peer no dial"
     );
 }
 
