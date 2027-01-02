@@ -135,6 +135,37 @@ async fn a_dial_refused_by_the_access_list_is_counted_with_nothing_left_of_it() 
     cleanup_nodes(&mut nodes).await;
 }
 
+/// The refusal closes the connection the dial was set up at even while another
+/// dial of the peer uses it: the peer may not be talked to there at all. The
+/// close rule, which every other end of a dial goes by, would leave it open.
+#[tokio::test]
+async fn a_dial_refused_by_the_access_list_closes_a_connection_another_dial_uses() {
+    let mut nodes = configured_pair().await;
+    let (b, tid) = (*nodes[1].node.node_addr(), nodes[0].transport_id);
+    dial(&mut nodes, tid).await;
+    for packet in take_packets(&mut nodes[1]) {
+        hand(&mut nodes[1], packet).await;
+    }
+    let msg2 = take_packets(&mut nodes[0]).remove(0);
+    dial(&mut nodes, tid).await;
+    let npub = nodes[1].node.npub();
+    let _dir = deny(&mut nodes[0].node, &npub).await;
+
+    hand(&mut nodes[0], msg2).await;
+
+    assert_eq!(
+        loopback(&nodes[0], tid).closed(),
+        [nodes[1].addr.clone()],
+        "defect: the connection the refused dial was set up at is closed"
+    );
+    assert_eq!(
+        (held(&nodes[0].node), counted(&nodes[0].node, &b)),
+        ([1, 1, 0, 1], None),
+        "defect: the other dial is kept, and it keeps the round of dials open"
+    );
+    cleanup_nodes(&mut nodes).await;
+}
+
 /// The stale sweep counts and ends one dial at a time. Two dials of one peer
 /// that failed together are one round: the first finds the second still open,
 /// and the second finds the first gone. Counted before either was torn down,
@@ -166,7 +197,8 @@ async fn two_failed_dials_of_one_peer_are_swept_as_one_round() {
 }
 
 /// The sweep owes a retry only for a dial of this node's own. A failed answer
-/// is swept with none, though its msg1 named a configured peer.
+/// is swept with none, though its msg1 named a configured peer, and the session
+/// index it held is free again.
 #[tokio::test]
 async fn a_failed_answer_is_swept_and_not_counted() {
     let mut nodes = configured_pair().await;
@@ -175,7 +207,8 @@ async fn a_failed_answer_is_swept_and_not_counted() {
     let header = Msg1Header::parse(&msg1).expect("a msg1 on the wire");
     let node = &mut nodes[0].node;
     let link = node.allocate_link_id();
-    node.seed_handshake(HandshakeSeed::inbound(link, 1000))
+    let index = fips_core::proto::rekey::allocate(&mut node.index_allocator).unwrap();
+    node.seed_handshake(HandshakeSeed::inbound(link, 1000).with_our_index(index))
         .unwrap();
     let (keys, epoch) = (node.identity().keypair(), node.startup_epoch());
     let entry = node.handshakes.get_mut(&link).unwrap();
@@ -194,9 +227,13 @@ async fn a_failed_answer_is_swept_and_not_counted() {
     node.check_timeouts().await;
 
     assert_eq!(
-        (node.handshakes.len(), counted(node, &b)),
-        (0, None),
-        "defect: the entries left, and the rounds counted"
+        (
+            node.handshakes.len(),
+            counted(node, &b),
+            node.index_allocator.count()
+        ),
+        (0, None, 0),
+        "defect: the entries left, the rounds counted, and the indices held"
     );
     cleanup_nodes(&mut nodes).await;
 }

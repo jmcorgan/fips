@@ -273,9 +273,7 @@ pub(super) async fn keep_note(node: &mut Node, r: &mut Run) {
 /// Free the session index of the dial a kept crossing closes.
 pub(super) async fn lease_freed(node: &mut Node, r: &mut Run) {
     if let Some(lease) = r.crossing().lease.take() {
-        let _ = node
-            .index_allocator
-            .free(SessionIndex::new(lease.release()));
+        node.free_lease(lease);
     }
 }
 

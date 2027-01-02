@@ -740,12 +740,7 @@ impl Node {
                     #[cfg(not(unix))]
                     let _ = index;
                 }
-                LinkOutput::Release(lease) => {
-                    act!(Act::Inner(Inner::Freed(lease.index())));
-                    let _ = self
-                        .index_allocator
-                        .free(SessionIndex::new(lease.release()));
-                }
+                LinkOutput::Release(lease) => self.free_lease(lease),
                 // None of these comes from a close, a promotion or a move;
                 // a step's are carried out by `run_link_step`.
                 LinkOutput::Retired { .. }

@@ -323,22 +323,6 @@ impl Node {
             .record_reject(RejectReason::Handshake(reject));
     }
 
-    /// The handshake leg on `link`, which the core retired with the
-    /// connections `closes` its retirement leaves unused, is gone: its
-    /// handshake entry and link go, and those connections are closed.
-    pub(in crate::node) async fn retired_leg(&mut self, link: LinkId, closes: Vec<Pair>) {
-        let transport_id = self.handshakes.get_mut(&link).and_then(|entry| {
-            let _detached = entry.take_leg();
-            entry.conn_transport_id()
-        });
-        self.remove_handshake(link);
-        self.close_each(closes).await;
-        self.remove_link(&link);
-        if let Some(transport_id) = transport_id {
-            self.cleanup_bootstrap_transport_if_unused(transport_id);
-        }
-    }
-
     /// A frame in `packet`, with `header`, names the index of `peer`'s
     /// pending redial `redial`: open it under the leg's session, leaving
     /// its replay window as it is, and on success replace the peering by
@@ -581,7 +565,7 @@ impl Node {
                         .get_mut(&link)
                         .and_then(|e| e.set_conn_our_index(i.lease))
                     {
-                        let _ = self.index_allocator.free(SessionIndex::new(old.release()));
+                        self.free_lease(old);
                     }
                 }
                 Output::Free { lease } => self.free_lease(lease),
@@ -812,13 +796,14 @@ impl Node {
             self.retired_leg(link, closes).await;
             return;
         };
-        if let Some(old) = entry.set_conn_our_index(install.lease) {
-            let _ = self.index_allocator.free(SessionIndex::new(old.release()));
-        }
+        let old = entry.set_conn_our_index(install.lease);
         let lease = entry.take_our_index();
         let theirs = entry.conn_their_index();
         let identity = entry.conn_expected_identity().copied();
         let session = entry.take_leg().and_then(|mut c| c.noise_session.take());
+        if let Some(old) = old {
+            self.free_lease(old);
+        }
         let to = self.peer_link(&peer);
         let (Some(lease), Some(theirs), Some(identity), Some(session), Some(to)) =
             (lease, theirs, identity, session, to)
@@ -842,9 +827,7 @@ impl Node {
             denied: false,
         };
         let Some(p) = self.peers.get_mut(&peer) else {
-            let _ = self
-                .index_allocator
-                .free(SessionIndex::new(lease.release()));
+            self.free_lease(lease);
             self.retired_leg(link, closes).await;
             return;
         };

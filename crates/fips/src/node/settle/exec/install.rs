@@ -350,9 +350,7 @@ impl Node {
             &mut caps,
         )
         .map_err(|lease| {
-            let _ = self
-                .index_allocator
-                .free(SessionIndex::new(lease.release()));
+            self.free_lease(lease);
             NodeError::PromotionFailed {
                 link_id,
                 reason: "session authenticated another key".into(),

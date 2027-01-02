@@ -1337,7 +1337,7 @@ impl Node {
                         .get_mut(&link)
                         .and_then(|e| e.set_conn_our_index(i.lease))
                     {
-                        let _ = self.index_allocator.free(SessionIndex::new(old.release()));
+                        self.free_lease(old);
                     }
                     installed = Installed::Yes(ours);
                 }
@@ -1356,8 +1356,7 @@ impl Node {
                         },
                         "Failed to promote inbound connection"
                     );
-                    self.remove_link(&link);
-                    self.remove_handshake(link);
+                    self.drop_handshake(link, None);
                     self.stats_mut()
                         .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
                     refused = true;
@@ -1430,25 +1429,20 @@ impl Node {
             warn!(link_id = %link, error = %e, "Failed to send msg2");
             // The core gives the answer up: its leg goes and its lease comes
             // back, and its close rule closes nothing for it.
+            let mut closes = Vec::new();
             if let Some(no) = self.links.no(&link) {
                 for o in self.decide(SettleInput::Unsendable { link: no }) {
                     match o {
                         Output::Free { lease } => self.free_lease(lease),
-                        Output::Retire { closes, .. } => {
-                            self.close_each(closes).await;
-                        }
+                        Output::Retire { closes: c, .. } => closes = c,
                         other => {
                             debug_assert!(false, "an unsendable answer gave {other:?}")
                         }
                     }
                 }
             }
-            self.links.forget(
-                &mut self.core,
-                &link,
-                &(ambient.transport_id, ambient.remote_addr.clone()),
-            );
-            self.remove_handshake(link);
+            let from = (ambient.transport_id, ambient.remote_addr.clone());
+            self.end_handshake(link, Some(&from), closes).await;
             self.stats_mut()
                 .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
             return false;
@@ -1520,11 +1514,10 @@ impl Node {
                         error = %e,
                         "Failed to promote inbound connection"
                     );
-                    self.remove_link(&link);
+                    self.drop_handshake(link, None);
                     if let Some(idx) = ambient.our_index {
                         let _ = self.index_allocator.free(idx);
                     }
-                    self.remove_handshake(link);
                     self.stats_mut()
                         .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
                 }
@@ -2137,19 +2130,17 @@ impl Node {
             )
             .is_err()
         {
-            if let Some(link) = self.links.get(&link_id) {
-                let tid = link.transport_id();
-                let addr = link.remote_addr().clone();
-                if let Some(transport) = self.runtime.transports.get(&tid) {
-                    transport.close_connection(&addr).await;
-                }
-            }
             // The dial's leg ends with its lease back to the allocator, and
             // the entry made at dial goes with it: this leg never promotes.
-            // Its connection is closed above, whatever else uses it.
+            // The connection it was set up at is closed, whatever else uses
+            // it, and not what the close rule gives.
+            let setup = self.links.get(&link_id).map(|link| Pair {
+                transport: link.transport_id(),
+                addr: link.remote_addr().clone(),
+            });
             let _ = self.give_up(link_id);
-            self.remove_handshake(link_id);
-            self.remove_link(&link_id);
+            self.end_handshake(link_id, None, setup.into_iter().collect())
+                .await;
             // Put the dial back on the retry schedule. The disposal above takes
             // this leg out of the stuck-leg sweep — `has_pending_leg` reads false
             // for it from here on, so the reap that normally reaches
@@ -2228,15 +2219,15 @@ impl Node {
             // won the dial tie-break over this dial: the dial is given up and
             // the leg replaces the peering now, as its first frame would.
             let mut rest = Vec::new();
+            let mut closes = Vec::new();
             for o in decided {
                 match o {
                     Output::Free { lease } if rest.is_empty() => self.free_lease(lease),
-                    Output::Retire { link: l, closes } if l == no => self.close_each(closes).await,
+                    Output::Retire { link: l, closes: c } if l == no => closes = c,
                     other => rest.push(other),
                 }
             }
-            self.remove_handshake(link_id);
-            self.remove_link(&link_id);
+            self.end_handshake(link_id, None, closes).await;
             if let Some(leg) = self.links.id(leg) {
                 self.swap_redial(peer_node_addr, leg, rest, swapping, packet.timestamp_ms)
                     .await;
@@ -2309,9 +2300,7 @@ impl Node {
             // in flight: the dial goes, as one the ACL refuses, with no
             // failed attempt counted, so the reconnect does not escalate.
             self.refuse_barred(&peer_node_addr, Barred::Msg2);
-            self.close_each(closes).await;
-            self.remove_handshake(link_id);
-            self.remove_link(&link_id);
+            self.end_handshake(link_id, None, closes).await;
             return;
         }
         if let Some(refusal) = refusal {
@@ -2323,9 +2312,7 @@ impl Node {
             );
             // The dial's connection closes by the close rule: not while the
             // held link, or any other live link, uses it.
-            self.close_each(closes).await;
-            self.remove_handshake(link_id);
-            self.remove_link(&link_id);
+            self.end_handshake(link_id, None, closes).await;
             self.stats_mut()
                 .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
             return;
@@ -2346,9 +2333,7 @@ impl Node {
             );
             self.stats_mut()
                 .record_reject(RejectReason::Handshake(HandshakeReject::BadState));
-            self.close_each(closes).await;
-            self.remove_handshake(link_id);
-            self.remove_link(&link_id);
+            self.end_handshake(link_id, None, closes).await;
             return;
         }
 
@@ -2554,7 +2539,7 @@ impl Node {
             return;
         };
         if let Some(old) = entry.set_conn_our_index(install.lease) {
-            let _ = self.index_allocator.free(SessionIndex::new(old.release()));
+            self.free_lease(old);
         }
         if let Some(entry) = self.handshakes.get_mut(&link_id) {
             entry.set_conn_their_index(header.sender_idx);
@@ -2606,7 +2591,7 @@ impl Node {
                 .get_mut(&link_id)
                 .and_then(|entry| entry.set_conn_our_index(lease))
         {
-            let _ = self.index_allocator.free(SessionIndex::new(old.release()));
+            self.free_lease(old);
         }
         let entry = self
             .handshakes
@@ -2678,9 +2663,7 @@ impl Node {
         // over a held peer would overwrite it and leak its indices, so a
         // promotion that finds one is refused rather than resolved.
         if self.peers.contains_key(&peer_node_addr) {
-            let _ = self
-                .index_allocator
-                .free(SessionIndex::new(our_lease.release()));
+            self.free_lease(our_lease);
             return Err(NodeError::IdentityHeld(link_id));
         }
 
@@ -2715,9 +2698,7 @@ impl Node {
         // max-peers cap before it hands one to the executor, so only a
         // test's direct call of the promotion reaches this refusal.
         if self.max_peers() > 0 && self.peers.len() >= self.max_peers() {
-            let _ = self
-                .index_allocator
-                .free(SessionIndex::new(our_lease.release()));
+            self.free_lease(our_lease);
             return Err(NodeError::MaxPeersExceeded {
                 max: self.max_peers(),
             });

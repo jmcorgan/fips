@@ -8,10 +8,14 @@
 //! the change it belongs to, `install.rs`, `cross.rs`, `remove.rs` or
 //! `paths.rs`, beside that change's own [`Facts`]. A transition whose list is
 //! empty still runs its own statements at its site.
+//!
+//! A handshake that ends with no peer installed is no transition of a held
+//! peer: `end.rs` has the statements its sites share.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod cross;
+mod end;
 mod install;
 mod links;
 mod paths;

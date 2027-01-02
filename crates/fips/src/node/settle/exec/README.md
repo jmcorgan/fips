@@ -82,6 +82,17 @@ that stays on its link, and runs `ADOPT`.
   the removal was decided is not noted again. In test builds,
   `Node::remove_active_peer`, the removal a test makes, which runs nothing
   after it.
+- `end.rs`: the end of a handshake that installs no peer, which the handlers
+  of dials, answers, redials and timeouts all call once the core has given the
+  handshake up or retired its link: `Node::drop_handshake`, which drops its
+  entry and its link, `Node::end_handshake`, which then closes the connections
+  the core found unused, and `Node::retired_leg`, which also drops the adopted
+  NAT traversal transport the handshake was the last thing on. What a place
+  says or counts about the handshake stays there, and so does its choice
+  between the last two: only the reap of a stale or expired handshake and the
+  end of a redial's leg drop an adopted transport at once, and every other
+  end leaves it to the sweep of unused ones. A peer's removal and a crossing
+  have their own statements, in `remove.rs` and `cross.rs`.
 - `links.rs`: the feed of the settlement core's link records, which the
   link table keeps beside its own: `pathed`, which runs what a step of a
   link's bundle returned through the core's join, each output followed by

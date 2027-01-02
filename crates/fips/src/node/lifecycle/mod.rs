@@ -898,10 +898,8 @@ impl Node {
             }
             Err(_e) => {
                 let closes = self.give_up(link_id);
-                self.close_each(closes).await;
-                self.links
-                    .forget(&mut self.core, &link_id, &(transport_id, remote_addr));
-                self.remove_handshake(link_id);
+                let dialled = (transport_id, remote_addr);
+                self.end_handshake(link_id, Some(&dialled), closes).await;
             }
         }
     }
@@ -945,20 +943,7 @@ impl Node {
         let our_lease = match fips_core::proto::rekey::allocate(&mut self.index_allocator) {
             Some(lease) => lease,
             None => {
-                // Clean up the link and dial-time entry we just created:
-                // the core gives the dial up first, and its close rule
-                // closes nothing for a dial before its msg1.
-                let closes = self.give_up(link_id);
-                debug_assert!(
-                    closes.is_empty(),
-                    "a dial given up before its msg1 closed {closes:?}"
-                );
-                self.links.forget(
-                    &mut self.core,
-                    &link_id,
-                    &(transport_id, remote_addr.clone()),
-                );
-                self.remove_handshake(link_id);
+                self.drop_unsent_dial(link_id, &(transport_id, remote_addr.clone()));
                 return Err(NodeError::IndexAllocationFailed(
                     fips_core::utils::index::IndexError::Exhausted.to_string(),
                 ));
@@ -980,25 +965,8 @@ impl Node {
         let noise_msg1 = match start_result {
             Ok(msg) => msg,
             Err(e) => {
-                // Clean up the index, link, and dial-time entry: the core
-                // gives the dial up first, and its close rule closes nothing
-                // for a dial before its msg1.
-                let _ = self
-                    .index_allocator
-                    .free(fips_core::utils::index::SessionIndex::new(
-                        our_lease.release(),
-                    ));
-                let closes = self.give_up(link_id);
-                debug_assert!(
-                    closes.is_empty(),
-                    "a dial given up before its msg1 closed {closes:?}"
-                );
-                self.links.forget(
-                    &mut self.core,
-                    &link_id,
-                    &(transport_id, remote_addr.clone()),
-                );
-                self.remove_handshake(link_id);
+                self.free_lease(our_lease);
+                self.drop_unsent_dial(link_id, &(transport_id, remote_addr.clone()));
                 return Err(NodeError::HandshakeFailed(e.to_string()));
             }
         };
@@ -1044,11 +1012,7 @@ impl Node {
         // advert directs at a node this node is not configured to dial
         // resends fewer times. A leg the link already held is given up.
         let Some(no) = self.links.no(&link_id) else {
-            let _ = self
-                .index_allocator
-                .free(fips_core::utils::index::SessionIndex::new(
-                    our_lease.release(),
-                ));
+            self.free_lease(our_lease);
             self.remove_handshake(link_id);
             return Err(NodeError::ConnectionNotFound(link_id));
         };
@@ -2032,9 +1996,7 @@ impl Node {
                 // the core gives the dial up first, and its close rule
                 // closes nothing for a dial still connecting.
                 let closes = self.give_up(pending.link_id);
-                self.close_each(closes).await;
-                self.remove_link(&pending.link_id);
-                self.remove_handshake(pending.link_id);
+                self.end_handshake(pending.link_id, None, closes).await;
                 self.note_handshake_timeout(
                     *pending.peer_identity.node_addr(),
                     Self::peering_now(),

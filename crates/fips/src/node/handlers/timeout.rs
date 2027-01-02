@@ -217,37 +217,16 @@ impl Node {
         _now_ms: u64,
     ) {
         let closes = self.give_up(link_id);
-        // Take the connection off its entry BEFORE dropping the entry (the
-        // entry owns it), keeping it readable for the index/link cleanup
-        // below. The entry shares the connection's `link_id` and lifetime;
-        // dropping it here means a reaped handshake leaves no dangling entry.
-        // A no-op for promoted peers — `install_handshake` already consumed
-        // their connection, so this reaper never runs for them.
-        let _detached_leg = match self
-            .handshakes
-            .get_mut(&link_id)
-            .and_then(|entry| entry.take_leg())
-        {
-            Some(c) => c,
-            None => return,
-        };
-        // Read the transport ID off the entry, and the session index from
-        // the dial's leg or else the entry, before dropping the entry.
+        // An entry without its connection is a promoted peer's, whose
+        // promotion took it: this reaper never runs for those.
+        if !self.has_pending_leg(&link_id) {
+            return;
+        }
+        // The session index is the dial's leg's, or else the entry's.
         let leased = self.take_leg(link_id);
-        let (transport_id, our_index) = match self.handshakes.get_mut(&link_id) {
-            Some(entry) => (
-                entry.conn_transport_id(),
-                leased.or_else(|| entry.take_our_index()),
-            ),
-            None => (None, leased),
-        };
-        self.remove_handshake(link_id);
-
-        // Free the session index if allocated
-        if let Some(lease) = our_index {
-            let _ = self
-                .index_allocator
-                .free(fips_core::utils::index::SessionIndex::new(lease.release()));
+        let entry = self.handshakes.get_mut(&link_id);
+        if let Some(lease) = leased.or_else(|| entry.and_then(|entry| entry.take_our_index())) {
+            self.free_lease(lease);
         }
 
         // Tear down the transport connection, not just the node-side state.
@@ -267,13 +246,7 @@ impl Node {
                 "Handshake link shares its connection with another live link; leaving it open"
             );
         }
-        self.close_each(closes).await;
-
-        // Remove the link and its index entries
-        self.remove_link(&link_id);
-        if let Some(transport_id) = transport_id {
-            self.cleanup_bootstrap_transport_if_unused(transport_id);
-        }
+        self.retired_leg(link_id, closes).await;
     }
 
     /// Act on the handshake legs' timers this tick: a dial's leg past its
@@ -469,9 +442,7 @@ impl Node {
         closes: Vec<crate::proto::settle::links::Pair>,
         lease: crate::proto::rekey::IndexLease,
     ) {
-        let _ = self
-            .index_allocator
-            .free(fips_core::utils::index::SessionIndex::new(lease.release()));
+        self.free_lease(lease);
         let Some(link) = self.links.id(no) else {
             return;
         };
@@ -489,24 +460,7 @@ impl Node {
             ),
             _ => debug!(link_id = %link, "Handshake connection timed out"),
         }
-        let transport_id = self
-            .handshakes
-            .get_mut(&link)
-            .map(|entry| {
-                let _detached = entry.take_leg();
-                entry.conn_transport_id()
-            })
-            .unwrap_or(None);
-        self.remove_handshake(link);
-        for pair in closes {
-            if let Some(transport) = self.runtime.transports.get(&pair.transport) {
-                transport.close_connection(&pair.addr).await;
-            }
-        }
-        self.remove_link(&link);
-        if let Some(transport_id) = transport_id {
-            self.cleanup_bootstrap_transport_if_unused(transport_id);
-        }
+        self.retired_leg(link, closes).await;
         if let Some((peer, transport, addr, source)) = candidate {
             self.hold_lost_dial(peer, transport, addr, source).await;
         }
