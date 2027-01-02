@@ -317,7 +317,7 @@ fn dns_cache_store_refreshing_an_existing_key_evicts_nothing() {
     assert_eq!(cache_lookup(&cache, &dns_key(0), now), Some(dns_value()));
 }
 
-fn make_config(port: u16) -> UdpConfig {
+pub(super) fn make_config(port: u16) -> UdpConfig {
     UdpConfig {
         bind_addr: Some(format!("127.0.0.1:{}", port)),
         mtu: Some(1280),

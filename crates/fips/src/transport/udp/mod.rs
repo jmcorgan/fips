@@ -966,4 +966,16 @@ fn cache_store(
 mod exit_tests;
 
 #[cfg(test)]
+#[path = "tests/log.rs"]
+mod log_tests;
+
+#[cfg(test)]
+#[path = "tests/recv.rs"]
+mod recv_tests;
+
+#[cfg(test)]
+#[path = "tests/send.rs"]
+mod send_tests;
+
+#[cfg(test)]
 mod tests;

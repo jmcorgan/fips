@@ -1,11 +1,13 @@
 # UDP transport tests
 
-Unit tests for files in `crates/fips/src/transport/udp/`. Each file here but
-`mod.rs` and `exit.rs` is the test module of the source file of the same name one
-level up, declared from that file as
-`#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`, so it stays a child module
-of its source file and can reach that file's private items. `mod.rs` is the same
-for the transport's own `mod.rs`, which declares it as a plain `mod tests;`.
+Unit tests for files in `crates/fips/src/transport/udp/`. `classify.rs`,
+`binder.rs` and `dns.rs` are each the test module of the source file of the same
+name one level up, declared from that file as
+`#[cfg(test)] #[path = "tests/<file>.rs"] mod tests;`. The others are declared from
+`../mod.rs`: `mod.rs` as a plain `mod tests;`, and `send.rs`, `recv.rs`, `log.rs` and
+`exit.rs` by path, as `send_tests`, `recv_tests`, `log_tests` and `exit_tests`. So
+each stays a child module of its source file and can reach that file's private
+items.
 
 - `mod.rs`: tests for `mod.rs`. Starting, stopping and sending through an
   instance on the loopback: delivery each way, a burst in order, the packet
@@ -19,12 +21,34 @@ for the transport's own `mod.rs`, which declares it as a plain `mod tests;`.
   are neither. Which settings accept connections, and the ephemeral port of
   `outbound_only`.
 
+- `send.rs`: tests for `mod.rs`, what a send is refused for and what each
+  refusal counts. A packet one byte over the MTU is refused with both sizes
+  and counts in `mtu_exceeded` alone; that is asked before a name is looked up
+  and before there has to be a socket. An IPv6 address on an IPv4 socket is
+  refused in words that name both ends, and counts as a failed send.
+
+- `recv.rs`: tests for `mod.rs`, what the receive loop counts and hands on. A
+  punch packet counts as received and goes no further, an empty datagram is
+  handed on, and the loop ends at the first datagram nobody takes. They run on
+  every platform, since the loop that reads one datagram at a time is compiled
+  only where there is no batched read. On every Unix, a datagram one byte over
+  the buffer counts in `recv_truncated` alone and the next one arrives; on
+  Windows the read of one is an error.
+
+- `log.rs`: tests for `mod.rs` and `dns.rs`: the words, the level, the target and
+  the fields of the lines about a packet sent, received or dropped, a failed
+  receive, and a send that waited for a lookup, since operators search the log
+  for them. What a send to an expired address must not log is asked in
+  `dns.rs`.
+
 - `dns.rs`: tests for `dns.rs`, no real resolver in any of them. On paused
   time: a lookup that hangs, fails, panics or answers costs a caller at most
   the cold wait, and what each leaves in the cache. On loopback sockets, with
   a resolver that answers when the test lets it: which datagrams are held,
   refused, sent and counted when the lookup ends, on the bare state and
-  through a started transport.
+  through a started transport. Also the two ages of an address at their
+  limits, by which socket the held ones go out, before and after a restart,
+  and a transport whose socket is away.
 
 - `classify.rs`: tests for `classify.rs`, the datagram classification hook.
   The default filter discards the two reserved punch-packet prefixes and
@@ -55,7 +79,8 @@ for the transport's own `mod.rs`, which declares it as a plain `mod tests;`.
   one whose interface is gone or replaced. An
   instance that waits for its interface, one whose binder will replace an
   ended loop, and one that still receives without its binder are not
-  reported. It binds no interface, so it needs no privilege: the instance
+  reported. Also the words for what ended a binding, and which is said where
+  more than one holds. It binds no interface, so it needs no privilege: the instance
   names one no host has, or the loopback with the index the test records for
   it.
 

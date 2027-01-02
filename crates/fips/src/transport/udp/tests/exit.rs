@@ -142,3 +142,29 @@ async fn a_receive_loop_whose_interface_went_is_reported_once_the_binder_has_end
         "defect: an instance whose interface was replaced is not reported"
     );
 }
+
+/// An operator reads these words in the log of a detach. An interface that is not
+/// there is named before one that was replaced, and both before the receive loop,
+/// which need not end with them.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn what_ended_a_binding_is_named_the_interface_first() {
+    let (mut udp, _rx) = waiting().await;
+    end_binder(&udp).await;
+    let index = on_loopback(&mut udp);
+    let loopback = udp.config.interface.clone().unwrap();
+    hold(&udp, Some(index));
+    let reason = |interface: &str, index| udp.binding.detach_reason(interface, index);
+
+    assert_eq!(reason(&loopback, Some(index)), None);
+    for other in [Some(index + 1), None] {
+        assert_eq!(reason(&loopback, other), Some("interface replaced"));
+    }
+    udp.end_receive().await;
+    assert_eq!(reason("fipsx-none0", Some(index)), Some("interface gone"));
+    assert_eq!(
+        reason(&loopback, Some(index + 1)),
+        Some("interface replaced")
+    );
+    assert_eq!(reason(&loopback, Some(index)), Some("socket died"));
+}

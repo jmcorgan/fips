@@ -39,7 +39,8 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   gate that consults it. `recv_task_finished` tells the node when nothing
   receives here any more: the receive loop has ended or its interface has
   gone, and the binder that would replace the socket, if there is one, has
-  ended too. Its tests are `tests/mod.rs` and `tests/exit.rs`.
+  ended too. Its tests are `mod.rs`, `send.rs`, `recv.rs`,
+  `log.rs` and `exit.rs` in `tests/`.
 - `binding.rs`: `Binding`, the slot the instance's socket and receive
   loop live in, which every reader takes the socket from at the time it
   needs it, and `Opener`, the one routine that opens a socket (on the
