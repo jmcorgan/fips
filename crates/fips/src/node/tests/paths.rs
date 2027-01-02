@@ -1570,7 +1570,7 @@ async fn a_connection_oriented_candidate_is_probed_once_its_connection_opens() {
         transport: t2(),
         addr: TransportAddr::from_string("loopback:elsewhere"),
     };
-    driver.wait(NodeAddr::from_bytes([1; 16]), at);
+    driver.wait_for(NodeAddr::from_bytes([1; 16]), at);
     assert!(driver.armed(), "a connection to settle arms the tick");
 
     let mut nodes = linked_pair(enabled(), enabled()).await;

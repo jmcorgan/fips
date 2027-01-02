@@ -317,11 +317,89 @@ impl PathDriver {
         });
     }
 
-    /// Record a connection `node`'s machine waits for at `to`, as a
-    /// `Connect` does, for tests of the tick's arming.
-    #[cfg(test)]
-    pub(in crate::node) fn wait(&mut self, node: NodeAddr, to: PathRef) {
+    /// Take the connections left to close. One left while they are closed waits
+    /// for the next take.
+    pub(in crate::node) fn take_closing(&mut self) -> Vec<Closing> {
+        std::mem::take(&mut self.closing)
+    }
+
+    /// `node`'s machine waits for the connection asked for at `to`.
+    pub(in crate::node) fn wait_for(&mut self, node: NodeAddr, to: PathRef) {
         self.connecting.push((node, to));
+    }
+
+    /// Take the connections the machines wait for, in the order they were asked
+    /// for. One still opening is put back ([`PathDriver::wait_for`]), and it
+    /// and one asked for meanwhile wait for the next take.
+    pub(in crate::node) fn take_waiting(&mut self) -> Vec<(NodeAddr, PathRef)> {
+        std::mem::take(&mut self.connecting)
+    }
+
+    /// `node` is removed, and its machine waits for no connection.
+    pub(in crate::node) fn forget_waiting(&mut self, node: &NodeAddr) {
+        self.connecting.retain(|(waits, _)| waits != node);
+    }
+
+    /// Whether some machine's wake may be due at `now`.
+    pub(in crate::node) fn due(&self, now: PeerInstant) -> bool {
+        self.wake.is_some_and(|wake| wake <= now)
+    }
+
+    /// The machines due were stepped, and `next` is the earliest wake of all.
+    pub(in crate::node) fn rewake(&mut self, next: Option<PeerInstant>) {
+        self.wake = next;
+    }
+
+    /// Carrier is about to be read on the transports of `used`, each with the
+    /// link it is read for. A reading kept of any other is dropped, unless
+    /// `present` says its link and its transport are still there and it is of no
+    /// carrier, which lapses.
+    pub(in crate::node) fn lapse(
+        &mut self,
+        used: &HashSet<(LinkId, TransportId)>,
+        present: impl Fn(LinkId, TransportId) -> bool,
+    ) {
+        self.carrier.retain(|key, kept| {
+            if used.contains(key) {
+                return true;
+            }
+            match kept.unread().filter(|_| present(key.0, key.1)) {
+                Some(lapsed) => {
+                    *kept = lapsed;
+                    true
+                }
+                None => false,
+            }
+        });
+    }
+
+    /// Carrier was read as `up` on a transport for a link, `key`, which takes
+    /// losses there too if `losses`. Returns whether that is a loss or a return
+    /// for the link.
+    pub(in crate::node) fn carrier_read(
+        &mut self,
+        key: (LinkId, TransportId),
+        up: bool,
+        losses: bool,
+    ) -> bool {
+        let was = self.carrier.insert(key, Carrier::read(up, losses));
+        Carrier::edge(was, up)
+    }
+
+    /// The peer on the link `from` moved onto the link `to`: its carrier
+    /// readings are kept, under `to`.
+    pub(in crate::node) fn move_carrier(&mut self, from: LinkId, to: LinkId) {
+        let keys: Vec<(LinkId, TransportId)> = self
+            .carrier
+            .keys()
+            .filter(|(link, _)| *link == from)
+            .copied()
+            .collect();
+        for key in keys {
+            if let Some(reading) = self.carrier.remove(&key) {
+                self.carrier.insert((to, key.1), reading);
+            }
+        }
     }
 
     /// The addresses on `transport` a connect or a close is waiting on, for
@@ -535,7 +613,7 @@ impl Node {
         self.read_carrier().await;
         self.poll_connects().await;
         let now = peer_now();
-        if self.paths.wake.is_some_and(|w| w <= now) {
+        if self.paths.due(now) {
             let due: Vec<NodeAddr> = self
                 .peers
                 .iter()
@@ -549,11 +627,8 @@ impl Node {
                 }
                 self.step_path(&node_addr, Input::Poll).await;
             }
-            self.paths.wake = self
-                .peers
-                .values()
-                .filter_map(|p| wake_of(p.bundle()))
-                .min();
+            let wakes = self.peers.values().filter_map(|p| wake_of(p.bundle()));
+            self.paths.rewake(wakes.min());
         }
         self.drain_closes().await;
     }
@@ -567,7 +642,7 @@ impl Node {
     async fn poll_connects(&mut self) {
         #[cfg(test)]
         self.resync();
-        for (node_addr, to) in std::mem::take(&mut self.paths.connecting) {
+        for (node_addr, to) in self.paths.take_waiting() {
             let state = self
                 .runtime
                 .transports
@@ -575,7 +650,7 @@ impl Node {
                 .map(|t| t.connection_state(&to.addr));
             let ok = match state {
                 Some(ConnectionState::Connecting) => {
-                    self.paths.connecting.push((node_addr, to));
+                    self.paths.wait_for(node_addr, to);
                     continue;
                 }
                 Some(ConnectionState::Connected) => true,
@@ -690,7 +765,7 @@ impl Node {
                             "Path connection not started"
                         );
                     }
-                    self.paths.connecting.push((*node_addr, to));
+                    self.paths.wait_for(*node_addr, to);
                 }
                 // Read afresh: an earlier output of this step may have
                 // removed the peer.
@@ -972,7 +1047,7 @@ impl Node {
     pub(in crate::node) async fn drain_closes(&mut self) {
         #[cfg(test)]
         self.resync();
-        for job in std::mem::take(&mut self.paths.closing) {
+        for job in self.paths.take_closing() {
             if !node_fault!(DrainReadsNothing) && self.in_use(job.transport, &job.addr, job.link) {
                 debug!(
                     peer = %self.peer_display_name(&job.node),
@@ -1036,19 +1111,8 @@ impl Node {
             }
         }
         let transports = &self.runtime.transports;
-        self.paths.carrier.retain(|key, kept| {
-            if keys.contains(key) {
-                return true;
-            }
-            let (link, transport) = key;
-            let present = links.contains(link) && transports.contains_key(transport);
-            match kept.unread().filter(|_| present) {
-                Some(lapsed) => {
-                    *kept = lapsed;
-                    true
-                }
-                None => false,
-            }
+        self.paths.lapse(&keys, |link, transport| {
+            links.contains(&link) && transports.contains_key(&transport)
         });
         let mut read: HashMap<TransportId, Option<bool>> = HashMap::new();
         let mut edges = Vec::new();
@@ -1074,8 +1138,7 @@ impl Node {
             let Some(up) = *carrier else {
                 continue;
             };
-            let was = self.paths.carrier.insert(key, Carrier::read(up, losses));
-            if Carrier::edge(was, up) {
+            if self.paths.carrier_read(key, up, losses) {
                 edges.push((node_addr, transport, up));
             }
         }
@@ -1178,29 +1241,6 @@ impl Node {
             };
             self.send_failed(&node_addr, input).await;
         }
-    }
-
-    /// The peer on the link `from` moved onto the link `to`: its carrier
-    /// readings are kept, under `to`.
-    pub(in crate::node) fn rekey_carrier(&mut self, from: LinkId, to: LinkId) {
-        let keys: Vec<(LinkId, TransportId)> = self
-            .paths
-            .carrier
-            .keys()
-            .filter(|(link, _)| *link == from)
-            .copied()
-            .collect();
-        for key in keys {
-            if let Some(reading) = self.paths.carrier.remove(&key) {
-                self.paths.carrier.insert((to, key.1), reading);
-            }
-        }
-    }
-
-    /// Forget the connections `node_addr`'s machine was waiting for, as the
-    /// peer is removed.
-    pub(in crate::node) fn forget_connects(&mut self, node_addr: &NodeAddr) {
-        self.paths.connecting.retain(|(node, _)| node != node_addr);
     }
 
     /// Offer (`transport`, `addr`) to `peer`'s path machine as a candidate

@@ -1021,7 +1021,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
                 .backoff_mut()
                 .record_failure(peer, Node::route_now());
         }
-        Row::PathConnects => node.paths.wait(*peer, spare),
+        Row::PathConnects => node.paths.wait_for(*peer, spare),
         Row::PathCloses => {
             // Another spare pair: a release unclaims its pair's index entry.
             // The core is told of the release after it, as the join tells

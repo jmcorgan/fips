@@ -212,7 +212,7 @@ impl Node {
         if !node_fault!(ReleaseKeepsPairOpen) {
             self.queue_closes(closes, *node_addr, link_id, true);
         }
-        self.forget_connects(node_addr);
+        self.paths.forget_waiting(node_addr);
 
         // Free session indices (current, rekey, pending, previous): unbind
         // them from `peers_by_index` by index, whichever transport the peer

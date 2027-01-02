@@ -160,7 +160,7 @@ pub(super) async fn hold_dial(node: &mut Node, r: &mut Run) {
     node.peers.hold_link(&dial, r.peer);
     // The mutation lane's break: the readings stay under the link left.
     if !node_fault!(CarrierLeftBehind) {
-        node.rekey_carrier(left, dial);
+        node.paths.move_carrier(left, dial);
     }
 }
 
