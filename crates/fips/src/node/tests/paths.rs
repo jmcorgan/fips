@@ -1563,7 +1563,7 @@ async fn a_probe_goes_out_when_its_path_is_due() {
 /// connection open sends the probe.
 #[tokio::test]
 async fn a_connection_oriented_candidate_is_probed_once_its_connection_opens() {
-    use crate::node::handlers::path::PathDriver;
+    use crate::node::settle::PathDriver;
     let mut driver = PathDriver::default();
     assert!(!driver.armed());
     let at = PathRef {

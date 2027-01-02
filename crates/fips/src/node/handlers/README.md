@@ -113,13 +113,8 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   armed and no carrier watcher is opened.
 - `path_intake.rs`: turns what the node's sources say about a linked
   peer's addresses (beacons, configuration, Nostr adverts, mDNS) into the
-  path machine's `Candidate` and `Unlisted` inputs, tracking per feed what
-  it lists (`Listings`). A feed's repeat of an address it lists offers
-  nothing, so an address a peer comes back to is offered again only
-  because the listing learned that it had gone: from the mDNS browser
-  (`withdraw`), or, for an address the peer is heard from, from the end or
-  the move of the link's path there (`left`). Both are limited in how
-  often they offer one address. Runs only with multipath enabled, except
+  path machine's `Candidate` and `Unlisted` inputs. What each feed lists is
+  kept in `../settle/peers/listings.rs`, which says what a report gives. Runs only with multipath enabled, except
   `mdns_lane`, the choice of the UDP instance an mDNS advert is dialled from
   or is a candidate on: the one bound to the interface it arrived on, if any.
 - `path_control.rs`: the `paths` array of a `show_peers` row, built from

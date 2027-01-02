@@ -139,6 +139,20 @@ drops its transports before the peers with their connected sockets;
   close rule, so a test that changes a bundle and then drives the node needs
   no call of its own. `recorded` gives the paths a peer's bundle holds as the
   feed tells them, which the resync writes.
+- `paths.rs`: `PathDriver`, what the node keeps beside the links' path machines,
+  which are the peers' own: the connections they wait for, those their released
+  paths left to close (`Closing`), the earliest instant at which one has work, and
+  the carrier last read for each link on each transport it is read on. A list is
+  taken whole, so what is added while it is worked through waits for the next
+  pass. `Node` still holds the driver as a field (`paths`).
+- `listings.rs`: `Listings`, in the path driver: the addresses each source of the
+  node (`Feed`) lists for each linked peer, and the `Candidate` and `Unlisted`
+  inputs a report gives the peer's path machine. A feed's repeat of an address it
+  lists offers nothing, so an address a peer comes back to is offered again only
+  because the listing learned that it had gone: from the mDNS browser
+  (`withdraw`), or, for an address the peer is heard from, from the end or the
+  move of the link's path there (`left`). Both are limited in how often they
+  offer one address.
 - `maps.rs`: the maps the table holds: `HandshakeMap`, the entries for the
   handshakes in flight, each one's Noise crypto and the bookkeeping the core's
   leg does not hold (`add`, `ensure`, `drop`, `get_mut`), an entry dropped when

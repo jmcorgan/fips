@@ -6,7 +6,7 @@ mod workers;
 use super::{Node, NodeError, NodeState};
 use supervisor::{Action, Child, Event, PeeringDesired};
 
-use super::handlers::path_intake::{Advert, Feed, mdns_lane};
+use super::handlers::path_intake::{Advert, mdns_lane};
 use super::peering::lan::{
     KnownLabels, LanOffer, MAX_PENDING_LAN_CANDIDATES, PendingLan, PendingPair, lan_target_on_link,
 };
@@ -15,6 +15,7 @@ use super::peering::reconcile::{
 };
 use super::peering::retry::MAX_RETRY_CONNECTIONS_PER_TICK;
 use super::peering::vet::Provenance;
+use super::settle::Feed;
 
 use crate::config::{ConnectPolicy, PeerAddress, PeerConfig};
 use crate::node::acl::PeerAclContext;

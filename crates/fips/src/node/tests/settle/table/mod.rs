@@ -28,7 +28,7 @@ mod replace;
 use super::super::spanning_tree::{TestNode, cleanup_nodes, drain_all_packets, initiate_handshake};
 use super::super::*;
 use super::{PAST_THE_RESTART_INTERVAL, heartbeat_reaches, loopback_node};
-use crate::node::handlers::path_intake::Feed;
+use crate::node::settle::Feed;
 use crate::node::settle::table::{Cell, DataCell, DataRow, Row, Transition, cell};
 use crate::peer::ActivePeer;
 use crate::proto::rekey::Role;

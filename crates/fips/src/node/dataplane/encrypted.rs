@@ -2,9 +2,9 @@
 
 use crate::node::Node;
 use crate::node::diag::{KeyView, OrNone, Trial};
-use crate::node::handlers::path_intake::Feed;
 use crate::node::handlers::rekey::LinkReport;
 use crate::node::reject::DataplaneReject;
+use crate::node::settle::Feed;
 use crate::node::settle::exec::Run;
 use crate::node::settle::table::Transition;
 use crate::peer::{ActivePeer, PeerBundle};

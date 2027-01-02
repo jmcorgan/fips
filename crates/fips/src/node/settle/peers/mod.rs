@@ -13,8 +13,10 @@
 mod connects;
 mod handshakes;
 mod links;
+mod listings;
 mod machines;
 mod maps;
+mod paths;
 mod routing;
 mod step;
 mod writers;
@@ -33,8 +35,14 @@ pub(in crate::node) use connects::PendingConnect;
 pub(in crate::node) use links::{LinkTable, pair};
 #[cfg(test)]
 pub(in crate::node) use links::{Paths, recorded};
+pub(in crate::node) use listings::Feed;
+#[cfg(test)]
+pub(in crate::node) use listings::{
+    BEACON_SILENCE, HEARD_REOFFER, LISTED_MAX, Listings, MDNS_REOFFER,
+};
 pub(in crate::node) use machines::Lent;
 pub(in crate::node) use maps::{BindMap, HandshakeMap, PeerMap, Redial, RedialMap};
+pub(in crate::node) use paths::PathDriver;
 #[cfg(any(test, debug_assertions))]
 pub(in crate::node) use step::{current, last};
 

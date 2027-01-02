@@ -375,8 +375,7 @@ static PROBES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("
 static SESSIONS_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../session/table/mod.rs")));
 static NAMES_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../../names.rs")));
-static PATH_SOURCE: LazyLock<String> =
-    LazyLock::new(|| with_lf(include_str!("../../handlers/path.rs")));
+static PATH_SOURCE: LazyLock<String> = LazyLock::new(|| with_lf(include_str!("../peers/paths.rs")));
 static RUNTIME_SOURCE: LazyLock<String> =
     LazyLock::new(|| with_lf(include_str!("../../runtime/mod.rs")));
 static PUBLISHED_SOURCE: LazyLock<String> =
@@ -724,8 +723,10 @@ fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_ta
 
     for (_, field, ty) in fields(&NODE_SOURCE, "Node") {
         let listed = NODE.iter().find(|(f, _)| *f == field).map(|(_, held)| held);
-        // The peer table is no map wrapper: its own fields are asked below.
-        let wrapper = ty.starts_with("settle::") && ty != "settle::PeerTable";
+        // The peer table and the path driver are no map wrappers. Their own
+        // fields are listed, and the table's are asked below.
+        let parts = ["settle::PeerTable", "settle::PathDriver"];
+        let wrapper = ty.starts_with("settle::") && !parts.contains(&ty);
         assert_eq!(
             wrapper,
             matches!(listed, Some(Table)),

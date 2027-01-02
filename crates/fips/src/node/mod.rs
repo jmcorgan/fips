@@ -571,7 +571,7 @@ pub struct Node {
     tree_carry: Option<(NodeAddr, Option<u64>)>,
     /// The node's side of the links' path machines: the connections a
     /// machine asked for and the connections left to close.
-    paths: handlers::path::PathDriver,
+    paths: settle::PathDriver,
 
     // === Rate Limiting ===
     /// The clock [`Self::setup_now`] reads instead of [`HostClock`], so a
@@ -854,7 +854,7 @@ impl Node {
             handshake_budget: diag::LogBudget::new(std::time::Instant::now()),
             msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
             tree_carry: None,
-            paths: handlers::path::PathDriver::default(),
+            paths: settle::PathDriver::default(),
             #[cfg(test)]
             setup_clock: None,
             peer_error_budget: PeerBudget::new(),

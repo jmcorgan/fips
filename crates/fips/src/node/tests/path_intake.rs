@@ -1,4 +1,5 @@
-//! Path candidate intake (`handlers/path_intake.rs`): which reports of a
+//! Path candidate intake (`handlers/path_intake.rs`, and the listings it reports
+//! to, `settle/peers/listings.rs`): which reports of a
 //! linked peer's pairs become `Candidate` and `Unlisted` inputs, how a pair
 //! the peer left and came back to is offered again and how often, which UDP
 //! instance an mDNS advert is a candidate on, a linked peer's advert
@@ -6,8 +7,9 @@
 //! Some tests open a UDP socket, so this module is in the `node-synthetic`
 //! group.
 
-use crate::node::handlers::path_intake::{
-    BEACON_SILENCE, Feed, HEARD_REOFFER, LISTED_MAX, Listings, MDNS_REOFFER, UdpLane, mdns_lane,
+use crate::node::handlers::path_intake::{UdpLane, mdns_lane};
+use crate::node::settle::{
+    BEACON_SILENCE, Feed, HEARD_REOFFER, LISTED_MAX, Listings, MDNS_REOFFER,
 };
 use fips_core::identity::NodeAddr;
 use fips_core::proto::path::{Input, Source};
@@ -375,7 +377,7 @@ async fn acl_reload(fed: Fed) -> Result<(), String> {
     use super::spanning_tree::{add_loopback_alias, cleanup_nodes};
     use crate::config::PeerAddress;
     use crate::node::acl::PeerAclContext;
-    use crate::node::handlers::path_intake::Feed;
+    use crate::node::settle::Feed;
     use std::time::Duration;
 
     let mut nodes = linked_pair(enabled(), enabled()).await;
@@ -519,7 +521,7 @@ async fn a_transport_added_starts_capability_probing_within_one_discovery_tick()
     use super::paths::{enabled, second_transport, sources_at, t2};
     use super::rekey_parity::linked_pair;
     use super::spanning_tree::cleanup_nodes;
-    use crate::node::handlers::path_intake::Feed;
+    use crate::node::settle::Feed;
     use std::time::Duration;
 
     let mut nodes = linked_pair(enabled(), enabled()).await;

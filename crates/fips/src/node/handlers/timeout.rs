@@ -2,8 +2,8 @@
 //! handshake message resend scheduling, and held TUN packets.
 
 use crate::node::Node;
-use crate::node::handlers::path_intake::Feed;
 use crate::node::session::SessionInstant;
+use crate::node::settle::Feed;
 use crate::peer::handshake::DialOrigin;
 use crate::proto::settle::input::Input as Settle;
 use crate::proto::settle::links::LinkNo;
