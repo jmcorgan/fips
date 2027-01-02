@@ -21,7 +21,6 @@ use crate::proto::settle::output::Why;
 use crate::proto::stp::{Stp, TreeDecision};
 use crate::time::HostClock;
 use fips_core::identity::NodeAddr;
-use fips_core::proto::rekey::Slot;
 use fips_core::time::Clock;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, trace, warn};
@@ -170,17 +169,8 @@ impl Node {
                     tag,
                     counter,
                 } => {
-                    let Some(peer) = self.peers.get_mut(&addr) else {
-                        continue;
-                    };
-                    if peer.epoch_tag(Slot::Current) != Some(tag) {
-                        continue;
-                    }
-                    let epoch = peer.noise_session().map(link_epoch);
-                    if let Some(mmp) = peer.mmp_mut() {
-                        mmp.metrics.record_unsent(counter);
-                    }
-                    if let Some(epoch) = epoch {
+                    let session = self.peers.frame_unsent(&addr, tag, counter);
+                    if let Some(epoch) = session.map(link_epoch) {
                         self.bloom_state.record_unsent(&addr, epoch, counter);
                         self.tree_state.record_unsent(&addr, epoch, counter);
                     }
@@ -207,7 +197,7 @@ impl Node {
             }
         };
 
-        let peer = match self.peers.get_mut(from) {
+        let peer = match self.peers.get(from) {
             Some(p) => p,
             None => {
                 self.stats_mut()
@@ -467,18 +457,10 @@ impl Node {
         for action in actions {
             match action {
                 MmpAction::SendLinkReport { peer, kind } => {
-                    let encoded = self
-                        .peers
-                        .get_mut(&peer)
-                        .and_then(|p| p.mmp_mut())
-                        .and_then(|mmp| match kind {
-                            LinkReportKind::Sender => {
-                                mmp.sender.build_report(now_ms).map(|sr| sr.encode())
-                            }
-                            LinkReportKind::Receiver => {
-                                mmp.receiver.build_report(now_ms).map(|rr| rr.encode())
-                            }
-                        });
+                    let encoded = match kind {
+                        LinkReportKind::Sender => self.peers.sender_report(&peer, now_ms),
+                        LinkReportKind::Receiver => self.peers.receiver_report(&peer, now_ms),
+                    };
                     if let Some(encoded) = encoded
                         && let Err(e) = self.send_encrypted_link_message(&peer, &encoded).await
                     {
@@ -499,9 +481,9 @@ impl Node {
                             .map(|p| p.identity().short_npub())
                             .unwrap_or_default()
                     });
-                    if let Some(mmp) = self.peers.get_mut(&peer).and_then(|p| p.mmp_mut()) {
+                    if let Some(mmp) = self.peers.get(&peer).and_then(|p| p.mmp()) {
                         Self::log_mmp_metrics(&peer_name, mmp);
-                        mmp.mark_logged(now_ms);
+                        self.peers.metrics_logged(&peer, now_ms);
                     }
                 }
                 MmpAction::ReapPeer { .. } | MmpAction::Heartbeat { .. } => {}
@@ -688,18 +670,12 @@ impl Node {
                     // even if the send below fails or never returns, so the
                     // retry stays spaced; only a send that came back clean
                     // moves the interval that says the peer has heard from us.
-                    if let Some(p) = self.peers.get_mut(&peer) {
-                        p.mark_heartbeat_attempt(now);
-                    }
+                    self.peers.heartbeat_tried(&peer, now);
                     match self
                         .send_encrypted_link_message(&peer, &heartbeat_msg)
                         .await
                     {
-                        Ok(()) => {
-                            if let Some(p) = self.peers.get_mut(&peer) {
-                                p.mark_heartbeat_sent(now);
-                            }
-                        }
+                        Ok(()) => self.peers.heartbeat_sent(&peer, now),
                         Err(e) => {
                             trace!(peer = %self.peer_display_name(&peer), error = %e, "Failed to send heartbeat");
                         }

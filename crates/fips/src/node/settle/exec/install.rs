@@ -396,9 +396,5 @@ pub(super) async fn setup_note(node: &mut Node, r: &mut Run) {
         .unwrap_or_default();
     let ephemeral = Msg1Header::parse(&msg1)
         .and_then(|h| EphemeralDigest::of_noise_msg1(msg1.get(h.noise_msg1_offset..)?));
-    if let Some(p) = node.peers.get_mut(&r.peer) {
-        p.set_handshake_msg2(msg2.clone());
-        p.note_setup(&msg1, &msg2);
-        p.note_setup_ephemeral(ephemeral);
-    }
+    node.peers.note_setup(&r.peer, &msg1, msg2, ephemeral);
 }

@@ -213,7 +213,7 @@ type PeerListing = [Vec<Listed>; FEEDS];
 #[derive(Debug, Default)]
 pub(in crate::node) struct Listings {
     /// Each peer's listing, by feed.
-    peers: HashMap<NodeAddr, PeerListing>,
+    by_peer: HashMap<NodeAddr, PeerListing>,
 }
 
 impl Listings {
@@ -233,7 +233,7 @@ impl Listings {
         addr: TransportAddr,
         now: u64,
     ) -> Vec<Input> {
-        let listing = self.peers.entry(peer).or_default();
+        let listing = self.by_peer.entry(peer).or_default();
         let list = &mut listing[feed.index()];
         if let Some(slot) = list.iter().position(|l| l.is(transport, &addr)) {
             let known = &mut list[slot];
@@ -283,7 +283,7 @@ impl Listings {
         addr: &TransportAddr,
     ) {
         let list = self
-            .peers
+            .by_peer
             .get_mut(peer)
             .map(|listing| &mut listing[Feed::Heard.index()]);
         if let Some(known) = list.into_iter().flatten().find(|l| l.is(transport, addr)) {
@@ -295,7 +295,7 @@ impl Listings {
     /// it is listed on, whichever of them an advert of it would be
     /// attributed to now. Its next report is then an offer.
     pub(in crate::node) fn withdraw(&mut self, peer: &NodeAddr, addr: SocketAddr) -> Vec<Input> {
-        let Some(listing) = self.peers.get_mut(peer) else {
+        let Some(listing) = self.by_peer.get_mut(peer) else {
             return Vec::new();
         };
         let mut gone = Vec::new();
@@ -325,10 +325,10 @@ impl Listings {
         pairs: &[(TransportId, TransportAddr)],
         now: u64,
     ) -> Vec<Input> {
-        if pairs.is_empty() && !self.peers.contains_key(&peer) {
+        if pairs.is_empty() && !self.by_peer.contains_key(&peer) {
             return Vec::new();
         }
-        let listing = self.peers.entry(peer).or_default();
+        let listing = self.by_peer.entry(peer).or_default();
         let old = std::mem::take(&mut listing[feed.index()]);
         let mut new: Vec<Listed> = Vec::new();
         for (transport, addr) in pairs {
@@ -376,9 +376,9 @@ impl Listings {
         now: u64,
         linked: impl Fn(&NodeAddr) -> bool,
     ) -> Vec<(NodeAddr, Input)> {
-        self.peers.retain(|peer, _| linked(peer));
+        self.by_peer.retain(|peer, _| linked(peer));
         let mut out = Vec::new();
-        for (peer, listing) in &mut self.peers {
+        for (peer, listing) in &mut self.by_peer {
             for feed in Feed::ALL {
                 let early = |l: &Listed| now.saturating_sub(l.offered) < feed.reoffer();
                 let list = &mut listing[feed.index()];
@@ -411,14 +411,14 @@ impl Listings {
     /// again with an empty candidate table: the next report of each pair
     /// is then a `Candidate` for the new machine.
     pub(in crate::node) fn forget(&mut self, peer: &NodeAddr) {
-        self.peers.remove(peer);
+        self.by_peer.remove(peer);
     }
 
     /// How many pairs are kept for `feed` and `peer`, withdrawn ones too, for
     /// tests of the bound.
     #[cfg(test)]
     pub(in crate::node) fn held(&self, peer: &NodeAddr, feed: Feed) -> usize {
-        self.peers
+        self.by_peer
             .get(peer)
             .map_or(0, |listing| listing[feed.index()].len())
     }
@@ -430,7 +430,7 @@ impl Listings {
         peer: &NodeAddr,
         feed: Feed,
     ) -> Vec<(TransportId, TransportAddr)> {
-        self.peers.get(peer).map_or_else(Vec::new, |listing| {
+        self.by_peer.get(peer).map_or_else(Vec::new, |listing| {
             listing[feed.index()]
                 .iter()
                 .filter(|l| l.current())

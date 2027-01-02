@@ -159,10 +159,8 @@ impl Node {
             return;
         }
         let now = Self::settle_now();
-        if let Some(p) = self.peers.get_mut(src) {
-            let own = src == link_peer || node_fault!(RelayedCountsAsOwn);
-            p.note_session_frame(readable, own, now);
-        }
+        let own = src == link_peer || node_fault!(RelayedCountsAsOwn);
+        self.peers.session_frame(src, readable, own, now);
     }
 
     /// Current Unix time in milliseconds.

@@ -417,10 +417,7 @@ impl Node {
     /// other, but not merged like any other.
     fn store_filter(&mut self, from: &NodeAddr, filter: BloomFilter, seq: u64) {
         let guard = self.guards_returns() && self.tree_role(from) == diag::TreeRole::Child;
-        let Some(peer) = self.peers.get_mut(from) else {
-            return;
-        };
-        let replaced = peer.update_filter(filter, seq, Self::now_ms());
+        let replaced = self.peers.store_filter(from, filter, seq, Self::now_ms());
         if !guard {
             return;
         }

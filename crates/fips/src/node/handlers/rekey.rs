@@ -580,7 +580,7 @@ impl Node {
     /// lost.
     async fn send_link_prompt(&mut self, node_addr: &NodeAddr, tag: EpochTag) {
         use crate::proto::fmp::wire::{FLAG_KEY_EPOCH, build_encrypted, build_established_header};
-        let Some(peer) = self.peers.get_mut(node_addr) else {
+        let Some(peer) = self.peers.get(node_addr) else {
             return;
         };
         let (Some(transport_id), Some(remote_addr)) =
@@ -589,9 +589,10 @@ impl Node {
             return;
         };
         let link_id = peer.link_id();
-        let prompt = match peer.seal_prompt(peer_now(), tag) {
-            Ok(p) => p,
-            Err(e) => {
+        let prompt = match self.peers.seal_prompt(node_addr, peer_now(), tag) {
+            Some(Ok(p)) => p,
+            None => return,
+            Some(Err(e)) => {
                 debug!(
                     peer = %self.peer_display_name(node_addr),
                     refusal = ?e,
@@ -640,11 +641,12 @@ impl Node {
     /// `role`, and log it.
     fn link_cutover(&mut self, node_addr: &NodeAddr, role: Role) {
         let name = self.peer_display_name(node_addr);
-        let Some(peer) = self.peers.get_mut(node_addr) else {
+        let Some(adopted) = self.peers.cut_over(node_addr, role) else {
             return;
         };
-        peer.after_cutover(role);
-        let adopted = role == Role::Responder && peer.take_answered_off();
+        let Some(peer) = self.peers.get(node_addr) else {
+            return;
+        };
         let epoch = OrNone(peer.noise_session().map(diag::epoch_tag));
         let kbit_ours = peer.current_k_bit();
         if adopted {

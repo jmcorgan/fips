@@ -312,12 +312,8 @@ impl Node {
         // Counted as sent before the worker has it: the sizes are known
         // (each tag is 16 bytes), and nothing says later how it went but
         // for a counter that was used for nothing.
-        if let Some(peer) = self.peers.get_mut(&hop.peer) {
-            peer.link_stats_mut().record_sent(wire);
-            if let Some(mmp) = peer.mmp_mut() {
-                mmp.sender.record_sent(fmp_counter, hop.timestamp, wire);
-            }
-        }
+        self.peers
+            .frame_sent(&hop.peer, fmp_counter, hop.timestamp, wire);
         self.metrics()
             .forwarding
             .record_originated(link_plaintext_len + TAG_SIZE);
@@ -412,10 +408,9 @@ impl Node {
     /// Take a counter of the link to `next_hop`, with a copy of its send key.
     #[cfg(unix)]
     fn seal_link(&mut self, next_hop: &NodeAddr) -> Result<Sealed<SendCopy>, NodeError> {
-        let Some(peer) = self.peers.get_mut(next_hop) else {
-            return Err(NodeError::PeerNotFound(*next_hop));
-        };
-        peer.seal(crate::peer::peer_now()).map_err(|refusal| {
+        let sealed = self.peers.seal(next_hop, crate::peer::peer_now());
+        let sealed = sealed.ok_or(NodeError::PeerNotFound(*next_hop))?;
+        sealed.map_err(|refusal| {
             let why = crate::node::link_seal_error(refusal);
             NodeError::SendFailed {
                 node_addr: *next_hop,

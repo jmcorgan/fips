@@ -194,14 +194,10 @@ impl Node {
 
         let mut sent = 0usize;
         for addr in targets {
-            if let Some(peer) = self.peers.get_mut(&addr) {
-                peer.mark_heartbeat_attempt(now);
-            }
+            self.peers.heartbeat_tried(&addr, now);
             match self.send_encrypted_link_message(&addr, &heartbeat).await {
                 Ok(()) => {
-                    if let Some(peer) = self.peers.get_mut(&addr) {
-                        peer.mark_heartbeat_sent(now);
-                    }
+                    self.peers.heartbeat_sent(&addr, now);
                     sent += 1;
                 }
                 Err(e) => {

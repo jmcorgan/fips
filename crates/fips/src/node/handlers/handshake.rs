@@ -175,12 +175,9 @@ impl Node {
     /// first counted line after a session change, logs what earlier sessions
     /// withheld. A msg1 with no peer entry is always logged.
     pub(in crate::node) fn shown(&mut self, peer: &NodeAddr, kind: HsLine) -> bool {
-        let Some(entry) = self.peers.get_mut(peer) else {
+        let Some((count, carried)) = self.peers.count_line(peer, kind) else {
             return true;
         };
-        let counts = entry.hs_lines_mut();
-        let carried = counts.take_carried();
-        let count = counts.count(kind);
         if let Some(withheld) = carried {
             self.log_withheld(peer, &withheld);
         }
@@ -1711,10 +1708,8 @@ impl Node {
             if report.pending {
                 // The pending session's adoption then tells the core the
                 // peer set the link up, on the connection it opened.
-                if matches!(sent, Ok((_, true)))
-                    && let Some(p) = self.peers.get_mut(peer)
-                {
-                    p.mark_answered_off();
+                if matches!(sent, Ok((_, true))) {
+                    self.peers.answered_off(peer);
                 }
                 match sent {
                     Ok(_) => debug!(

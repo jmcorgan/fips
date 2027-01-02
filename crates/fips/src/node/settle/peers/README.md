@@ -7,8 +7,12 @@ executor use it, and states the rules for every map wrapper.
 `PeerTable` is an owner: it only decides. It opens, sends and closes nothing,
 reads no clock, logs nothing and does not name `Node`; what needs one of those
 is handed to it or left to its caller. `../tests/owners.rs` scans every file
-here for that. The scan goes by names, so it does not see that some methods of
-the active peer read the peer clock themselves (`crates/fips/src/peer/active.rs`).
+here for that. The scan goes by names, so it does not see two exceptions. Some
+methods of the active peer read the peer clock themselves
+(`crates/fips/src/peer/active.rs`). And the connected UDP sockets are closed
+here: each is held in the slot of the path it sends on, with the thread that
+reads it, and the methods of `writers.rs` that refuse, clear or release one drop
+both, which stops the thread and closes the socket.
 
 The peers are read as the map they are in: `PeerTable` derefs to `PeerMap` and
 that to the `HashMap`, and `&table` iterates. There is no `DerefMut`.
@@ -19,9 +23,21 @@ drops its transports before the peers with their connected sockets;
 
 ## Files
 
-- `mod.rs`: `PeerTable`, its reads, and the writers of the peer map it passes on
-  (`install`, `take`, `get_mut`, `values_mut`, `iter_mut`), and the links'
-  numbers (`next_link_id`).
+- `mod.rs`: `PeerTable`, its reads, `install` and `take`, `get_mut`, which hands
+  out a peer for the few changes that have no method yet, and the links' numbers
+  (`next_link_id`).
+- `writers.rs`: the changes of a held peer's record, each named for what
+  happened. Of the link: a frame sent, used up unsent, authenticated or failed, a
+  path charged with a failure, the two measurement reports taken, a heartbeat
+  tried or sent, a handshake line counted, a session frame noted. Of its session:
+  a counter taken with its key (`seal`, `seal_prompt`), a cutover, the notes of a
+  setup, of a redial and of an answer sent off the link, and what a change of the
+  transition table resets (`settle`). And the connected UDP sockets, seated on a
+  path and closed.
+- `routing.rs`: what the routing parts keep in a peer's record, which is their
+  state and is filed here because it goes with the peer: its place in the tree,
+  when it was last sent a tree announce and whether it is owed one, and its
+  filter.
 - `step.rs`: the settlement core (`core`, `Table` of `fips-core`, with its link
   records, handshake legs and restart gates) and every change of it. `step` hands
   it one input, `poll` runs the legs' timers and `reap_leg` one leg's reap;
@@ -151,8 +167,9 @@ drops its transports before the peers with their connected sockets;
   methods there that step it (`step`, `poll`, `reap_leg`, `hear`, `pathed`,
   `released`) from a place that is not on its list.
 - Every other method that changes the table has a line in `../tests/writers.rs`
-  with the functions that call it, but for `get_mut`, `values_mut` and `iter_mut`,
-  which hand out a peer to change in place.
+  with the functions that call it. So does `get_mut`, which hands out a peer to
+  change in place: each of its callers is there with the reason it has no method,
+  and a new change of a peer is a method in `writers.rs` or `routing.rs` instead.
   A function of `Node` that only passes such a change on, as `Node::remove_link`
   does, is listed there too, with the functions that call it. The list stops at
   those: who calls a function that does more is not on it. Both scans find a call

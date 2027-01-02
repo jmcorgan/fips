@@ -1,12 +1,14 @@
 //! Tests of the peer table: the numbers it gives out, the indices it lends a
-//! peer's machines and takes back, and what goes with a handshake that ends.
+//! peer's machines and takes back, what goes with a handshake that ends, and what
+//! a held peer's record is told.
 
 use super::*;
 use crate::config::MmpConfig;
 use crate::identity::OsEntropy;
+use crate::node::diag::{HsLine, REPEAT_SHOWN};
 use crate::peer::{LinkOutput, peer_now, test_caps, test_link_params};
 use fips_core::noise::{HandshakeState, NoiseSession};
-use fips_core::proto::rekey::{IndexLease, Input, NodeKeys, Record};
+use fips_core::proto::rekey::{IndexLease, Input, NodeKeys, Record, Role, Slot};
 use fips_core::transport::LinkStats;
 use fips_core::utils::index::SessionIndex;
 
@@ -323,4 +325,153 @@ fn a_connecting_dial_is_taken_by_its_place_and_forgotten_by_its_link() {
     table.forget_connect(links[0]);
     table.forget_connect(links[1]);
     assert_eq!(left(&table), links[2..], "defect: the dials left");
+}
+
+/// The peer table of a node that holds `count` peers, and their addresses.
+fn holding(count: usize) -> (PeerTable, Vec<NodeAddr>) {
+    let me = Identity::generate();
+    let local = NodeKeys::new(me.keypair(), [2; 8]);
+    let mut table = table(&me);
+    let peers = (0..count).map(|_| {
+        let peer = Identity::generate();
+        let lease = table.lease().expect("an index is free");
+        let keyed = session(&me, &peer);
+        let held = built(&mut table, &peer, keyed, lease, lent(&me, &local));
+        table.install(*peer.node_addr(), held.expect("the peer's session"));
+        *peer.node_addr()
+    });
+    let peers = peers.collect();
+    (table, peers)
+}
+
+/// A tree announce held back by the rate limit is owed, until one goes out.
+/// Each peer's is its own, and every peer but one named can be owed one at once.
+#[test]
+fn a_tree_announce_held_back_is_owed_until_one_is_sent() {
+    let (mut table, peers) = holding(3);
+    let (first, rest) = (&peers[0], &peers[1..]);
+    let owed = |table: &PeerTable| -> Vec<bool> {
+        let held = peers.iter().map(|peer| table.get(peer).expect("held"));
+        held.map(ActivePeer::has_pending_tree_announce).collect()
+    };
+    assert_eq!(table.may_announce_tree(first, 1000), Some(true));
+    assert_eq!(
+        owed(&table),
+        [false; 3],
+        "defect: an announce let go is owed"
+    );
+    table.announced_tree(first, 1000);
+
+    assert_eq!(table.may_announce_tree(first, 1499), Some(false));
+    assert_eq!(
+        owed(&table),
+        [true, false, false],
+        "defect: who is owed the announce held back"
+    );
+    assert_eq!(table.may_announce_tree(first, 1500), Some(true));
+    table.announced_tree(first, 1500);
+    assert_eq!(owed(&table), [false; 3], "defect: a sent announce is owed");
+
+    table.owe_tree_all(Some(first));
+    assert_eq!(
+        owed(&table),
+        [false, true, true],
+        "defect: all but the first"
+    );
+    for peer in rest {
+        table.announced_tree(peer, 1500);
+    }
+    table.owe_tree(&rest[0]);
+    assert_eq!(
+        owed(&table),
+        [false, true, false],
+        "defect: one that failed"
+    );
+    table.owe_tree_all(None);
+    assert_eq!(owed(&table), [true; 3], "defect: every peer");
+
+    let gone = *Identity::generate().node_addr();
+    assert_eq!(
+        table.may_announce_tree(&gone, 1500),
+        None,
+        "defect: a peer that is not held may be told"
+    );
+}
+
+/// A counter used for a frame that never left is taken out of the loss of the
+/// session it is of, and of no later one.
+#[test]
+fn an_unsent_counter_is_counted_only_for_the_session_it_was_taken_from() {
+    let (mut table, peers) = holding(2);
+    let peer = &peers[0];
+    let held = table.get_mut(peer).expect("held");
+    let sealed = held.seal(peer_now()).expect("the session is open");
+    let unsent = |table: &PeerTable| -> Vec<u64> {
+        let held = peers.iter().map(|peer| table.get(peer).expect("held"));
+        held.map(|peer| peer.mmp().expect("measured").metrics.unsent_total())
+            .collect()
+    };
+    let hash = |session: &NoiseSession| session.handshake_hash().to_vec();
+    let of = table.frame_unsent(peer, sealed.tag, sealed.counter);
+    let of = of.map(hash).expect("defect: the peer's session is current");
+    let held = table.get(peer).and_then(|peer| peer.noise_session());
+    assert_eq!(held.map(hash), Some(of), "defect: another session named");
+    assert_eq!(
+        unsent(&table),
+        [1, 0],
+        "defect: whose loss it is taken out of"
+    );
+
+    let other = table.get(&peers[1]).expect("held");
+    let other = other.epoch_tag(Slot::Current).expect("a session");
+    assert!(
+        table.frame_unsent(peer, other, sealed.counter).is_none(),
+        "defect: a session that is not the current one is named"
+    );
+    assert_eq!(
+        unsent(&table),
+        [1, 0],
+        "defect: a counter of another session"
+    );
+}
+
+/// The replays and the handshake lines of a peer are counted by link session: a
+/// cutover starts both again, and the next line is told what the session before
+/// it withheld.
+#[test]
+fn a_cutover_starts_the_counts_of_a_peers_session_again() {
+    let (mut table, peers) = holding(1);
+    let peer = &peers[0];
+    let index = SessionIndex::new(5);
+    assert_eq!(table.frame_failed(peer, index, true), Some(1));
+    assert_eq!(
+        table.frame_failed(peer, index, false),
+        Some(0),
+        "defect: a frame that is no replay is counted as one"
+    );
+    assert_eq!(table.frame_failed(peer, index, true), Some(2));
+    let kind = HsLine::Resend;
+    for n in 1..=REPEAT_SHOWN + 2 {
+        assert_eq!(table.count_line(peer, kind), Some((n, None)));
+    }
+
+    assert_eq!(
+        table.cut_over(peer, Role::Responder),
+        Some(false),
+        "defect: a session the peer was not answered off the link for"
+    );
+
+    assert_eq!(
+        table.frame_failed(peer, index, true),
+        Some(1),
+        "defect: the replays of the session before are counted"
+    );
+    let (count, carried) = table.count_line(peer, kind).expect("held");
+    assert_eq!(count, 1, "defect: the lines of the session before");
+    assert_eq!(
+        carried.map(|withheld| withheld.of(kind)),
+        Some(2),
+        "defect: what the session before withheld"
+    );
+    assert_eq!(table.count_line(peer, kind), Some((2, None)));
 }

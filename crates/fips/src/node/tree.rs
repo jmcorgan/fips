@@ -107,13 +107,8 @@ impl Node {
         };
 
         // Check rate limit
-        let peer = match self.peers.get_mut(peer_addr) {
-            Some(p) => p,
-            None => return Err(NodeError::PeerNotFound(*peer_addr)),
-        };
-
-        if !peer.can_send_tree_announce(now_ms) {
-            peer.mark_tree_announce_pending();
+        let may = self.peers.may_announce_tree(peer_addr, now_ms);
+        if !may.ok_or(NodeError::PeerNotFound(*peer_addr))? {
             self.metrics().tree.rate_limited.inc();
             debug!(
                 peer = %self.peer_display_name(peer_addr),
@@ -134,9 +129,7 @@ impl Node {
         // recorded, so the retry is not held back by the rate limit.
         if let Err(e) = self.send_encrypted_link_message(peer_addr, &encoded).await {
             self.metrics().tree.send_failed.inc();
-            if let Some(peer) = self.peers.get_mut(peer_addr) {
-                peer.mark_tree_announce_pending();
-            }
+            self.peers.owe_tree(peer_addr);
             // On this link every retry is refused too, so say so once.
             if let NodeError::MtuExceeded {
                 packet_size, mtu, ..
@@ -158,9 +151,7 @@ impl Node {
         self.metrics().tree.sent.inc();
 
         // Record send time
-        if let Some(peer) = self.peers.get_mut(peer_addr) {
-            peer.record_tree_announce_sent(now_ms);
-        }
+        self.peers.announced_tree(peer_addr, now_ms);
 
         // Keep the announce outstanding until the receiver reports confirm
         // it. Read after the send: anything else taking a counter in between
@@ -336,13 +327,12 @@ impl Node {
 
         // The ActivePeer copy, which the operator views read, changes only
         // when TreeState accepts the announce, so the two never disagree.
-        if let Some(peer) = self.peers.get_mut(from) {
-            peer.update_tree_position(
-                announce.declaration.clone(),
-                announce.ancestry.clone(),
-                now_ms,
-            );
-        }
+        self.peers.place_in_tree(
+            from,
+            announce.declaration.clone(),
+            announce.ancestry.clone(),
+            now_ms,
+        );
 
         self.metrics().tree.accepted.inc();
 
@@ -806,9 +796,7 @@ impl Node {
             let Some(reason) = self.tree_state.check_announce(&addr, &link, now_ms) else {
                 continue;
             };
-            if let Some(peer) = self.peers.get_mut(&addr) {
-                peer.mark_tree_announce_pending();
-            }
+            self.peers.owe_tree(&addr);
             debug!(
                 peer = %self.peer_display_name(&addr),
                 reason = ?reason,

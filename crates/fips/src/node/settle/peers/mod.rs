@@ -15,7 +15,9 @@ mod handshakes;
 mod links;
 mod machines;
 mod maps;
+mod routing;
 mod step;
+mod writers;
 
 use std::ops::Deref;
 
@@ -38,9 +40,8 @@ pub(in crate::node) use step::{current, last};
 
 /// The node's peers.
 ///
-/// The peers are read through `Deref`, as the map they are in is. A change to
-/// one goes through [`PeerTable::get_mut`] and its like, and there is no
-/// `DerefMut`.
+/// The peers are read through `Deref`, as the map they are in is. There is no
+/// `DerefMut`: a change to one is a method, named for what happened.
 pub(in crate::node) struct PeerTable {
     /// The authenticated peers, by their verified address.
     peers: PeerMap,
@@ -149,23 +150,18 @@ impl PeerTable {
         self.peers.take(addr)
     }
 
-    /// The peer at `addr`, to update.
+    /// The peer at `addr`, to update, for the few changes that no method here
+    /// makes yet; `../tests/writers.rs` lists them.
     pub(in crate::node) fn get_mut(&mut self, addr: &NodeAddr) -> Option<&mut ActivePeer> {
         self.peers.get_mut(addr)
     }
 
-    /// Every peer, to update in place.
+    /// Every peer, to update in place (test builds only).
+    #[cfg(test)]
     pub(in crate::node) fn values_mut(
         &mut self,
     ) -> std::collections::hash_map::ValuesMut<'_, NodeAddr, ActivePeer> {
         self.peers.values_mut()
-    }
-
-    /// Every peer with its address, to update in place.
-    pub(in crate::node) fn iter_mut(
-        &mut self,
-    ) -> std::collections::hash_map::IterMut<'_, NodeAddr, ActivePeer> {
-        self.peers.iter_mut()
     }
 
     /// The number [`PeerTable::next_link_id`] gives next (test builds only).

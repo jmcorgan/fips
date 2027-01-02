@@ -251,9 +251,7 @@ impl Node {
             if tree_changed {
                 // Mark all remaining peers for pending tree announce.
                 // These will be sent on the next tick via check_tree_state().
-                for peer in self.peers.values_mut() {
-                    peer.mark_tree_announce_pending();
-                }
+                self.peers.owe_tree_all(None);
             }
 
             // Bloom filter cleanup: clear state for removed peer, mark all remaining peers

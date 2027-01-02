@@ -8,6 +8,10 @@
 //! here with the functions outside the table that call it, and one more caller,
 //! or one fewer, is a change of this list.
 //!
+//! A few changes of a peer have no method yet, and take the peer itself to
+//! change: [`OPEN`] lists those, each with its reason, and no more may join
+//! them.
+//!
 //! A call is found by the name the node gives the table, `peers`. A call through
 //! another name would not be, so the scan also finds each way to come by one: a
 //! borrow of the whole table to write, a pattern that takes it out of the node,
@@ -26,9 +30,41 @@ use std::path::Path;
 /// The table's directory, as `label` names it below `src/`.
 const TABLE: &str = "node/settle/peers/";
 
-/// The methods that hand out a peer to be changed in place, whose callers are
-/// not listed.
-const OPEN: &[&str] = &["get_mut", "values_mut", "iter_mut"];
+/// The method that hands out a peer to be changed in place.
+const WHOLE: &str = "get_mut";
+
+/// The functions outside the table that call [`WHOLE`], each with its file and
+/// why no method of the table makes its change. The list only gets shorter: a
+/// new change of a peer is a method, named for what happened.
+const OPEN: &[(&str, &str, &str)] = &[
+    (
+        "node/dataplane/encrypted.rs",
+        "account_authentic",
+        "one frame is counted on its path, its link and its session, and what \
+         the node does next is read off the peer between the counts",
+    ),
+    (
+        "node/handlers/mmp.rs",
+        "handle_receiver_report",
+        "the lines about the report are logged between the steps that take it",
+    ),
+    (
+        "node/handlers/path.rs",
+        "step_path",
+        "the machine's next wake goes to the path driver, which is the node's",
+    ),
+    (
+        "node/mod.rs",
+        "get_peer_mut",
+        "the public method that hands a peer out; nothing of the node calls it",
+    ),
+    (
+        "node/mod.rs",
+        "send_frame",
+        "the counter is taken after checks that read the transport, from the \
+         peer the header was read from",
+    ),
+];
 
 /// Each other method of the table that changes it, but for the [`STEPS`] of the
 /// settlement core, whose callers `scans.rs` lists with their reasons: the
@@ -51,6 +87,14 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "announced_tree",
+        &[("node/tree.rs", "send_tree_announce_to_peer")],
+    ),
+    (
+        "answered_off",
+        &[("node/handlers/handshake.rs", "msg1_to_link")],
+    ),
+    (
         "bind_link",
         &[
             ("node/handlers/handshake.rs", "msg1_body"),
@@ -58,13 +102,30 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             ("node/lifecycle/mod.rs", "initiate_connection_from"),
         ],
     ),
+    (
+        "charge_path",
+        &[("node/dataplane/encrypted.rs", "charge_failure")],
+    ),
     ("claim_path", &[("node/settle/exec/paths.rs", "link_claim")]),
+    (
+        "clear_path_udp",
+        &[("node/settle/exec/paths.rs", "clear_old")],
+    ),
+    (
+        "clear_udp",
+        &[(
+            "node/dataplane/connected_udp.rs",
+            "clear_connected_udp_for_peer",
+        )],
+    ),
     ("close_link", &[("node/mod.rs", "remove_link")]),
     ("connect_out", &[("node/lifecycle/mod.rs", "open_dial")]),
+    ("count_line", &[("node/handlers/handshake.rs", "shown")]),
     (
         "count_refused",
         &[("node/handlers/handshake.rs", "refuse_silent")],
     ),
+    ("cut_over", &[("node/handlers/rekey.rs", "link_cutover")]),
     ("drop_entry", &[("node/mod.rs", "remove_handshake")]),
     (
         "drop_handshake",
@@ -83,6 +144,34 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
         "forget_connect",
         &[("node/lifecycle/mod.rs", "admin_removal")],
     ),
+    (
+        "frame_authentic",
+        &[
+            ("node/dataplane/encrypted.rs", "frame_body"),
+            (
+                "node/dataplane/encrypted.rs",
+                "process_authentic_fmp_plaintext",
+            ),
+        ],
+    ),
+    (
+        "frame_failed",
+        &[
+            ("node/dataplane/encrypted.rs", "log_decrypt_failure"),
+            (
+                "node/dataplane/encrypted.rs",
+                "process_decrypt_failure_report",
+            ),
+        ],
+    ),
+    (
+        "frame_sent",
+        &[
+            ("node/handlers/session/send.rs", "send_by_worker"),
+            ("node/mod.rs", "send_frame"),
+        ],
+    ),
+    ("frame_unsent", &[("node/handlers/mmp.rs", "drain_unsent")]),
     ("free_lease", &[("node/settle/decide.rs", "free_lease")]),
     (
         "handshake_mut",
@@ -96,6 +185,26 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             ("node/lifecycle/mod.rs", "prepare_outbound_msg1"),
             ("node/lifecycle/mod.rs", "send_stored_msg1"),
             ("node/settle/exec/install.rs", "setup_note"),
+        ],
+    ),
+    (
+        "heartbeat_sent",
+        &[
+            ("node/handlers/mmp.rs", "heartbeats_body"),
+            (
+                "node/handlers/netmon.rs",
+                "heartbeat_moved_peers_after_net_change",
+            ),
+        ],
+    ),
+    (
+        "heartbeat_tried",
+        &[
+            ("node/handlers/mmp.rs", "heartbeats_body"),
+            (
+                "node/handlers/netmon.rs",
+                "heartbeat_moved_peers_after_net_change",
+            ),
         ],
     ),
     (
@@ -130,9 +239,79 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
     ),
     ("link_frame", &[("node/handlers/rekey.rs", "link_frame")]),
     ("link_mut", &[("node/mod.rs", "get_link_mut")]),
+    (
+        "may_announce_tree",
+        &[("node/tree.rs", "send_tree_announce_to_peer")],
+    ),
+    (
+        "metrics_logged",
+        &[("node/handlers/mmp.rs", "check_mmp_reports")],
+    ),
     ("next_link_id", &[("node/mod.rs", "allocate_link_id")]),
+    ("note_redial", &[("node/handlers/redial.rs", "arm_redial")]),
+    (
+        "note_setup",
+        &[("node/settle/exec/install.rs", "setup_note")],
+    ),
     ("open_link", &[("node/mod.rs", "add_link")]),
+    (
+        "owe_tree",
+        &[
+            ("node/tree.rs", "send_tree_announce_to_peer"),
+            ("node/tree.rs", "tree_resend"),
+        ],
+    ),
+    (
+        "owe_tree_all",
+        &[
+            ("node/settle/exec/mod.rs", "effect"),
+            ("node/settle/exec/remove.rs", "remove"),
+        ],
+    ),
+    (
+        "place_in_tree",
+        &[
+            ("node/handlers/redial.rs", "swap_redial"),
+            ("node/tree.rs", "handle_tree_announce"),
+        ],
+    ),
+    (
+        "receiver_report",
+        &[("node/handlers/mmp.rs", "check_mmp_reports")],
+    ),
+    (
+        "release_udp",
+        &[("node/dataplane/connected_udp.rs", "close_udp_sockets")],
+    ),
+    ("seal", &[("node/handlers/session/send.rs", "seal_link")]),
+    (
+        "seal_prompt",
+        &[("node/handlers/rekey.rs", "send_link_prompt")],
+    ),
+    (
+        "seat_udp",
+        &[(
+            "node/dataplane/connected_udp.rs",
+            "activate_connected_udp_for_peer",
+        )],
+    ),
+    (
+        "sender_report",
+        &[("node/handlers/mmp.rs", "check_mmp_reports")],
+    ),
+    (
+        "session_frame",
+        &[("node/handlers/session/mod.rs", "note_session")],
+    ),
+    ("settle", &[("node/settle/exec/mod.rs", "effect")]),
     ("step_link", &[("node/handlers/rekey.rs", "step_link")]),
+    (
+        "store_filter",
+        &[
+            ("node/bloom.rs", "store_filter"),
+            ("node/handlers/redial.rs", "swap_redial"),
+        ],
+    ),
     (
         "take",
         &[
@@ -166,11 +345,6 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
 /// The functions that borrow, set or name a whole `peers` and take no table out of
 /// a node, each with its file and what it does.
 const OTHERS: &[(&str, &str, &str)] = &[
-    (
-        "node/handlers/path_intake.rs",
-        "expire",
-        "goes over the listings' peers",
-    ),
     (
         "node/lifecycle/mod.rs",
         "update_peers",
@@ -231,6 +405,7 @@ const WRAPPERS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     ("get_link_mut", &[]),
+    ("get_peer_mut", &[]),
     (
         "remove_handshake",
         &[
@@ -485,14 +660,14 @@ fn each_writer_of_the_peer_table_is_called_only_from_where_it_is_listed() {
 
     let held = |name: &&String| {
         let name = name.as_str();
-        !STEPS.contains(&name) && !OPEN.contains(&name)
+        !STEPS.contains(&name) && name != WHOLE
     };
     let found: Vec<String> = files
         .iter()
         .filter(|(file, _)| file.starts_with(TABLE))
         .flat_map(|(file, source)| changes(source, file.ends_with("/mod.rs")))
         .collect();
-    for name in STEPS.iter().chain(OPEN) {
+    for name in STEPS.iter().chain([&WHOLE]) {
         assert!(
             found.iter().any(|method| method == name),
             "precondition: {name} is a writer of the table"
@@ -505,7 +680,7 @@ fn each_writer_of_the_peer_table_is_called_only_from_where_it_is_listed() {
         "defect: the table's writers and their list"
     );
 
-    let names: Vec<&str> = writers.iter().copied().collect();
+    let names: Vec<&str> = writers.iter().copied().chain([WHOLE]).collect();
     let wrappers: Vec<&str> = WRAPPERS.iter().map(|(name, _)| *name).collect();
     let (mut calls, mut through) = (BTreeSet::new(), BTreeSet::new());
     let mut whole = BTreeSet::new();
@@ -532,7 +707,14 @@ fn each_writer_of_the_peer_table_is_called_only_from_where_it_is_listed() {
             .map(|(_, function)| (file.clone(), function));
         whole.extend(places);
     }
-    same(&calls, &lines(WRITERS));
+    for (file, function, why) in OPEN {
+        assert!(!why.is_empty(), "defect: {file} {function} has no reason");
+    }
+    let open = OPEN
+        .iter()
+        .map(|(file, function, _)| (WHOLE.to_string(), file.to_string(), function.to_string()));
+    let listed = lines(WRITERS).into_iter().chain(open).collect();
+    same(&calls, &listed);
     same(&through, &lines(WRAPPERS));
     let others = OTHERS
         .iter()
@@ -623,6 +805,11 @@ fn the_scan_finds_a_planted_call_and_each_way_to_take_the_whole_table() {
         calls,
         [(4, "shortcut".to_string(), ".close_link(".to_string())],
         "defect: the calls found by the table's name"
+    );
+    assert_eq!(
+        calls_of(planted, of_table, &["PeerTable"], &[WHOLE]),
+        [(9, "shortcut".to_string(), ".get_mut(".to_string())],
+        "defect: a peer taken out to be changed in place is not found"
     );
     let at = |line| (line, "shortcut".to_string());
     assert_eq!(

@@ -251,9 +251,8 @@ impl Node {
         let Some((slot, range)) = report.delivered else {
             let short = report.rejects.contains(&Reason::ShortPlaintext);
             if short {
-                if let Some(peer) = self.peers.get_mut(&node_addr) {
-                    peer.authentic(packet.transport_id, &packet.remote_addr);
-                }
+                self.peers
+                    .frame_authentic(&node_addr, packet.transport_id, &packet.remote_addr);
                 debug!(
                     peer = %self.peer_display_name(&node_addr),
                     "Decrypted payload too short for inner header"
@@ -279,9 +278,8 @@ impl Node {
             }
             return;
         };
-        if let Some(peer) = self.peers.get_mut(&node_addr) {
-            peer.authentic(packet.transport_id, &packet.remote_addr);
-        }
+        self.peers
+            .frame_authentic(&node_addr, packet.transport_id, &packet.remote_addr);
         let slot = match slot {
             Slot::Current | Slot::Pending => LinkSlot::Current,
             Slot::Previous => LinkSlot::Previous,
@@ -366,14 +364,9 @@ impl Node {
         trial: Trial,
     ) {
         let replay = matches!(error, NoiseError::ReplayDetected(_));
-        let replays = self.peers.get_mut(node_addr).map(|peer| {
-            peer.record_failed(header.receiver_idx);
-            if replay {
-                peer.increment_replay_suppressed()
-            } else {
-                0
-            }
-        });
+        let replays = self
+            .peers
+            .frame_failed(node_addr, header.receiver_idx, replay);
         if !replay && self.past_threshold(node_addr, transport_id, remote_addr) {
             return;
         }
@@ -430,9 +423,8 @@ impl Node {
         fmp_plaintext: &[u8],
     ) {
         const INNER_TIMESTAMP_LEN: usize = 4;
-        if let Some(peer) = self.peers.get_mut(node_addr) {
-            peer.authentic(transport_id, remote_addr);
-        }
+        self.peers
+            .frame_authentic(node_addr, transport_id, remote_addr);
         if fmp_plaintext.len() < INNER_HEADER_SIZE {
             debug!(
                 peer = %self.peer_display_name(node_addr),
@@ -731,9 +723,8 @@ impl Node {
         report: crate::node::decrypt_worker::DecryptFailureReport,
     ) {
         let idx = fips_core::utils::index::SessionIndex::new(report.receiver_idx);
-        if let Some(peer) = self.peers.get_mut(&report.source_node_addr) {
-            peer.record_failed(idx);
-        }
+        self.peers
+            .frame_failed(&report.source_node_addr, idx, false);
         let (from, transport_id) = (&report.source_node_addr, report.transport_id);
         if self.past_threshold(from, transport_id, &report.remote_addr) {
             if self.charge_failure(from, transport_id, &report.remote_addr) {
@@ -853,10 +844,15 @@ impl Node {
         transport_id: TransportId,
         addr: &TransportAddr,
     ) -> bool {
-        let Some(peer) = self.peers.get_mut(node_addr) else {
+        if !self.peers.contains_key(node_addr) {
+            return false;
+        }
+        let now = crate::peer::peer_now();
+        let charge = self.peers.charge_path(node_addr, now, transport_id, addr);
+        let Some(peer) = self.peers.get(node_addr) else {
             return false;
         };
-        match peer.charge(crate::peer::peer_now(), transport_id, addr) {
+        match charge {
             Charge::Nothing => {
                 trace!(
                     peer = %self.peer_display_name(node_addr),

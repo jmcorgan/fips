@@ -220,12 +220,8 @@ pub(super) fn clear_old(node: &mut Node, r: &mut Run) {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(f) = of(r)
         && let Some(old) = f.from.as_ref()
-        && let Some(peer) = node.peers.get_mut(&r.peer)
-        && let Some(bundle) = peer.bundle_mut()
-        && let Some(i) = bundle.paths().find(old.transport, &old.addr)
-        && let Some(slot) = bundle.driver_mut(i)
     {
-        slot.clear_connected_udp();
+        node.peers.clear_path_udp(&r.peer, old);
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = (node, r);

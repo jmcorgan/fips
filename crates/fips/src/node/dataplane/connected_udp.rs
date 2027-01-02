@@ -205,26 +205,15 @@ impl Node {
         )
         .map_err(|e| format!("PeerRecvDrain::spawn: {e}"))?;
 
-        // Install on the peer, idempotent re-check.
-        if let Some(peer) = self.peers.get_mut(node_addr) {
-            if peer.connected_udp().is_some() {
-                // Lost the race — somebody else activated us first.
-                // Drop the new socket + drain so we don't leak.
-                drop(drain);
-                drop(socket);
-                return Ok(());
-            }
-            peer.set_connected_udp(socket, drain);
+        // Refused, and closed again, if the peer disappeared between the
+        // read-only pass and now, or somebody else activated us first.
+        if self.peers.seat_udp(node_addr, socket, drain) {
             crate::perf_profile::record_event(crate::perf_profile::Event::ConnectedUdpInstalled);
             debug!(
                 peer = %self.peer_display_name(node_addr),
                 peer_addr = %peer_socket_addr,
                 "connected UDP socket installed"
             );
-        } else {
-            // Peer disappeared between read-only pass and now.
-            drop(drain);
-            drop(socket);
         }
         Ok(())
     }
@@ -238,10 +227,7 @@ impl Node {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[allow(dead_code)] // called from settle/exec/mod.rs and handlers/netmon.rs
     pub(in crate::node) fn clear_connected_udp_for_peer(&mut self, node_addr: &NodeAddr) {
-        if let Some(peer) = self.peers.get_mut(node_addr)
-            && peer.connected_udp().is_some()
-        {
-            peer.clear_connected_udp();
+        if self.peers.clear_udp(node_addr) {
             debug!(peer = %self.peer_display_name(node_addr), "connected UDP socket cleared");
         }
     }
@@ -264,9 +250,7 @@ impl Node {
         mark!(Mark::CloseUdp);
         // The peers stay in the table across a stop, with their sockets.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        for peer in self.peers.values_mut() {
-            peer.release_sockets();
-        }
+        self.peers.release_udp();
         let mut open = self.runtime.transports.take_sockets();
         let deadline = tokio::time::Instant::now() + CLOSE_WAIT;
         loop {

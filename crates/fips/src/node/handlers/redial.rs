@@ -166,10 +166,8 @@ impl Node {
         // replay record, so its copies are copies from here on, and the core
         // notes it in the redial memory at its answer, or at its abandon if
         // no index can be drawn for it.
-        if let Some(digest) = digest
-            && let Some(held) = self.peers.get_mut(&peer)
-        {
-            held.note_redial(digest);
+        if let Some(digest) = digest {
+            self.peers.note_redial(&peer, digest);
         }
         // Draw the leg's index, which the answer's leg holds until a
         // promotion takes it, and send its msg2; nothing is promoted.
@@ -599,14 +597,14 @@ impl Node {
         // the one they came on.
         if let Some((tree, filter)) = held
             && !node_fault!(RedialDropsIdentity)
-            && let Some(p) = self.peers.get_mut(&peer)
+            && self.peers.contains_key(&peer)
         {
             let now = Self::now_ms();
             if let Some((declaration, ancestry)) = tree {
-                p.update_tree_position(declaration, ancestry, now);
+                self.peers.place_in_tree(&peer, declaration, ancestry, now);
             }
             if let Some((filter, sequence)) = filter {
-                p.update_filter(filter, sequence, now);
+                self.peers.store_filter(&peer, filter, sequence, now);
             }
         }
         if session_closed && !node_fault!(RedialNoSessionReopen) {

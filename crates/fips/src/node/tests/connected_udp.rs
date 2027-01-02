@@ -28,8 +28,9 @@
 //! inline path does. One checks that a connected socket's drain applies
 //! the datagram classifier registered with its UDP transport. Another
 //! checks that a won crossed handshake, which starts the link's path
-//! machine again, keeps the active path's socket, and one that a stopping
-//! node closes the socket of every path, not the active one's alone.
+//! machine again, keeps the active path's socket, one that a stopping
+//! node closes the socket of every path, not the active one's alone, and one
+//! that a second socket for a path is refused.
 //!
 //! The last ones check the receive side against the configured MTU: a
 //! connected socket's drain reads a frame as long as `udp.mtu` allows whole,
@@ -1387,4 +1388,44 @@ async fn a_stopping_node_closes_the_connected_socket_of_every_path() {
 
     assert_eq!(active.strong_count(), 0, "the active path's socket closed");
     assert_eq!(standby.strong_count(), 0, "the other path's socket closed");
+}
+
+/// A peer's active path holds one connected socket. A second one for it is
+/// refused and closed, and the first stays in place. One for a peer the node does
+/// not hold is refused and closed too.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_second_connected_socket_for_a_path_is_refused_and_closed_and_the_first_stays() {
+    let transport_id = TransportId::new(1);
+    let (mut node, peer, _, _) = promoted_peer_with_the_far_side_session(transport_id);
+    let (first, drain) = connected_pair(transport_id);
+    assert!(
+        node.peers.seat_udp(&peer, first.clone(), drain),
+        "precondition: the path takes a first socket"
+    );
+    let gone = *Identity::generate().node_addr();
+    for (to, whose) in [(peer, "a path that has one"), (gone, "a peer not held")] {
+        let (socket, drain) = connected_pair(transport_id);
+        let open = socket.watch();
+        assert!(
+            !node.peers.seat_udp(&to, socket, drain),
+            "defect: a socket for {whose} is taken"
+        );
+        // The drain's thread holds the socket too, until it sees that it is to
+        // stop.
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while open.strong_count() > 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            open.strong_count(),
+            0,
+            "defect: the socket refused for {whose} is left open"
+        );
+    }
+    let held = node.get_peer(&peer).and_then(|peer| peer.connected_udp());
+    assert!(
+        held.is_some_and(|held| std::sync::Arc::ptr_eq(&held, &first)),
+        "defect: the first socket is not the path's any more"
+    );
 }

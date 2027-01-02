@@ -62,8 +62,10 @@ tests.
   given twice, that an index it lent comes back from a session of another key
   and from a move of a peer it does not hold, where a move leaves a held peer,
   that a lease put in a handshake's entry frees the one it held, that a dropped
-  handshake takes its entry and its link, and that a dial still connecting is
-  taken by its place and forgotten by its link.
+  handshake takes its entry and its link, that a dial still connecting is
+  taken by its place and forgotten by its link, that a tree announce held back is
+  owed until one is sent, that an unsent counter counts only for the session it
+  was taken from, and that a cutover starts a session's counts again.
 - `plan.rs`: each transition's plan against the statements its sites ran,
   in their order, written beside each effect; that every transition but a
   cutover has a list and every effect is in one; each announcing
@@ -115,11 +117,12 @@ tests.
   any handshake or below the link layer.
   Each scan finds planted lines of every shape it reads.
 - `writers.rs`: that each method that changes the peer table, but for the steps
-  `scans.rs` lists and those that hand out a peer to change in place, is called
-  only from the functions on its list, each of which still calls it; the same of
-  each function of `Node` that only passes such a change on; and that no code
-  outside the table takes the whole of it to write, by a borrow, a pattern or an
-  assignment, which a call through another name than `peers` takes.
+  `scans.rs` lists, is called only from the functions on its list, each of which
+  still calls it; that `get_mut`, which hands out a peer to change in place, is
+  called only from the few listed with a reason; the same of each function of
+  `Node` that only passes such a change on; and that no code outside the table
+  takes the whole of it to write, by a borrow, a pattern or an assignment, which a
+  call through another name than `peers` takes.
 
 `owners.rs`, `remove.rs`, `scans.rs` and `writers.rs` walk the source with `crates/fips/src/node/tests/survivors.rs`'s
 `sources`, and name each file with its `label`: the file's path below `src/`,

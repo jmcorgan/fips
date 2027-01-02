@@ -85,6 +85,7 @@ impl PeerMap {
     }
 
     /// Every peer, to update in place.
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
     pub(in crate::node) fn values_mut(
         &mut self,
     ) -> std::collections::hash_map::ValuesMut<'_, NodeAddr, ActivePeer> {

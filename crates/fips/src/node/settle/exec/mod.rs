@@ -131,19 +131,13 @@ impl Node {
                 }
             }
             Effect::SettleData => {
-                if let Some(held) = self.peers.get_mut(&r.peer) {
-                    held.settle(&r.t);
-                }
+                self.peers.settle(&r.peer, &r.t);
             }
             Effect::TreeCleanup => {
                 if !node_fault!(RestartSkipsTreeReset)
                     && self.handle_peer_removal_tree_cleanup(&r.peer)
                 {
-                    for (addr, other) in self.peers.iter_mut() {
-                        if *addr != r.peer {
-                            other.mark_tree_announce_pending();
-                        }
-                    }
+                    self.peers.owe_tree_all(Some(&r.peer));
                 }
             }
             // The forgotten filter may have been part of what this node

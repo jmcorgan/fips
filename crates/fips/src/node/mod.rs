@@ -4446,12 +4446,8 @@ impl Node {
                         }
                     };
 
-                    if let Some(peer) = self.peers.get_mut(node_addr) {
-                        peer.link_stats_mut().record_sent(sent_bytes);
-                        if let Some(mmp) = peer.mmp_mut() {
-                            mmp.sender.record_sent(counter, timestamp_ms, sent_bytes);
-                        }
-                    }
+                    self.peers
+                        .frame_sent(node_addr, counter, timestamp_ms, sent_bytes);
                     return Ok(());
                 }
             }
@@ -4530,14 +4526,9 @@ impl Node {
                 send_err(e)
             })?;
 
-        // Update send statistics
-        if let Some(peer) = self.peers.get_mut(node_addr) {
-            peer.link_stats_mut().record_sent(bytes_sent);
-            // MMP: record sent frame for sender report generation
-            if let Some(mmp) = peer.mmp_mut() {
-                mmp.sender.record_sent(counter, timestamp_ms, bytes_sent);
-            }
-        }
+        // Counted in the link's statistics, and for the next sender report.
+        self.peers
+            .frame_sent(node_addr, counter, timestamp_ms, bytes_sent);
 
         Ok(())
     }
