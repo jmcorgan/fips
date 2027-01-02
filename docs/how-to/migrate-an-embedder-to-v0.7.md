@@ -110,6 +110,22 @@ next one.
 **Recorded in** the CHANGELOG's Unreleased section: the Library surface
 entry on `TcpStats` and `TorStats`.
 
+## `EthernetTransport::presence_state` is gone
+
+**What changed.** `EthernetTransport`, in `fips::transport::ethernet`, no longer
+has `presence_state`, which returned the state shared with the transport's own
+binder task. Its type was in a private module, so a program could call its methods
+and not name it.
+
+**What to do.** Wrap the transport in `TransportHandle::Ethernet`, as the node
+does, and call `interface_presence`. It answers with the presence, how many
+seconds it has lasted, the successful binds and the failed ones since the last of
+those. `EthernetTransport::presence` is as before, and the MAC address of a bound
+interface is in `local_mac`.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Library surface
+entry on `EthernetTransport::presence_state`.
+
 ## `fips::nostr::classify_datagram` is gone
 
 **What changed.** The library no longer exports this function, which told a

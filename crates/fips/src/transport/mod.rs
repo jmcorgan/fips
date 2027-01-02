@@ -31,11 +31,6 @@ pub(crate) mod medium;
 #[cfg(unix)]
 pub(crate) mod watcher;
 
-/// How the interface of an Ethernet transport stands. The rules for an
-/// interface that can come and go are `fips_core::transport::presence`.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) mod presence;
-
 /// Kernel socket buffer sizing for the transports that own a descriptor:
 /// forced past the `net.core` ceiling where the process may, plain otherwise.
 #[cfg(unix)]
@@ -1278,17 +1273,7 @@ impl TransportHandle {
     pub fn interface_presence(&self) -> Option<InterfacePresence> {
         match self {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            TransportHandle::Ethernet(t) => {
-                let state = t.presence_state();
-                Some(InterfacePresence {
-                    presence: t.presence().as_str(),
-                    carrier: t.has_carrier(),
-                    policy: t.absence_policy().as_str(),
-                    since_secs: state.since().as_secs(),
-                    binds: state.binds(),
-                    failed_attempts: state.attempts(),
-                })
-            }
+            TransportHandle::Ethernet(t) => Some(t.interface_presence()),
             // A test's stand-in for an interface-bound transport, while it
             // has set a carrier.
             #[cfg(test)]

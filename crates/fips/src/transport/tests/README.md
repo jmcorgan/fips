@@ -74,10 +74,6 @@ private items.
   macOS read itself (`SIOCGIFMEDIA`) is compiled by the cross-check and not
   run; the structure's 44-byte size and the request number built from it
   are held by compile-time assertions there.
-- `presence.rs`: declared from `../presence.rs` as its `tests` module. The
-  presence state starts absent, reports only real edges and tells new hardware
-  by its MAC; its clock measures an absence or a binding, not a phase, so a
-  failed bind does not restart it; and a poisoned lock still answers.
 - `sockbuf.rs`: declared from `../sockbuf.rs` as its `tests` module. A
   buffer sized through `set_buffer` is never smaller than the plain socket
   option alone gives and is what the kernel reports, with or without

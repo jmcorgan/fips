@@ -1,10 +1,34 @@
 //! The Ethernet transport without a privileged bind: its MAC and data-frame
 //! helpers, how it starts, waits, stops and restarts while its interface is
-//! absent, what it publishes about that, and how a detach is classified.
+//! absent, and what it publishes about that.
 //! The two tests that bind a real interface do so only where they may.
 
 use super::*;
-use fips_core::transport::presence::DetachReason;
+
+/// An interface that is there, with nothing bound to it.
+const UP: Seen = Seen {
+    up: Some(true),
+    named: None,
+    held: None,
+    running: false,
+};
+
+/// Have the presence machine take `eth`, which waits for its interface, for bound,
+/// with no socket behind it. Nobody is told.
+pub(super) fn take_for_bound(eth: &EthernetTransport) {
+    let now = TimerInstant::now();
+    let mut shared = locked(&eth.shared);
+    shared.presence.probed(now, UP);
+    shared.presence.made(now, Made::At([0x02, 0, 0, 0, 0, 1]));
+    assert_eq!(shared.presence.presence(), Presence::Present);
+}
+
+/// Whether the transport behind `shared` has stopped: a wake-up is then answered
+/// with nothing at all.
+fn stopped(shared: &Mutex<Shared>) -> bool {
+    let effects = locked(shared).presence.wake(TimerInstant::now());
+    effects.is_empty()
+}
 
 #[test]
 fn test_parse_mac_addr_valid() {
@@ -178,7 +202,7 @@ async fn a_missing_interface_starts_absent_rather_than_failing() {
     assert_eq!(eth.state(), TransportState::Up);
     assert_eq!(eth.presence(), Presence::Absent);
     assert!(eth.local_mac().is_none());
-    assert_eq!(eth.presence_state().binds(), 0);
+    assert_eq!(eth.interface_presence().binds, 0);
 
     eth.stop_async().await.expect("stop");
 }
@@ -401,9 +425,9 @@ async fn waiting_for_an_interface_never_looks_like_binding() {
     tokio::time::sleep(Duration::from_millis(2500)).await;
 
     assert_eq!(eth.presence(), Presence::Absent);
-    assert_eq!(eth.presence_state().binds(), 0);
+    assert_eq!(eth.interface_presence().binds, 0);
     assert_eq!(
-        eth.presence_state().attempts(),
+        eth.interface_presence().failed_attempts,
         0,
         "absence is not a failed attempt"
     );
@@ -413,11 +437,10 @@ async fn waiting_for_an_interface_never_looks_like_binding() {
 
 #[tokio::test]
 async fn a_poisoned_binding_does_not_strand_the_transport() {
-    // The transport-side twin of the presence-state poisoning test:
-    // `.ok()` on these locks would report the socket as gone and the
-    // tasks as dead, which is the destructive direction — a binder that
-    // tears down and rebinds every second while `tear_down` silently
-    // declines to abort anything, leaking a receive loop per cycle.
+    // The binding's own locks: `.ok()` on these would report the socket as
+    // gone and the tasks as dead, which is the destructive direction — a
+    // binder that tears down and rebinds every second while `tear_down`
+    // silently declines to abort anything, leaking a receive loop per cycle.
     let (mut eth, _rx) = absent_transport(false);
     eth.start_async().await.expect("start");
 
@@ -444,6 +467,28 @@ async fn a_poisoned_binding_does_not_strand_the_transport() {
     );
     eth.stop_async().await.expect("stop");
     assert_eq!(eth.state(), TransportState::Down);
+}
+
+#[test]
+fn a_poisoned_lock_still_reports_presence() {
+    // Poisoning carries no information about plain data, so it is ignored. To
+    // treat it as "no binding" would have a transport report itself absent while
+    // its socket is live, and to treat it as an error would leave a binder that
+    // never looks at its interface again.
+    let (eth, _rx) = absent_transport(false);
+    take_for_bound(&eth);
+
+    let shared = Arc::clone(&eth.shared);
+    let panicked = std::thread::spawn(move || {
+        let _guard = shared.lock().unwrap();
+        panic!("poison the lock while holding it");
+    })
+    .join();
+    assert!(panicked.is_err(), "the helper thread was supposed to panic");
+    assert!(eth.shared.is_poisoned());
+
+    assert_eq!(eth.presence(), Presence::Present);
+    assert_eq!(eth.interface_presence().binds, 1);
 }
 
 #[test]
@@ -633,20 +678,17 @@ async fn a_dropped_transport_does_not_leave_its_binder_running() {
     let (mut eth, _rx) = absent_transport(false);
     eth.start_async().await.expect("start");
 
-    let shutdown = Arc::clone(&eth.shutdown);
+    let shared = Arc::clone(&eth.shared);
     let binder = eth
         .binder_task
         .as_ref()
         .expect("binder spawned")
         .abort_handle();
-    assert!(!shutdown.load(Ordering::SeqCst));
+    assert!(!stopped(&shared));
 
     drop(eth);
 
-    assert!(
-        shutdown.load(Ordering::SeqCst),
-        "drop must raise the stop flag"
-    );
+    assert!(stopped(&shared), "drop must stop the presence machine");
     // Give the aborted task a moment to be reaped by the runtime.
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(binder.is_finished(), "drop must stop the binder");
@@ -656,74 +698,65 @@ async fn a_dropped_transport_does_not_leave_its_binder_running() {
 async fn a_stop_racing_a_bind_leaves_nothing_behind() {
     // `bind_now` has no await points, so an abort issued while it runs
     // takes effect only afterwards — after the socket and tasks are
-    // stored. The stop flag is what makes "teardown cleared an empty
-    // binding, then the binder filled it" impossible to end in a live
-    // receive loop on a socket nothing owns.
+    // stored. That the presence machine knows of the stop is what makes
+    // "teardown cleared an empty binding, then the binder filled it"
+    // impossible to end in a live receive loop on a socket nothing owns.
     let (mut eth, _rx) = absent_transport(false);
     eth.start_async().await.expect("start");
     eth.stop_async().await.expect("stop");
 
-    assert!(eth.shutdown.load(Ordering::SeqCst));
+    assert!(stopped(&eth.shared));
     assert!(
         eth.binding.socket().is_none(),
         "no socket may survive teardown"
     );
     assert!(!eth.binding.tasks_alive(), "no loop may survive teardown");
 
-    // And a bind attempted after the stop refuses rather than publishing.
-    let ctx = Arc::new(BinderContext {
-        shutdown: Arc::clone(&eth.shutdown),
-        transport_id: eth.transport_id,
-        name: None,
-        interface: eth.interface.clone(),
-        config: eth.config.clone(),
-        policy: eth.policy,
-        packet_tx: eth.packet_tx.clone(),
-        neighbor_buffer: eth.neighbor_buffer.clone(),
-        stats: eth.stats.clone(),
-        binding: eth.binding.clone(),
-        presence: eth.presence.clone(),
-        local_pubkey: None,
-        presence_tx: None,
-    });
-    // Assert the *reason*, not merely that it errored. This transport's
-    // interface does not exist, so `bind_and_spawn` refuses at its
-    // presence probe — before it ever reaches the post-store shutdown
-    // check. Asserting `is_err()` alone therefore proved nothing about
-    // the stop flag: the assertion passed on absence, and would still
-    // pass with the shutdown check deleted outright.
-    //
-    // What is covered here is the observable half of the race — stop
-    // raises the flag before tearing down, and teardown leaves no socket
-    // and no loops. The post-store check itself needs a bind that
-    // *succeeds*, which needs a real bindable interface and the privilege
-    // to open a raw socket on it; that path is exercised only under the
-    // docker suite, and no unit test can reach it unprivileged.
-    let err = bind_and_spawn(&ctx)
-        .await
-        .expect_err("a bind must not complete for a stopped transport");
-    assert!(
-        matches!(err, TransportError::InterfaceUnavailable { .. }),
-        "expected the absence refusal, got {err:?} — if this ever becomes \
-         a shutdown refusal, this test has started covering the race it \
-         is named for and the comment above is stale"
-    );
+    // And a binder that is still on its way after the stop ends, rather than
+    // looking, binding or waiting again.
+    let ctx = eth.context();
+    for event in [Event::Wake, Event::Looked(UP)] {
+        let wait = ctx.drive(event).expect("only a start can fail");
+        assert!(wait.is_none(), "a stopped transport waits for something");
+    }
+    assert_eq!(eth.interface_presence().binds, 0);
     assert!(eth.binding.socket().is_none());
+}
+
+/// An interface that goes while it is being bound is waited for like any other
+/// that is away. Only a fault is counted, and backs off.
+#[tokio::test]
+async fn a_bind_that_met_no_interface_is_no_failed_bind() {
+    let missing = TransportError::InterfaceUnavailable {
+        interface: "fips-absent-x0".into(),
+    };
+    let refused = TransportError::StartFailed("refused".into());
+    for (error, failed) in [(missing, 0), (refused, 1)] {
+        let (mut eth, _rx) = absent_transport(false);
+        eth.start_async().await.expect("start");
+        let asked = locked(&eth.shared).presence.probed(TimerInstant::now(), UP);
+        assert_eq!(asked, [Effect::Bind], "precondition");
+
+        let wait = eth
+            .context()
+            .drive(Event::Bound(Err(error)))
+            .expect("the start is over")
+            .expect("the binder goes on");
+        assert_eq!(eth.interface_presence().failed_attempts, failed);
+        assert_eq!(
+            wait.links,
+            failed == 0,
+            "a link event ends the wait for an interface, and no back-off"
+        );
+        eth.stop_async().await.expect("stop");
+    }
 }
 
 /// A stop that lands while a bind is in flight is cleaned up by the bind,
 /// not left running.
 ///
-/// `bind_now` has no await points, so an abort issued while it runs takes
-/// effect only afterwards — after the socket and tasks are stored. The
-/// post-store check is what makes "teardown cleared an empty binding, then
-/// the binder filled it" impossible to end in a live receive loop on a
-/// socket nothing owns.
-///
 /// This needs a bind that *succeeds*, which needs privilege, so it is the
-/// one branch `a_stop_racing_a_bind_leaves_nothing_behind` cannot reach:
-/// that test's interface does not exist, so `bind_and_spawn` refuses at the
-/// presence probe long before this check.
+/// one part `a_stop_racing_a_bind_leaves_nothing_behind` cannot reach.
 #[tokio::test]
 async fn a_bind_that_completes_after_a_stop_undoes_itself() {
     let loopback = if cfg!(target_os = "macos") {
@@ -739,7 +772,7 @@ async fn a_bind_that_completes_after_a_stop_undoes_itself() {
         assert!(
             std::env::var_os("FIPS_TEST_PRIVILEGED").is_none(),
             "this runner declares FIPS_TEST_PRIVILEGED but cannot open a \
-             raw socket on {loopback}: the post-store shutdown check went \
+             raw socket on {loopback}: undoing a bind that a stop overtook went \
              unexercised"
         );
         return;
@@ -747,31 +780,18 @@ async fn a_bind_that_completes_after_a_stop_undoes_itself() {
 
     let (mut eth, _rx) = absent_transport(false);
     eth.interface = loopback.to_string();
-    eth.shutdown.store(true, Ordering::SeqCst);
+    let ctx = eth.context();
+    let bound = bind_now(&ctx);
+    assert!(bound.is_ok(), "precondition: {loopback} binds");
+    assert!(eth.binding.socket().is_some(), "precondition: it is stored");
+    // The stop came while that ran, and tore down before there was anything to
+    // tear down.
+    locked(&eth.shared).presence.stop(TimerInstant::now());
 
-    let ctx = Arc::new(BinderContext {
-        shutdown: Arc::clone(&eth.shutdown),
-        transport_id: eth.transport_id,
-        name: None,
-        interface: eth.interface.clone(),
-        config: eth.config.clone(),
-        policy: eth.policy,
-        packet_tx: eth.packet_tx.clone(),
-        neighbor_buffer: eth.neighbor_buffer.clone(),
-        stats: eth.stats.clone(),
-        binding: eth.binding.clone(),
-        presence: eth.presence.clone(),
-        local_pubkey: None,
-        presence_tx: None,
-    });
-
-    let err = bind_and_spawn(&ctx)
-        .await
-        .expect_err("a bind must not stand for a stopped transport");
-    assert!(
-        matches!(err, TransportError::NotStarted),
-        "expected the shutdown refusal, got {err:?}"
-    );
+    let wait = ctx
+        .drive(Event::Bound(bound))
+        .expect("only a start can fail");
+    assert!(wait.is_none(), "a stopped transport waits for something");
     assert!(
         eth.binding.socket().is_none(),
         "the bind must undo its own socket when it loses the stop race"
@@ -780,77 +800,7 @@ async fn a_bind_that_completes_after_a_stop_undoes_itself() {
         !eth.binding.tasks_alive(),
         "and its own loops, or a receive task outlives the transport"
     );
-    assert_eq!(eth.presence.presence(), Presence::Absent);
-}
-
-#[test]
-fn the_probe_floor_coalesces_a_burst_but_never_delays_a_lone_wake_up() {
-    // The floor's whole job is `PF_ROUTE`, which has no group filter and
-    // delivers every routing message on the host. Only the *constants*
-    // were asserted before, which says nothing about the behaviour.
-    //
-    // A wake-up that arrives hard on the last probe waits out the
-    // remainder...
-    assert_eq!(
-        probe_delay(Duration::ZERO),
-        Some(PROBE_GAP),
-        "a wake-up with no gap waits the whole floor"
-    );
-    let half = PROBE_GAP / 2;
-    assert_eq!(
-        probe_delay(half),
-        Some(PROBE_GAP - half),
-        "a wake-up mid-floor waits only the remainder"
-    );
-
-    // ...and one after a quiet period waits for nothing, which is what
-    // keeps event-driven detection sub-second rather than floor-limited.
-    assert_eq!(probe_delay(PROBE_GAP), None);
-    assert_eq!(probe_delay(Duration::from_secs(3600)), None);
-}
-
-#[tokio::test]
-async fn the_absence_deadline_fires_once_and_only_for_required() {
-    // `report_sustained_absence` decides whether an absence has outlasted
-    // the window in which it could still have been an ordinary bring-up
-    // race. Nothing tested it: the integration suite infers it from
-    // counting ERROR lines, and ten seconds of real time is how a deadline
-    // ends up asserted by proxy rather than directly.
-    for (optional, label) in [(false, "required"), (true, "optional")] {
-        let (eth, _rx) = absent_transport(optional);
-        let ctx = Arc::new(BinderContext {
-            shutdown: Arc::clone(&eth.shutdown),
-            transport_id: eth.transport_id,
-            name: None,
-            interface: eth.interface.clone(),
-            config: eth.config.clone(),
-            policy: eth.policy,
-            packet_tx: eth.packet_tx.clone(),
-            neighbor_buffer: eth.neighbor_buffer.clone(),
-            stats: eth.stats.clone(),
-            binding: eth.binding.clone(),
-            presence: eth.presence.clone(),
-            local_pubkey: None,
-            presence_tx: None,
-        });
-
-        // Inside the window: nothing to say yet, either way.
-        assert!(
-            !report_sustained_absence(&ctx),
-            "{label}: a fresh absence is still a bring-up race"
-        );
-
-        // Past it: both policies report handled, so the caller stops
-        // re-checking the clock for the rest of the episode. The
-        // difference is whether anything was said, not whether the
-        // deadline passed.
-        ctx.presence
-            .backdate_for_test(ABSENCE_ERROR_AFTER + Duration::from_secs(1));
-        assert!(
-            report_sustained_absence(&ctx),
-            "{label}: past the window the deadline is handled"
-        );
-    }
+    assert_eq!(eth.presence(), Presence::Absent);
 }
 
 /// A netdev recreated under the same name produces the exact probe pair
@@ -861,13 +811,12 @@ async fn the_absence_deadline_fires_once_and_only_for_required() {
 /// `RTM_DELLINK` is acted on within microseconds, so the binder observes
 /// "gone" before the recreate lands and takes the branch already covered.
 ///
-/// Rather than race the binder, this asserts the *inputs* directly. Paired
-/// with `every_detach_classification_is_total_and_ordered`, which pins that
-/// `(gone: false, replaced: true)` maps to `Replaced`, the path is covered
-/// end to end without depending on scheduling.
+/// Rather than race the binder, this looks as the binder does and hands the
+/// presence machine what was seen.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_netdev_recreated_under_its_name_reads_as_replaced() {
+    use fips_core::transport::presence::DetachReason;
     use std::process::Command;
 
     let iface = "fips-swap0";
@@ -938,10 +887,12 @@ async fn a_netdev_recreated_under_its_name_reads_as_replaced() {
          netdev leaves the socket attached to a device that is gone while \
          the name looks fine"
     );
-    assert_eq!(
-        classify(false, true, eth.binding.tasks_alive()),
-        Some(DetachReason::Replaced)
-    );
+    let now = TimerInstant::now();
+    let effects = locked(&eth.shared)
+        .presence
+        .probed(now, eth.context().look());
+    let told = Effect::Tell(Tell::Detached(DetachReason::Replaced));
+    assert!(effects.contains(&told), "{effects:?}");
 
     eth.stop_async().await.expect("stop");
     let _ = ip(&["link", "del", iface]);
@@ -949,8 +900,8 @@ async fn a_netdev_recreated_under_its_name_reads_as_replaced() {
 
 #[tokio::test]
 async fn a_restarted_transport_starts_its_binder_again() {
-    // `start_async` clears the stop flag so a restart is not immediately
-    // undone by the previous run's shutdown. Nothing tested the second
+    // A start ends the stop before it, so a restart is not immediately
+    // undone by the previous run's. Nothing tested the second
     // start at all: `the_binder_stops_with_the_transport` only asserts a
     // second *stop* errors, so a transport that could never be restarted
     // would have passed everything here.
@@ -958,15 +909,15 @@ async fn a_restarted_transport_starts_its_binder_again() {
 
     eth.start_async().await.expect("first start");
     eth.stop_async().await.expect("stop");
-    assert!(eth.shutdown.load(Ordering::SeqCst), "stop raises the flag");
+    assert!(stopped(&eth.shared));
 
     eth.start_async()
         .await
         .expect("a stopped transport restarts");
     assert!(
-        !eth.shutdown.load(Ordering::SeqCst),
+        !stopped(&eth.shared),
         "the restart must clear the previous run's stop, or the new binder \
-         tears its own binding down on its first pass"
+         ends on its first pass"
     );
     assert_eq!(eth.state(), TransportState::Up);
 
@@ -975,7 +926,7 @@ async fn a_restarted_transport_starts_its_binder_again() {
 
 #[tokio::test]
 async fn the_absence_deadline_is_measured_from_the_start() {
-    // `PresenceState::new` stamps the episode clock at construction, but
+    // The clock of an absence runs from when the transport is made, but
     // construction and `start_async` need not be adjacent — config load and
     // supervisor staging sit between them. Without the restamp a transport
     // staged for longer than the window reports sustained absence on its
@@ -985,11 +936,12 @@ async fn the_absence_deadline_is_measured_from_the_start() {
 
     // Stand in for a slow bring-up by ageing the clock past the deadline.
     std::thread::sleep(Duration::from_millis(20));
-    let staged_for = eth.presence.since();
+    let since = |eth: &EthernetTransport| locked(&eth.shared).presence.since(TimerInstant::now());
+    let staged_for = since(&eth);
 
     eth.start_async().await.expect("start");
     assert!(
-        eth.presence.since() < staged_for,
+        since(&eth) < staged_for,
         "the episode clock must restart at start, not run from whenever \
          the object happened to be constructed"
     );
@@ -1029,83 +981,6 @@ async fn a_refused_presence_edge_is_delivered_once_there_is_room() {
     assert!(!edge.present, "the retried edge is the absence it refused");
 
     eth.stop_async().await.expect("stop");
-}
-
-#[tokio::test]
-async fn an_edge_that_lands_supersedes_the_one_the_channel_refused() {
-    // The pending slot holds the single edge health is owed, not a queue,
-    // so a publish that lands has to clear it whatever value it was
-    // holding: health is a level, and the value that just reached the
-    // consumer is the current one.
-    //
-    // Both directions are asserted, because a fix aimed at one leaves the
-    // other standing. A stale `false` left pending is republished over a
-    // transport that has since bound. A stale `true` left pending is
-    // republished for an interface that has since detached, and the
-    // consumer does not dedup (`node::dataplane::rx_loop`), so node health
-    // reads present for an interface that is gone and no reap runs for the
-    // peers that can no longer be reached.
-    let (eth, _rx) = absent_transport(false);
-    let (tx, mut presence_rx) = tokio::sync::mpsc::channel(1);
-    let ctx = Arc::new(BinderContext {
-        shutdown: Arc::clone(&eth.shutdown),
-        transport_id: eth.transport_id,
-        name: None,
-        interface: eth.interface.clone(),
-        config: eth.config.clone(),
-        policy: eth.policy,
-        packet_tx: eth.packet_tx.clone(),
-        neighbor_buffer: eth.neighbor_buffer.clone(),
-        stats: eth.stats.clone(),
-        binding: eth.binding.clone(),
-        presence: eth.presence.clone(),
-        local_pubkey: None,
-        presence_tx: Some(tx.clone()),
-    });
-
-    // Occupy the only slot, so the next edge is refused on its way out.
-    tx.try_send(TransportPresence {
-        transport_id: TransportId::new(99),
-        present: true,
-        health_relevant: true,
-    })
-    .expect("the one slot");
-
-    // A refused edge is owed, and a refusal must not clear the slot —
-    // that is what makes the retry happen at all. A fix that settles
-    // unconditionally fails here rather than passing the two below.
-    assert_eq!(
-        publish_presence(&ctx, true),
-        Some(true),
-        "a refused edge stays owed"
-    );
-
-    // The consumer catches up, and a detach lands. It supersedes the
-    // `true` that never went out.
-    presence_rx.recv().await.expect("the squatter drains");
-    assert_eq!(
-        publish_presence(&ctx, false),
-        None,
-        "a detach that reached the consumer supersedes the pending \
-         `true`; republishing that `true` reports an interface that is \
-         gone as present"
-    );
-
-    // The mirror. The `false` just sent is the squatter now, so the next
-    // edge is refused in turn.
-    assert_eq!(
-        publish_presence(&ctx, false),
-        Some(false),
-        "a refused edge stays owed in this direction too"
-    );
-    presence_rx.recv().await.expect("the detach drains");
-    assert_eq!(
-        publish_presence(&ctx, true),
-        None,
-        "a bind that reached the consumer supersedes the pending \
-         `false`; republishing that `false` reports a live transport as \
-         absent"
-    );
 }
 
 #[tokio::test]

@@ -14,11 +14,10 @@ drives it through `TransportHandle::Ethernet` in `../mod.rs`.
 `EthernetConfig` is in `crates/fips/src/config/transport.rs`. The rules for an
 interface that can come and go are `fips_core::transport::presence`, whose
 `Presence` and `AbsencePolicy` are re-exported here, so the published path stays
-`transport::ethernet`. It uses three shared modules one level up:
-`../presence.rs` (where the transport keeps how its interface stands),
-`../medium.rs` (wired or wireless, read at each bind, which only this transport
-asks) and `../watcher.rs` (kernel link events, which a UDP instance bound to an
-interface and the node watch too). On Linux it sizes its socket buffers through
+`transport::ethernet`. It uses two shared modules one level up: `../medium.rs`
+(wired or wireless, read at each bind, which only this transport asks) and
+`../watcher.rs` (kernel link events, which a UDP instance bound to an interface
+and the node watch too). On Linux it sizes its socket buffers through
 `../sockbuf.rs`.
 
 ## Binding and presence
@@ -39,12 +38,21 @@ interface that appears or returns with such an MTU, is logged once at `error`
 and retried with a back-off, so raising the MTU is enough. The interface MTU
 is read only at a bind; a change while bound is not seen.
 
+When to look at the interface, when to bind it, how long to back off and when a
+binding is over is decided by the presence machine
+(`fips_core::transport::presence::machine`), which is behind the transport's one
+lock (`Shared`). `BinderContext::drive` tells it what happened and does what it
+answers: it looks (`look`), binds (`bind_now`), tears down, publishes an edge
+(`publish`) and writes the log (`tell`). A start, a stop and the binder all go
+through it. The start makes the first look and the first bind itself, and the
+binder goes on from the wait the start ended with.
+
 The mutable half of a bound interface (socket, effective MTU, local MAC,
 medium, device index and the receive and beacon tasks) lives in a
-`Binding` the binder replaces whole on a rebind, while sends, `mtu()` and
-the control API read it through an `Arc`. A `None` socket is absence. The
-binder wakes on a `LinkWatcher` event or a 1 s poll (`PROBE_EVERY`),
-and probes at most ten times a second (`PROBE_GAP`), because
+`Binding` that is replaced whole on a rebind, while sends and `mtu()` read it
+through an `Arc` without the transport's lock. A `None` socket is absence. The
+binder wakes the machine on a `LinkWatcher` event or after 1 s (`PROBE_EVERY`),
+and the machine looks at most ten times a second (`PROBE_GAP`), because
 macOS's `PF_ROUTE` source delivers every routing message on the host. It
 detaches when the interface is gone, when its device was replaced under
 the same name, or when a receive or beacon task has died: the receive
@@ -69,7 +77,7 @@ or the device it reads from is gone or replaced.
 
 ## Files
 
-- `mod.rs`: `EthernetTransport`, the binder (`bind_and_spawn`, `bind_now`,
+- `mod.rs`: `EthernetTransport`, the binder (`BinderContext`, `bind_now`,
   `binder_loop`), the receive loop and its per-frame
   decision (`dispatch_frame`, `data_payload`), the beacon sender, MAC
   helpers, and `Drop`, which stops the binder and releases the socket for a
@@ -78,7 +86,7 @@ or the device it reads from is gone or replaced.
   link traffic to every host on the segment. It declares `rebind_tests`
   (Linux only), `detach_tests`, `congestion_tests`, `medium_tests`,
   `frame_tests`, `mtu_tests`, `send_tests` and `loop_tests` (Linux only),
-  `exit_tests` and `tests` from `tests/`.
+  `exit_tests`, `log_tests` and `tests` from `tests/`.
 - `io.rs`: the socket abstraction. It selects the platform `PacketSocket`
   by `#[path]` (`io_linux.rs` or `io_macos.rs`, compiled as its child
   module `platform`) and provides `AsyncPacketSocket`: an `AsyncFd`
@@ -108,6 +116,13 @@ or the device it reads from is gone or replaced.
 
 ## Rules for this level
 
+- The transport's lock is an ordinary one, which blocks the thread. It is never
+  held across an `.await`, nor while the interface is looked at or bound. What the
+  presence machine answers is done under it, in order, so that the node and the
+  log are told in the order things happened. A socket that was let go is dropped
+  with the lock free, since on macOS the last drop waits for the reader thread.
+- `bind_now` fills the `Binding` before the machine hears of the bind, so the
+  transport never reads as bound without a socket.
 - The transport object survives a detach. Configuration, `TransportId`,
   statistics and the neighbor buffer persist; only the descriptor and its
   tasks go. Recovery from a dead socket is the binder's job: a task that

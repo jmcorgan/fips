@@ -1,5 +1,5 @@
-//! What the transport says once a task of its own has ended: its binder, or a
-//! loop of the binding the binder made.
+//! What the transport says, and what its binder sees, once a task of its own has
+//! ended: that binder, or a loop of the binding it made.
 //!
 //! It needs no root. The transport starts on an interface no host has, so its
 //! binder waits and makes no binding, and the tests put tasks of their own
@@ -132,6 +132,22 @@ async fn a_receive_loop_whose_device_went_is_reported_once_the_binder_has_ended(
             eth.recv_task_finished(),
             Some(ended),
             "defect: bound to device {bound}, and the interface is {index}"
+        );
+    }
+}
+
+/// Either loop gives its socket up by ending, and the binder binds again for a
+/// beacon that gave up as it does for a receive loop.
+#[tokio::test]
+async fn a_look_reads_a_binding_as_running_only_while_both_its_loops_run() {
+    let (eth, _rx) = waiting().await;
+    assert!(!eth.context().look().running, "with no binding");
+    for (receiving, beaconing) in [(true, true), (true, false), (false, true), (false, false)] {
+        bind(&eth, receiving, beaconing).await;
+        assert_eq!(
+            eth.context().look().running,
+            receiving && beaconing,
+            "receiving: {receiving}, beaconing: {beaconing}"
         );
     }
 }

@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them. The transports set these counts from the connections they hold. Reading
   them is unchanged.
 
+- **Source-breaking for consumers of the library crate**:
+  `EthernetTransport::presence_state` is gone. What it gave, the presence of the
+  interface, since when, and how many binds were made and have failed, is in
+  `TransportHandle::interface_presence`.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a
@@ -535,6 +540,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused handshake.
 
 #### Logging
+
+- An Ethernet transport that is stopped while it binds its interface no longer
+  logs the error "Ethernet interface is present but will not bind; retrying"
+  and no longer counts a failed bind, which `show_transports` has as
+  `failed_attempts`. The bind had worked, and the stop undoes it as before.
 
 - With debug logging on, a flood of handshake datagrams from an
   unauthenticated sender no longer writes one line per datagram for a msg1

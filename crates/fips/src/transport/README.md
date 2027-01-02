@@ -112,11 +112,6 @@ second channel.
   allowed with `CAP_NET_ADMIN`, which a node running its TUN device has)
   and falls back to the plain options, reporting what was granted. Used by
   the UDP sockets and the Ethernet packet socket.
-- `presence.rs` (Linux, macOS): `PresenceState`, where the Ethernet transport
-  keeps whether its interface is bound, since when and after how many tries. The
-  rules for an interface that can come and go are
-  `fips_core::transport::presence`; the UDP binder (`udp/binder.rs`) takes its
-  bind backoff from there.
 - `medium.rs` (Linux, macOS): whether an interface is wired or wireless,
   from `/sys/class/net/<interface>` on Linux or the `SIOCGIFMEDIA` media
   word on macOS, read when a transport binds and never on the send path.
@@ -159,7 +154,7 @@ second channel.
   across an `.await`. The tasks of a connection and of a dial are started under it,
   so what is moved into them must not take it when dropped: a runtime that is
   shutting down drops a new task at once, on the same thread.
-- `watcher`, `presence`, `medium`, `sockbuf`, `framing`, `pool` and `stream` are
+- `watcher`, `medium`, `sockbuf`, `framing`, `pool` and `stream` are
   at most `pub(crate)`: mechanisms the crate's own transports share, not surface an
   embedder builds against.
 - A rule every connection-oriented transport must keep is written once in

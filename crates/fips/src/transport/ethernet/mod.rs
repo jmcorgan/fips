@@ -27,30 +27,26 @@ pub use addr::parse_mac_string;
 pub use fips_core::transport::presence::{AbsencePolicy, Presence};
 
 use super::{
-    DiscoveredPeer, MTU_FLOOR, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportError,
-    TransportPresence, TransportState, TransportType,
+    DiscoveredPeer, InterfacePresence, MTU_FLOOR, PacketTx, PresenceTx, ReceivedPacket, Transport,
+    TransportError, TransportPresence, TransportState, TransportType,
 };
 use crate::config::EthernetConfig;
 use crate::time::TimerInstant;
 use crate::transport::medium;
-use crate::transport::presence::PresenceState;
 use crate::transport::watcher::LinkWatcher;
-use fips_core::transport::presence::churn::ChurnGuard;
-use fips_core::transport::presence::{
-    ABSENCE_ERROR_AFTER, PROBE_EVERY, PROBE_GAP, bind_backoff, classify, replaced,
-};
+use fips_core::transport::presence::machine::{Effect, Machine, Made, Seen, Tell};
+use fips_core::transport::presence::replaced;
 use fips_core::transport::{TransportAddr, TransportId};
-use io::{
-    AsyncPacketSocket, ETHERNET_BROADCAST, PacketSocket, interface_present, interface_present_probe,
-};
+use io::{AsyncPacketSocket, ETHERNET_BROADCAST, PacketSocket, interface_present_probe};
 use neighbor::{FRAME_TYPE_BEACON, FRAME_TYPE_DATA, NeighborBuffer, build_beacon, parse_beacon};
 use stats::EthernetStats;
 
 use fips_core::proto::path::Medium;
+use fips_core::time::Instant;
 use secp256k1::XOnlyPublicKey;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::Duration;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, trace, warn};
 
@@ -184,15 +180,19 @@ impl Binding {
             || self.device_replaced(interface)
     }
 
-    /// Drop the socket and stop its loops. Idempotent.
+    /// Let go of the socket and stop its loops. Idempotent.
+    ///
+    /// The socket that was held is given back, to be dropped with no lock held:
+    /// on macOS the last drop waits for the thread that reads it.
     ///
     /// Every lock here ignores poisoning. Declining to abort a task because a
     /// mutex was poisoned would leak a receive loop per rebind while the
     /// binder, seeing no live tasks, rebound once a second forever — a stuck
     /// state strictly worse than touching data a panicking thread had
     /// written.
-    fn tear_down(&self) {
-        if let Some(socket) = self.socket() {
+    fn tear_down(&self) -> Option<Arc<AsyncPacketSocket>> {
+        let held = self.socket();
+        if let Some(socket) = &held {
             // Wakes the macOS reader thread's `select()`; a no-op on Linux,
             // where `AsyncFd` cancellation is enough.
             socket.shutdown();
@@ -214,7 +214,26 @@ impl Binding {
         // A stale index left here would make the next binding look replaced
         // the moment it came up.
         self.bound_index.store(0, Ordering::Relaxed);
+        held
     }
+}
+
+/// What the transport's one lock covers.
+struct Shared {
+    /// How the interface stands, and what is to be done about it next.
+    presence: Machine<TimerInstant>,
+}
+
+/// Take the transport's lock, ignoring poisoning.
+///
+/// It is an ordinary lock: whoever finds it taken blocks for the moment it is
+/// held, and it is never held across a wait. What it covers is plain data that a
+/// panic cannot leave half-written, so poisoning carries no information worth
+/// propagating. Treating it as a failure is what would hurt: a transport that
+/// reports itself bound while nothing can unbind it is a worse outcome than
+/// reading a value that a thread wrote before it panicked.
+fn locked(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Everything the binder task needs to bind, run, and rebind.
@@ -223,28 +242,15 @@ impl Binding {
 /// the statistics and the `TransportId` all persist across an interface going
 /// away and coming back. Only the file descriptor and its loops go.
 struct BinderContext {
-    /// Set when the transport is stopping or being dropped. The binder must
-    /// not publish a new binding past this point.
-    ///
-    /// Teardown aborts the binder, but `bind_now` contains no await points, so
-    /// a cancellation issued while it runs takes effect only at the *next*
-    /// await — after the socket and task handles have been stored. Without
-    /// this flag the sequence "tear_down clears an empty binding, binder
-    /// stores a fresh one, binder is cancelled" leaves a live receive loop on
-    /// a socket nothing owns. The flag is set before `tear_down`, and checked
-    /// by the binder *after* it stores, so whichever order the two interleave
-    /// exactly one of them cleans up.
-    shutdown: Arc<AtomicBool>,
     transport_id: TransportId,
     name: Option<String>,
     interface: String,
     config: EthernetConfig,
-    policy: AbsencePolicy,
     packet_tx: PacketTx,
     neighbor_buffer: Arc<NeighborBuffer>,
     stats: Arc<EthernetStats>,
     binding: Arc<Binding>,
-    presence: Arc<PresenceState>,
+    shared: Arc<Mutex<Shared>>,
     local_pubkey: Option<XOnlyPublicKey>,
     presence_tx: Option<PresenceTx>,
 }
@@ -265,16 +271,12 @@ pub struct EthernetTransport {
     state: TransportState,
     /// The socket and its derived values, replaced wholesale on each rebind.
     binding: Arc<Binding>,
-    /// Interface presence, published to the control plane and the supervisor.
-    presence: Arc<PresenceState>,
-    /// How absence of this interface is reported.
-    policy: AbsencePolicy,
+    /// How the interface stands, shared with the binder.
+    shared: Arc<Mutex<Shared>>,
     /// Channel for delivering received packets to Node.
     packet_tx: PacketTx,
     /// Binder task: binds, watches, and rebinds for the transport's lifetime.
     binder_task: Option<JoinHandle<()>>,
-    /// Shared stop flag, honoured by the binder. See [`BinderContext`].
-    shutdown: Arc<AtomicBool>,
     /// Interface name (from config).
     interface: String,
     /// Neighbor buffer for discovered peers.
@@ -309,11 +311,11 @@ impl EthernetTransport {
             // The common 1500-byte interface MTU less the frame header;
             // replaced by the real value at the first bind.
             binding: Arc::new(Binding::new(1500 - HEADER_LEN)),
-            presence: Arc::new(PresenceState::new()),
-            policy,
+            shared: Arc::new(Mutex::new(Shared {
+                presence: Machine::new(policy, TimerInstant::now()),
+            })),
             packet_tx,
             binder_task: None,
-            shutdown: Arc::new(AtomicBool::new(false)),
             interface,
             neighbor_buffer,
             stats,
@@ -353,7 +355,7 @@ impl EthernetTransport {
 
     /// Current interface presence.
     pub fn presence(&self) -> Presence {
-        self.presence.presence()
+        locked(&self.shared).presence.presence()
     }
 
     /// Whether the interface currently has carrier. Reported, never acted on —
@@ -362,14 +364,25 @@ impl EthernetTransport {
         io::interface_carrier(&self.interface)
     }
 
-    /// Shared presence state, for the control plane and for tests.
-    pub fn presence_state(&self) -> &Arc<PresenceState> {
-        &self.presence
+    /// How the interface stands, as an operator is shown it, all of it as of one
+    /// moment but the carrier.
+    pub(crate) fn interface_presence(&self) -> InterfacePresence {
+        let carrier = self.has_carrier();
+        let shared = locked(&self.shared);
+        let machine = &shared.presence;
+        InterfacePresence {
+            presence: machine.presence().as_str(),
+            carrier,
+            policy: machine.absence_policy().as_str(),
+            since_secs: machine.since(TimerInstant::now()).as_secs(),
+            binds: machine.binds(),
+            failed_attempts: machine.attempts(),
+        }
     }
 
     /// How absence of this interface is reported.
     pub fn absence_policy(&self) -> AbsencePolicy {
-        self.policy
+        locked(&self.shared).presence.absence_policy()
     }
 
     /// Set the node's public key for beacon construction.
@@ -423,6 +436,23 @@ impl EthernetTransport {
         }
     }
 
+    /// What the binder works with.
+    fn context(&self) -> BinderContext {
+        BinderContext {
+            transport_id: self.transport_id,
+            name: self.name.clone(),
+            interface: self.interface.clone(),
+            config: self.config.clone(),
+            packet_tx: self.packet_tx.clone(),
+            neighbor_buffer: self.neighbor_buffer.clone(),
+            stats: self.stats.clone(),
+            binding: self.binding.clone(),
+            shared: self.shared.clone(),
+            local_pubkey: self.local_pubkey,
+            presence_tx: self.presence_tx.clone(),
+        }
+    }
+
     /// Start the transport asynchronously.
     ///
     /// Binds the interface if it is present, then hands the transport to a
@@ -437,59 +467,23 @@ impl EthernetTransport {
 
         self.state = TransportState::Starting;
 
-        // A restart reuses the transport object, so clear any stop from the
-        // previous run before the binder can observe it.
-        self.shutdown.store(false, Ordering::SeqCst);
+        let ctx = Arc::new(self.context());
 
-        // The bring-up window is measured from here, not from whenever this
-        // object happened to be constructed.
-        self.presence.mark_starting();
-
-        let ctx = Arc::new(BinderContext {
-            shutdown: self.shutdown.clone(),
-            transport_id: self.transport_id,
-            name: self.name.clone(),
-            interface: self.interface.clone(),
-            config: self.config.clone(),
-            policy: self.policy,
-            packet_tx: self.packet_tx.clone(),
-            neighbor_buffer: self.neighbor_buffer.clone(),
-            stats: self.stats.clone(),
-            binding: self.binding.clone(),
-            presence: self.presence.clone(),
-            local_pubkey: self.local_pubkey,
-            presence_tx: self.presence_tx.clone(),
-        });
-
-        // First attempt inline, so the common case (interface already there)
-        // keeps its ordering: the transport is bound and logged before
-        // `start_async` returns, exactly as before this mechanism existed.
-        // An edge the channel refused here is handed to the binder to retry,
-        // rather than dropped: it is the only edge either consumer will ever
-        // see for this transport until the interface next changes state.
-        let initial_unpublished: Option<bool> = match bind_and_spawn(&ctx).await {
-            Ok(()) => publish_presence(&ctx, true),
-            Err(TransportError::InterfaceUnavailable { .. }) => {
-                // Absence is a state, not a start failure. Come up and wait.
-                log_initial_absence(&ctx);
-                publish_presence(&ctx, false)
-            }
-            // Anything else — no CAP_NET_RAW, no free BPF device, a buffer
-            // the kernel refused — is a fault, not a state, and it will not
-            // resolve on its own. It fails the start exactly as it did before
-            // this mechanism existed, so a node deployed without the
-            // capability still dies loudly at boot instead of retrying
-            // forever behind a `Degraded` nobody is watching.
+        // The first look and the first bind are made here, so that in the common
+        // case (interface already there) the transport is bound and logged before
+        // `start_async` returns. An interface that is missing is waited for. A bind
+        // that fails on one that is there — no CAP_NET_RAW, no free BPF device, a
+        // buffer the kernel refused — fails the start, so a node deployed without
+        // the capability dies loudly at boot instead of retrying forever behind a
+        // `Degraded` nobody is watching.
+        let wait = match ctx.drive(Event::Start) {
+            Ok(wait) => wait,
             Err(e) => {
                 self.state = TransportState::Configured;
                 return Err(e);
             }
         };
-
-        let watcher_ctx = ctx.clone();
-        self.binder_task = Some(tokio::spawn(async move {
-            binder_loop(watcher_ctx, initial_unpublished).await;
-        }));
+        self.binder_task = Some(tokio::spawn(binder_loop(ctx, wait)));
 
         self.state = TransportState::Up;
         Ok(())
@@ -501,36 +495,20 @@ impl EthernetTransport {
             return Err(TransportError::NotStarted);
         }
 
-        // The flag first, then the abort. The binder checks it after storing
-        // a binding, so a bind that completes between here and `tear_down`
-        // cleans up after itself instead of outliving the transport.
-        self.shutdown.store(true, Ordering::SeqCst);
+        // The stop first, then the abort: a bind that is under way cannot be
+        // called off, and undoes itself when it ends and finds the transport
+        // stopped.
+        self.context().drive(Event::Stop)?;
 
+        // The loops of the binding are aborted and not awaited. Nor is the binder on
+        // macOS: on a current_thread runtime an aborted task cannot be polled while
+        // we are blocked on its `JoinHandle`, which deadlocks.
         if let Some(task) = self.binder_task.take() {
             task.abort();
             #[cfg(not(target_os = "macos"))]
             {
                 let _ = task.await;
             }
-        }
-
-        // `tear_down` shuts the socket down and aborts the loops. On macOS the
-        // aborted tasks are deliberately not awaited: on a current_thread
-        // runtime an aborted task cannot be polled while we are blocked on its
-        // `JoinHandle`, which deadlocks.
-        let was_present = self.presence.is_present();
-        self.binding.tear_down();
-        self.presence.transition(Presence::Absent);
-
-        // Retract the edge the binder left standing. Every other transition
-        // pairs its edges; a transport stopped while `Present` would otherwise
-        // leave health reading `present: true` for a socket that is gone.
-        if was_present && let Some(tx) = &self.presence_tx {
-            let _ = tx.try_send(TransportPresence {
-                transport_id: self.transport_id,
-                present: false,
-                health_relevant: !self.policy.is_optional(),
-            });
         }
 
         self.state = TransportState::Down;
@@ -610,12 +588,12 @@ impl EthernetTransport {
 /// task, but one that goes on opening raw sockets on an interface nobody is
 /// reading, once per attach, for the life of the process.
 ///
-/// `Drop` cannot await, so this does what it can synchronously — raise the
-/// stop flag, abort the binder, release the socket and its loops — which is
-/// all `stop_async` does beyond awaiting the abort and logging.
+/// `Drop` cannot await, so this does what it can synchronously: stop, abort the
+/// binder, release the socket and its loops. Whoever dropped the transport has
+/// let go of it already, so it is not told that the interface is unbound.
 impl Drop for EthernetTransport {
     fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::SeqCst);
+        locked(&self.shared).presence.stop(TimerInstant::now());
         if let Some(task) = self.binder_task.take() {
             task.abort();
         }
@@ -684,49 +662,243 @@ impl Transport for EthernetTransport {
 // Binder
 // ============================================================================
 
-/// Bind the interface and spawn the receive and beacon loops.
-///
-/// On success the binding's socket slot, MTU and MAC are published and the
-/// presence state moves to [`Presence::Present`]. On failure nothing is
-/// published and the presence state is left for the caller to classify.
-async fn bind_and_spawn(ctx: &Arc<BinderContext>) -> Result<(), TransportError> {
-    // Probe before opening anything. The socket is created before the
-    // interface is named on both backends, so without this an unprivileged
-    // process would report "permission denied" for an interface that is
-    // simply not there — and absence would become indistinguishable from a
-    // missing capability, which is exactly the distinction this mechanism
-    // needs to make.
-    //
-    // Deliberately ahead of the `Binding` transition: absence is not an
-    // attempt, and announcing one would put a permanently-missing interface
-    // into `Binding` on every poll.
-    if !interface_present(&ctx.interface) {
-        return Err(TransportError::InterfaceUnavailable {
-            interface: ctx.interface.clone(),
-        });
+/// What has happened, for the presence machine to decide about.
+enum Event {
+    Start,
+    /// The time it asked for has come, or a link has changed.
+    Wake,
+    /// It asked for a look at the interface.
+    Looked(Seen),
+    /// It asked for a bind.
+    Bound(Result<Bound, TransportError>),
+    Stop,
+}
+
+/// A binding just made, as the log tells of it.
+struct Bound {
+    mac: [u8; 6],
+    mtu: u16,
+    if_mtu: u16,
+    medium: Medium,
+}
+
+/// When to wake the presence machine.
+struct Wait {
+    until: TimerInstant,
+    /// Whether a link event may come first.
+    links: bool,
+}
+
+impl BinderContext {
+    /// Tell the presence machine of `event` and do what it answers, until it has
+    /// nothing to do but wait, and return that wait. `None` is a transport that
+    /// has stopped. An error is the one the first bind of a start failed with.
+    ///
+    /// What the machine answers is done under the lock, so that no two tasks do
+    /// their parts in the wrong order. None of it blocks. A look and a bind do
+    /// take time: they are made with the lock free, and what they came to is the
+    /// next event.
+    fn drive(&self, mut event: Event) -> Result<Option<Wait>, TransportError> {
+        loop {
+            let mut asked = None;
+            let mut shared = locked(&self.shared);
+            let now = TimerInstant::now();
+            let machine = &mut shared.presence;
+            let effects = match &event {
+                Event::Start => machine.start(now),
+                Event::Wake => machine.wake(now),
+                Event::Looked(seen) => machine.probed(now, *seen),
+                Event::Bound(Ok(bound)) => machine.made(now, Made::At(bound.mac)),
+                Event::Bound(Err(TransportError::InterfaceUnavailable { .. })) => {
+                    machine.made(now, Made::Absent)
+                }
+                Event::Bound(Err(_)) => machine.made(now, Made::Failed),
+                Event::Stop => machine.stop(now),
+            };
+            let mut old = None;
+            for effect in effects {
+                match effect {
+                    Effect::TearDown => old = self.binding.tear_down(),
+                    Effect::Forget => {
+                        self.neighbor_buffer.take();
+                    }
+                    Effect::Edge { present, health } => {
+                        if !self.publish(present, health) {
+                            shared.presence.refused(present);
+                        }
+                    }
+                    Effect::Tell(tell) => {
+                        self.tell(tell, shared.presence.absence_policy(), &event);
+                    }
+                    Effect::Probe | Effect::Bind | Effect::Wait { .. } | Effect::FailStart => {
+                        asked = Some(effect);
+                    }
+                }
+            }
+            drop(shared);
+            drop(old);
+
+            event = match (asked, event) {
+                (Some(Effect::Probe), _) => Event::Looked(self.look()),
+                (Some(Effect::Bind), _) => Event::Bound(bind_now(self)),
+                (Some(Effect::Wait { until, links }), _) => return Ok(Some(Wait { until, links })),
+                (Some(Effect::FailStart), Event::Bound(Err(e))) => return Err(e),
+                _ => return Ok(None),
+            };
+        }
     }
 
-    // `Binding` is owned here, both edges of it. Leaving the revert to callers
-    // meant a caller that returned early on failure — the fail-fast start
-    // path — left the transport reporting `binding` for the rest of its life.
-    ctx.presence.transition(Presence::Binding);
-    let bound = bind_now(ctx);
-    if bound.is_err() {
-        ctx.presence.transition(Presence::Absent);
-        return bound;
+    /// Look at the interface and at what is bound to it.
+    fn look(&self) -> Seen {
+        Seen {
+            up: interface_present_probe(&self.interface),
+            named: io::interface_index(&self.interface),
+            held: self.binding.held_index(),
+            running: self.binding.tasks_alive(),
+        }
     }
 
-    // Checked *after* the store, and set before teardown's own `tear_down`,
-    // so a stop that lands anywhere inside `bind_now` is cleaned up by
-    // exactly one of the two. Dropping this check is what leaves a receive
-    // loop reading a socket belonging to a stopped transport.
-    if ctx.shutdown.load(Ordering::SeqCst) {
-        ctx.binding.tear_down();
-        ctx.presence.transition(Presence::Absent);
-        return Err(TransportError::NotStarted);
+    /// Publish a presence edge to the node. Returns `false` if the channel was
+    /// full, and the node is still owed it.
+    ///
+    /// **Never blocks.** A receiver that is slow, not yet running, or gone must
+    /// not leave the binder parked mid-publish, and an interface frozen in
+    /// whatever state it happened to hold: a health channel must not be able to
+    /// deadlock the thing whose health it carries. So a momentarily full channel
+    /// costs latency rather than correctness.
+    ///
+    /// An `optional` interface publishes its edge too, with
+    /// `health_relevant: false`. The consumer derives two things from it and only
+    /// one of them is about health: the node's egress MTU floor is a function of
+    /// the bound set, and an `optional` interface binding or unbinding changes that
+    /// set exactly as a `required` one does.
+    fn publish(&self, present: bool, health_relevant: bool) -> bool {
+        let Some(tx) = &self.presence_tx else {
+            return true;
+        };
+        // With the channel closed nobody is listening and nobody will be, so
+        // nothing is owed.
+        !matches!(
+            tx.try_send(TransportPresence {
+                transport_id: self.transport_id,
+                present,
+                health_relevant,
+            }),
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+        )
     }
 
-    bound
+    /// Log what the presence machine has to tell, which `event` brought about.
+    ///
+    /// Nothing is an `error` for merely happening. A link coming and going is the
+    /// weather in a mesh daemon, and on a router the daemon routinely wins the race
+    /// against its own radio. Health is the immediate signal and does not wait for
+    /// the log.
+    fn tell(&self, tell: Tell, policy: AbsencePolicy, event: &Event) {
+        match (tell, event) {
+            (Tell::AbsentAtStart, _) => match policy {
+                AbsencePolicy::Optional => info!(
+                    transport_id = %self.transport_id,
+                    interface = %self.interface,
+                    "Ethernet interface absent; waiting for it to appear (optional)"
+                ),
+                AbsencePolicy::Required => info!(
+                    transport_id = %self.transport_id,
+                    interface = %self.interface,
+                    "Ethernet interface absent; waiting for it to appear"
+                ),
+            },
+            // Deliberately not prefixed "Ethernet interface absent": that is the
+            // edge line's opening, and sharing it makes the two indistinguishable to
+            // anything grepping the log — an operator, or the suite that asserts the
+            // edge is logged once.
+            (Tell::StillAbsent { secs }, _) => error!(
+                transport_id = %self.transport_id,
+                interface = %self.interface,
+                absent_secs = secs,
+                "Ethernet interface still missing past the bring-up window; \
+                 node is degraded until it returns"
+            ),
+            (Tell::ProbeFailed, _) => debug!(
+                transport_id = %self.transport_id,
+                interface = %self.interface,
+                "Interface presence probe failed; holding the binding"
+            ),
+            (Tell::Detached(reason), _) => match policy {
+                AbsencePolicy::Optional => info!(
+                    transport_id = %self.transport_id,
+                    interface = %self.interface,
+                    reason = reason.as_str(),
+                    "Ethernet interface detached (optional)"
+                ),
+                AbsencePolicy::Required => warn!(
+                    transport_id = %self.transport_id,
+                    interface = %self.interface,
+                    reason = reason.as_str(),
+                    "Ethernet interface detached"
+                ),
+            },
+            (Tell::Churning { streak }, _) => warn!(
+                transport_id = %self.transport_id,
+                interface = %self.interface,
+                consecutive = streak,
+                "Ethernet binding keeps dying immediately after binding; \
+                 backing off and holding health until one lasts"
+            ),
+            (Tell::Stable, _) => info!(
+                transport_id = %self.transport_id,
+                interface = %self.interface,
+                "Ethernet interface stable again"
+            ),
+            (Tell::Recovered, _) => info!(
+                transport_id = %self.transport_id,
+                interface = %self.interface,
+                "Ethernet interface recovered"
+            ),
+            (Tell::NewHardware, Event::Bound(Ok(bound))) => warn!(
+                transport_id = %self.transport_id,
+                interface = %self.interface,
+                mac = %format_mac(&bound.mac),
+                "Interface reappeared with a different MAC; treating as new hardware \
+                 and dropping cached neighbors"
+            ),
+            (Tell::Started { rebind }, Event::Bound(Ok(bound))) => self.tell_started(bound, rebind),
+            (Tell::WontBind, Event::Bound(Err(e))) => error!(
+                transport_id = %self.transport_id,
+                interface = %self.interface,
+                error = %e,
+                "Ethernet interface is present but will not bind; retrying"
+            ),
+            // Only a bind brings these about.
+            (Tell::NewHardware | Tell::Started { .. } | Tell::WontBind, _) => {}
+        }
+    }
+
+    /// Log a binding.
+    fn tell_started(&self, bound: &Bound, rebind: bool) {
+        if let Some(ref name) = self.name {
+            info!(
+                name = %name,
+                interface = %self.interface,
+                mac = %format_mac(&bound.mac),
+                mtu = bound.mtu,
+                if_mtu = bound.if_mtu,
+                medium = ?bound.medium,
+                rebind,
+                "Ethernet transport started"
+            );
+        } else {
+            info!(
+                interface = %self.interface,
+                mac = %format_mac(&bound.mac),
+                mtu = bound.mtu,
+                if_mtu = bound.if_mtu,
+                medium = ?bound.medium,
+                rebind,
+                "Ethernet transport started"
+            );
+        }
+    }
 }
 
 /// The transport-wide MTU of a binding on `interface`, whose own MTU is
@@ -750,9 +922,14 @@ fn effective_mtu(
     Ok(configured.map_or(most, |mtu| mtu.min(most)))
 }
 
-/// Open the socket and start the loops. Every exit is an error the caller
-/// converts back to [`Presence::Absent`]; nothing here is left half-published.
-fn bind_now(ctx: &Arc<BinderContext>) -> Result<(), TransportError> {
+/// Open the socket, start the receive and beacon loops, and put both where the
+/// transport finds them. On an error nothing is left behind.
+///
+/// It has no await points, so an abort takes effect only after it, with the
+/// socket stored. The caller then tells the presence machine, which has the
+/// binding undone if the transport stopped meanwhile. Until that the transport
+/// does not read as bound, so nobody is sent to a socket that is not there yet.
+fn bind_now(ctx: &BinderContext) -> Result<Bound, TransportError> {
     let raw_socket = PacketSocket::open(&ctx.interface, ctx.config.ethertype())?;
     let local_mac = raw_socket.local_mac()?;
     let if_mtu = raw_socket.interface_mtu()?;
@@ -834,156 +1011,22 @@ fn bind_now(ctx: &Arc<BinderContext>) -> Result<(), TransportError> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = tasks;
 
-    // Only now does presence read `Present`. Flipping it before the socket
-    // slot is filled would let a concurrent send see a bound transport and be
-    // told its interface is unavailable.
-    //
-    // A name is not a device: if the interface reappeared with a MAC other
-    // than the one last bound, this is different hardware wearing the same
-    // name, so drop the cached neighbors rather than silently resuming onto
-    // it.
-    let hardware_changed = ctx.presence.record_bind(local_mac);
-    if hardware_changed {
-        ctx.neighbor_buffer.take();
-        warn!(
-            transport_id = %ctx.transport_id,
-            interface = %ctx.interface,
-            mac = %format_mac(&local_mac),
-            "Interface reappeared with a different MAC; treating as new hardware \
-             and dropping cached neighbors"
-        );
-    }
-
-    let rebind = ctx.presence.binds() > 1;
-    if let Some(ref name) = ctx.name {
-        info!(
-            name = %name,
-            interface = %ctx.interface,
-            mac = %format_mac(&local_mac),
-            mtu = effective_mtu,
-            if_mtu = if_mtu,
-            medium = ?medium,
-            rebind,
-            "Ethernet transport started"
-        );
-    } else {
-        info!(
-            interface = %ctx.interface,
-            mac = %format_mac(&local_mac),
-            mtu = effective_mtu,
-            if_mtu = if_mtu,
-            medium = ?medium,
-            rebind,
-            "Ethernet transport started"
-        );
-    }
-
-    Ok(())
-}
-
-/// Log the edge into a *start-time* absence, once.
-///
-/// At `info`, for both policies. An interface that is not there when the
-/// daemon starts and binds a moment later is the ordinary case this whole
-/// mechanism exists to absorb — on a router the daemon routinely wins the
-/// race against the radio — so it is not an error yet. It becomes one by
-/// outlasting the race: [`report_sustained_absence`] says so at `error`, once,
-/// after [`ABSENCE_ERROR_AFTER`]. Node health does not wait for that; it reads
-/// `Degraded` from the first edge.
-///
-/// A runtime detach is logged separately, at `warn`, and reaches the same
-/// deadline by the same route — start-time absence and runtime detach are one
-/// transition here as everywhere else in this module. Nothing reaches `error`
-/// for merely happening, only for outlasting the window in which it could
-/// still have been a race.
-///
-/// Never per retry attempt either way. A loop that logs per attempt
-/// reproduces the hot log spin this mechanism removed, at 1–30 s intervals
-/// forever on any router with an unplugged WAN — and operators learn to
-/// filter it, which is how the next real failure gets missed.
-fn log_initial_absence(ctx: &Arc<BinderContext>) {
-    if ctx.policy.is_optional() {
-        info!(
-            transport_id = %ctx.transport_id,
-            interface = %ctx.interface,
-            "Ethernet interface absent; waiting for it to appear (optional)"
-        );
-    } else {
-        info!(
-            transport_id = %ctx.transport_id,
-            interface = %ctx.interface,
-            "Ethernet interface absent; waiting for it to appear"
-        );
-    }
-}
-
-/// Publish a presence edge to node health. Returns the edge health is still
-/// owed: `None` when it went out, `Some(present)` when the channel refused it
-/// and the caller must retry it on the next tick.
-///
-/// **The return is the caller's pending slot, not a status.** Health is a
-/// level, so an edge that reaches the consumer supersedes whatever earlier
-/// edge was still waiting to be retried, and writing this result over the
-/// pending slot is what makes that true. Reporting bare success and leaving
-/// the slot to the caller let a landed edge sit behind a stale one: a `false`
-/// republished over a transport that had since bound, or — the worse
-/// direction — a `true` republished for an interface that had since detached.
-/// The consumer does not dedup (`node::dataplane::rx_loop`), so that second
-/// one leaves node health reading present for an interface that is gone, and
-/// no reap running for the peers that can no longer be reached.
-///
-/// **Never blocks.** This used to `await` the send, which handed a bounded
-/// 16-slot channel the power to stop the machine reporting into it: a
-/// receiver that is slow, not yet running, or gone leaves the binder parked
-/// mid-publish, and an interface frozen in whatever state it happened to
-/// hold. A health channel must not be able to deadlock the thing whose health
-/// it carries. The caller retries a refused edge on its next tick, so a
-/// momentarily full channel costs latency rather than correctness.
-///
-/// An `optional` interface publishes its edge with `health_relevant: false`.
-/// That is the entire health half of the policy: absence of an interface
-/// whose absence is normal must not move the node off `Full`.
-///
-/// It is deliberately *not* silence. The edge still goes out, because the
-/// consumer derives two things from it and only one of them is about health:
-/// the node's egress MTU floor is a function of the bound set, and an
-/// `optional` interface binding or unbinding changes that set exactly as a
-/// `required` one does. Filtering the edge here — which is what this used to
-/// do — left the TUN MSS clamp stale for every `optional` transport, which on
-/// the shipped OpenWrt config is five of seven.
-#[must_use]
-fn publish_presence(ctx: &Arc<BinderContext>, present: bool) -> Option<bool> {
-    let Some(tx) = &ctx.presence_tx else {
-        return None;
-    };
-    match tx.try_send(TransportPresence {
-        transport_id: ctx.transport_id,
-        present,
-        health_relevant: !ctx.policy.is_optional(),
-    }) {
-        Ok(()) => None,
-        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-            // Nobody is listening and nobody will be. Owing nothing stops the
-            // caller retrying an edge that can never land.
-            None
-        }
-        Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Some(present),
-    }
+    Ok(Bound {
+        mac: local_mac,
+        mtu: effective_mtu,
+        if_mtu,
+        medium,
+    })
 }
 
 /// The binder: one task per interface-bound transport, alive for the
 /// transport's whole lifetime.
 ///
-/// Present → watch for detach; Absent → watch for attach. This is the polling
-/// fallback; on platforms with a link-event source the same loop is driven by
-/// events instead (see `docs`/the netlink watcher), and the interval below is
-/// what "immediate" degrades to without one.
-async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>) {
+/// It wakes the presence machine when that asks to be woken. With a link-event
+/// source a change is seen at once, and without one at the next look, at most a
+/// second later.
+async fn binder_loop(ctx: Arc<BinderContext>, mut wait: Option<Wait>) {
     let watcher = LinkWatcher::new();
-    let mut ticker = tokio::time::interval(PROBE_EVERY);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Consume the immediate first tick: `start_async` has just probed.
-    ticker.tick().await;
 
     debug!(
         transport_id = %ctx.transport_id,
@@ -992,259 +1035,15 @@ async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>)
         "Interface binder started"
     );
 
-    // Whether this absence episode has already outlasted the bring-up window
-    // and been reported. Reset on every entry into absence, so each outage is
-    // judged on its own duration rather than inheriting the last one's.
-    let mut absence_reported = false;
-    // Damping for bindings that keep succeeding and then dying young.
-    let mut churn = ChurnGuard::default();
-    // `start_async` binds inline and publishes that edge itself, outside this
-    // guard. Seed the guard from that bind, or the guard believes it has
-    // announced nothing: `detached` takes `announced` to decide whether an
-    // edge is owed, so the first detach after a clean start would retract
-    // nothing and health would keep reading `Full` for as long as the
-    // interface stayed away. `stabilized` cannot repair it either — it
-    // early-returns while `bound_at` is `None`, which it is for a bind this
-    // loop did not perform.
-    if ctx.presence.is_present() {
-        churn.bound(TimerInstant::now());
-    }
-    // A presence edge the channel refused, to retry on the next tick. Health
-    // is a level, so only the most recent value matters — an older pending
-    // edge is superseded rather than queued. Supersession is `publish_presence`'s
-    // job and not this loop's: every publish below writes its return over this
-    // slot, so one that lands clears whatever was waiting in the same
-    // statement. Seeded with the start edge if that one was refused.
-    let mut unpublished: Option<bool> = initial_unpublished;
-    // When the presence probe last ran, for the coalescing floor.
-    let mut last_probe = Instant::now();
-
-    loop {
-        // Whichever comes first. With an event source the tick is a backstop
-        // and detection is sub-second; without one the watcher never fires and
-        // the tick is the whole mechanism.
+    while let Some(Wait { until, links }) = wait {
+        let left = until.saturating_duration_since(TimerInstant::now());
         tokio::select! {
-            _ = ticker.tick() => {}
-            _ = watcher.changed() => {}
+            _ = tokio::time::sleep(left) => {}
+            _ = watcher.changed(), if links => {}
         }
-
-        // Coalesce wake-ups that arrive faster than the probe floor. The tick
-        // never trips this; a firehose event source does.
-        if let Some(wait) = probe_delay(last_probe.elapsed()) {
-            tokio::time::sleep(wait).await;
-        }
-        last_probe = Instant::now();
-
-        if let Some(pending) = unpublished {
-            unpublished = publish_presence(&ctx, pending);
-        }
-
-        if ctx.presence.is_present() {
-            // Detach is either the interface going away or the socket under it
-            // dying while the name stays (a recreated veth, a reloaded phy).
-            //
-            // A probe that could not run is not an interface that went away.
-            // Hold the binding and re-ask next tick, rather than tearing a
-            // working socket down because `getifaddrs` hit `ENOBUFS` or the
-            // process ran out of descriptors — the latter being a state the
-            // rebind could not recover from anyway.
-            let gone = match interface_present_probe(&ctx.interface) {
-                Some(present) => !present,
-                None => {
-                    debug!(
-                        transport_id = %ctx.transport_id,
-                        interface = %ctx.interface,
-                        "Interface presence probe failed; holding the binding"
-                    );
-                    false
-                }
-            };
-            let replaced = !gone && ctx.binding.device_replaced(&ctx.interface);
-            let dead = !ctx.binding.tasks_alive();
-            let detach = classify(gone, replaced, dead);
-            if detach.is_none() {
-                // Still bound. A binding held back during a churn streak is
-                // announced here, once it has proved it will last.
-                if churn.stabilized(TimerInstant::now()) {
-                    info!(
-                        transport_id = %ctx.transport_id,
-                        interface = %ctx.interface,
-                        "Ethernet interface stable again"
-                    );
-                    unpublished = publish_presence(&ctx, true);
-                }
-                continue;
-            }
-
-            ctx.binding.tear_down();
-            ctx.presence.transition(Presence::Absent);
-            // Beacons heard on the binding just torn down name neighbours
-            // reached through it: a dial to one now cannot be sent.
-            ctx.neighbor_buffer.take();
-            absence_reported = false;
-
-            let outcome = churn.detached(TimerInstant::now());
-            if outcome.log_edge {
-                let reason = detach
-                    .expect("a binding that holds was dealt with above")
-                    .as_str();
-                // `warn`, not `error`. A link coming and going is the weather
-                // in a mesh daemon, and a cable unplugged for two seconds does
-                // not need a human. If it stays away,
-                // `report_sustained_absence` says so at `error` once the
-                // bring-up window is out. Health is the immediate signal and
-                // does not wait — `Degraded` publishes on this edge.
-                match ctx.policy {
-                    AbsencePolicy::Optional => info!(
-                        transport_id = %ctx.transport_id,
-                        interface = %ctx.interface,
-                        reason,
-                        "Ethernet interface detached (optional)"
-                    ),
-                    AbsencePolicy::Required => warn!(
-                        transport_id = %ctx.transport_id,
-                        interface = %ctx.interface,
-                        reason,
-                        "Ethernet interface detached"
-                    ),
-                }
-            }
-            if outcome.entered_churn {
-                warn!(
-                    transport_id = %ctx.transport_id,
-                    interface = %ctx.interface,
-                    consecutive = churn.streak(),
-                    "Ethernet binding keeps dying immediately after binding; \
-                     backing off and holding health until one lasts"
-                );
-            }
-            // Only when an edge is actually owed. `retract` is
-            // `mem::take(&mut announced)`, so it is false exactly when this
-            // binding was never announced as present — there is then nothing
-            // for a `false` to supersede, and settling the slot here would
-            // drop a refused edge that is still owed rather than clear a
-            // stale one.
-            if outcome.retract {
-                unpublished = publish_presence(&ctx, false);
-            }
-            if let Some(backoff) = outcome.backoff {
-                tokio::time::sleep(backoff).await;
-            }
-            continue;
-        }
-
-        // Absent. Absence itself does not back off — there is nothing to poll
-        // but the cheap presence probe. Only a *failed bind* backs off.
-        //
-        // The deadline check sits ahead of the presence probe so it covers
-        // both shapes of absence: an interface that is not there, and one that
-        // is there and refuses to bind. The second is the one that will not
-        // fix itself, so it is the one that most needs saying out loud.
-        if !absence_reported {
-            absence_reported = report_sustained_absence(&ctx);
-        }
-
-        if !interface_present(&ctx.interface) {
-            continue;
-        }
-
-        match bind_and_spawn(&ctx).await {
-            Ok(()) => {
-                if churn.bound(TimerInstant::now()) {
-                    info!(
-                        transport_id = %ctx.transport_id,
-                        interface = %ctx.interface,
-                        "Ethernet interface recovered"
-                    );
-                    unpublished = publish_presence(&ctx, true);
-                }
-            }
-            Err(e) => {
-                // `bind_and_spawn` has already reverted presence to Absent.
-                if matches!(e, TransportError::InterfaceUnavailable { .. }) {
-                    // Raced with a detach between the probe and the bind. No
-                    // backoff and no log: the next tick re-probes.
-                    //
-                    // And no `record_attempt` either — the counter below gates
-                    // the only log a genuine bind fault ever gets, on
-                    // `attempts == 1`. Charging absence races to it means a
-                    // flap followed by a real fault (CAP_NET_RAW dropped, no
-                    // free BPF device) is never reported at all, and the
-                    // operator gets `report_sustained_absence`'s "still
-                    // missing" instead — for an interface that is present.
-                    continue;
-                }
-                let attempts = ctx.presence.record_attempt();
-                if attempts == 1 {
-                    error!(
-                        transport_id = %ctx.transport_id,
-                        interface = %ctx.interface,
-                        error = %e,
-                        "Ethernet interface is present but will not bind; retrying"
-                    );
-                }
-                tokio::time::sleep(bind_backoff(attempts)).await;
-            }
-        }
+        // Only a start can fail, and that is over.
+        wait = ctx.drive(Event::Wake).ok().flatten();
     }
-}
-
-/// How long to wait before the next presence probe, given how long ago the
-/// last one ran.
-///
-/// The floor exists for `PF_ROUTE`, which has no group filter and delivers
-/// every routing message on the host: without it a busy machine wakes the
-/// binder far faster than the interface can actually change, and each wake-up
-/// is a `getifaddrs` walk. It is a coalescing floor, not a delay — an isolated
-/// wake-up after a quiet period waits for nothing, which is what keeps
-/// event-driven detection sub-second.
-fn probe_delay(since_last_probe: Duration) -> Option<Duration> {
-    // `filter` rather than bare `checked_sub`: at exact equality the
-    // subtraction yields `Some(0)`, and the loop this replaced used a strict
-    // `<`, so a zero wait must be "no wait" and not a zero-length sleep.
-    PROBE_GAP
-        .checked_sub(since_last_probe)
-        .filter(|remaining| !remaining.is_zero())
-}
-
-/// Report an absence that has outlasted [`ABSENCE_ERROR_AFTER`], once.
-///
-/// Returns `true` once the report has been made, so the caller stops asking.
-///
-/// A required interface still missing past the window is no longer a race
-/// against a radio or a container: it is a fault an operator has to fix, and
-/// it reads as one. Optional interfaces are silent here by definition —
-/// `optional` is the statement that this interface's absence is normal.
-///
-/// Said **once**. This used to be a 1 m / 10 m / 1 h ladder that re-announced
-/// the same fact at rising severity and then went permanently quiet, which
-/// got both halves wrong: it used the log as a state store for something
-/// `show_transports` and node health already publish continuously, and it
-/// stopped mentioning a live fault after an hour. Duration belongs in
-/// `interface.since_secs`; the log's job is to say the thing once, when it
-/// becomes true.
-fn report_sustained_absence(ctx: &Arc<BinderContext>) -> bool {
-    let absent_for = ctx.presence.since();
-    if absent_for < ABSENCE_ERROR_AFTER {
-        return false;
-    }
-    if ctx.policy.is_optional() {
-        // The window passed; there is simply nothing to say. Return `true` so
-        // the caller stops re-checking the clock for the rest of the episode.
-        return true;
-    }
-    // Deliberately not prefixed "Ethernet interface absent": that is the edge
-    // line's opening, and sharing it makes the two indistinguishable to
-    // anything grepping the log — an operator, or the suite that asserts the
-    // edge is logged once.
-    error!(
-        transport_id = %ctx.transport_id,
-        interface = %ctx.interface,
-        absent_secs = absent_for.as_secs(),
-        "Ethernet interface still missing past the bring-up window; \
-         node is degraded until it returns"
-    );
-    true
 }
 
 // ============================================================================
@@ -1627,6 +1426,10 @@ mod loop_tests;
 #[cfg(test)]
 #[path = "tests/exit.rs"]
 mod exit_tests;
+
+#[cfg(test)]
+#[path = "tests/log.rs"]
+mod log_tests;
 
 #[cfg(test)]
 mod tests;

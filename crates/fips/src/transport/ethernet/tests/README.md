@@ -11,8 +11,9 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   missing interface starts the transport absent and a bind fault fails the
   start; what a send, a second start, a stop and a drop do while the interface
   is away; the presence edges published, kept while the channel is full and
-  superseded by a newer one; the absence deadline and the probe floor; and the
-  interface queries of
+  delivered once there is room; that the time an absence may last runs from the
+  start; that an interface gone during its bind is no failed bind; that a
+  poisoned lock still answers; and the interface queries of
   `../io.rs`, asked of the loopback interface and of one that is not there.
   One test reads an interface with no addresses, which the runner makes and
   names in `FIPS_TEST_ADDRLESS_IFACE`. Three bind a real interface where they
@@ -33,9 +34,10 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   then puts another in its place: reading the MAC address or the MTU reports
   the interface absent both times. A sixth sets the interface's MTU to 200:
   the start fails naming the least MTU, and a transport whose interface comes
-  back at 200 stays unbound, counting its failed binds, until the MTU is raised
-  to 1400, which ends that count, is the MTU the transport then reports, and lets
-  a packet of just that size in whole. A seventh takes the interface down and up:
+  back at 200 stays unbound, counting its failed binds, which back off however
+  often another link changes, until the MTU is raised to 1400, which ends that
+  count, is the MTU the transport then reports, and lets a packet of just that size
+  in whole. A seventh takes the interface down and up:
   the node is told of the binding, its end and the next one, once each, and the
   transport reports two binds and no failed one. An eighth binds an interface
   that `sysfs` calls a wired card, through a directory mounted over the real one,
@@ -49,6 +51,9 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   test run: the transport names an interface no host has and is marked
   bound, so the binder's next probe takes the detach branch without a
   socket.
+- `log.rs` tests `../mod.rs` as module `log_tests`: the words, the level, the
+  fields and the target of every line about the interface, since operators and
+  the integration suites search the log for them.
 - `congestion.rs` tests `../mod.rs` as module `congestion_tests`: on Linux
   the transport reports its kernel drop total to the node's congestion
   sample, where it used to report nothing, and a sample with no socket to
@@ -115,7 +120,8 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   counted. Ten errors with a frame after each do not end the receive loop, and each
   is waited out for 100 ms. Both files use `PacketSocket::over`, a packet socket over a pipe:
   it needs no privilege, and every read and send on it fails.
-- `exit.rs` tests `../mod.rs` as module `exit_tests`: `recv_task_finished`
+- `exit.rs` tests `../mod.rs` as module `exit_tests`: the binder's look reads a
+  binding as running only while both its loops run, and `recv_task_finished`
   reports a transport only when its binder has ended and no receive loop
   runs, or its device is gone or replaced. The first case is asked through
   `TransportHandle`, as the node asks. One that waits for its interface, one whose binder will replace an

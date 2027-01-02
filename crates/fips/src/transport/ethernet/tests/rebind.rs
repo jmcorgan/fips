@@ -454,7 +454,7 @@ fn an_interface_taken_down_and_up_is_told_once_each_way_and_counts_as_no_failed_
         // Long enough for the binder to ask twice more.
         tokio::time::sleep(Duration::from_secs(2)).await;
         assert_eq!(
-            node.presence_state().attempts(),
+            node.interface_presence().failed_attempts,
             0,
             "an interface that is down was tried"
         );
@@ -502,15 +502,24 @@ fn an_interface_too_small_for_a_256_byte_link_is_not_bound_until_its_mtu_is_rais
         );
         ns.ip(&["link", "set", NODE_IF, "mtu", "200"]);
         ns.ip(&["link", "set", NODE_IF, "up"]);
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // For three seconds, in which another link goes up and down all the time.
+        // None of that may cut a back-off short.
+        for state in ["down", "up"].into_iter().cycle().take(20) {
+            ns.ip(&["link", "set", PEER_IF, state]);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
         assert_ne!(
             node.presence(),
             Presence::Present,
             "bound to an interface of MTU 200"
         );
         assert!(
-            node.presence_state().attempts() >= 1,
+            node.interface_presence().failed_attempts >= 1,
             "the binds the interface refused are not counted"
+        );
+        assert!(
+            node.interface_presence().failed_attempts <= 3,
+            "more binds than back-offs of 1 and 2 s leave room for"
         );
 
         ns.ip(&["link", "set", NODE_IF, "mtu", "1400"]);
@@ -520,7 +529,7 @@ fn an_interface_too_small_for_a_256_byte_link_is_not_bound_until_its_mtu_is_rais
         );
         assert_eq!(node.mtu(), 1400 - HEADER_LEN);
         assert_eq!(
-            node.presence_state().attempts(),
+            node.interface_presence().failed_attempts,
             0,
             "a bind that worked ends the count of those that did not"
         );

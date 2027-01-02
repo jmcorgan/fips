@@ -1030,8 +1030,8 @@ jobs:
 
       # The bind-success half. Every other unit-test leg runs unprivileged, so
       # `PacketSocket::open` cannot succeed on any of them and everything past
-      # a successful bind — the post-store shutdown check, the `Present` arm of
-      # the binder loop, `bind_now` itself — runs nowhere in CI.
+      # a successful bind — undoing one that a stop overtook, looking at a real
+      # binding, `bind_now` itself — runs nowhere in CI.
       #
       # Built as the runner user and only *executed* under sudo: `cargo` run as
       # root would use root's CARGO_HOME and discard the cache this job just

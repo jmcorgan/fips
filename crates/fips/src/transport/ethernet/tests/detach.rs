@@ -1,8 +1,10 @@
 //! What the binder leaves behind when the interface it is bound to goes away,
 //! and what the node is told then, at a stop and at a drop.
 
+use super::tests::take_for_bound;
 use super::*;
 use crate::transport::PresenceRx;
+use fips_core::transport::presence::PROBE_EVERY;
 use secp256k1::{Secp256k1, SecretKey};
 
 /// A transport on an interface no host has, so the binder's probe finds it
@@ -53,12 +55,12 @@ async fn a_beacon_heard_before_the_interface_detaches_is_not_left_to_drain() {
     // the interface gone and takes the detach branch.
     eth.neighbor_buffer
         .add_peer([0x16, 0x2c, 0x01, 0x84, 0x27, 0x54], beacon_key());
-    eth.presence.transition(Presence::Present);
+    take_for_bound(&eth);
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while eth.presence() == Presence::Present {
         assert!(
-            Instant::now() < deadline,
+            std::time::Instant::now() < deadline,
             "the binder never detached the missing interface"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -88,25 +90,19 @@ async fn edge(rx: &mut PresenceRx, limit: Duration) -> Option<bool> {
 async fn a_binder_that_begins_with_a_binding_tells_the_node_once_when_its_interface_goes() {
     let (eth, _rx) = transport_on_a_missing_interface();
     let (tx, mut edges) = tokio::sync::mpsc::channel(4);
-    eth.presence.record_bind([0x02, 0, 0, 0, 0, 1]);
+    locked(&eth.shared).presence.start(TimerInstant::now());
+    take_for_bound(&eth);
     eth.neighbor_buffer
         .add_peer([0x16, 0x2c, 0x01, 0x84, 0x27, 0x54], beacon_key());
     let ctx = Arc::new(BinderContext {
-        shutdown: eth.shutdown.clone(),
-        transport_id: eth.transport_id,
-        name: None,
-        interface: eth.interface.clone(),
-        config: eth.config.clone(),
-        policy: eth.policy,
-        packet_tx: eth.packet_tx.clone(),
-        neighbor_buffer: eth.neighbor_buffer.clone(),
-        stats: eth.stats.clone(),
-        binding: eth.binding.clone(),
-        presence: eth.presence.clone(),
-        local_pubkey: None,
         presence_tx: Some(tx),
+        ..eth.context()
     });
-    let binder = tokio::spawn(binder_loop(ctx, None));
+    let wait = Wait {
+        until: TimerInstant::now(),
+        links: true,
+    };
+    let binder = tokio::spawn(binder_loop(ctx, Some(wait)));
 
     assert_eq!(
         edge(&mut edges, Duration::from_secs(10)).await,
@@ -160,7 +156,7 @@ async fn a_stop_tells_the_node_once_if_the_interface_was_present_and_nothing_if_
     for (present, told) in [(true, vec![false]), (false, vec![])] {
         let (mut eth, mut edges) = waiting().await;
         if present {
-            eth.presence.transition(Presence::Present);
+            take_for_bound(&eth);
         }
         eth.stop_async().await.expect("stop");
         drop(eth);
@@ -177,7 +173,7 @@ async fn a_stop_tells_the_node_once_if_the_interface_was_present_and_nothing_if_
 #[tokio::test]
 async fn a_transport_dropped_while_its_interface_is_present_tells_the_node_nothing() {
     let (eth, mut edges) = waiting().await;
-    eth.presence.transition(Presence::Present);
+    take_for_bound(&eth);
     drop(eth);
     assert_eq!(rest(&mut edges).await, [] as [bool; 0]);
 }

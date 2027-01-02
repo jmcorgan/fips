@@ -21,7 +21,7 @@
 //! (`IFF_UP`). Carrier is deliberately not part of it: binding needs none, and
 //! a socket outlives a carrier flap.
 
-pub mod churn;
+mod churn;
 pub mod machine;
 
 use crate::time::{Duration, backoff};
@@ -205,7 +205,7 @@ pub fn replaced(named: Option<u32>, held: Option<i64>) -> bool {
 /// an interface that has gone away has also, trivially, been "replaced" and
 /// its socket is also dead, so the most specific true statement about *why*
 /// has to win.
-pub fn classify(gone: bool, replaced: bool, dead: bool) -> Option<DetachReason> {
+fn classify(gone: bool, replaced: bool, dead: bool) -> Option<DetachReason> {
     if gone {
         Some(DetachReason::Gone)
     } else if replaced {
