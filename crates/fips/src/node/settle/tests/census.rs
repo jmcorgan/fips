@@ -455,6 +455,34 @@ fn every_node_field_has_an_owner_and_the_scan_finds_a_planted_one() {
     );
 }
 
+/// Whether `Node` in `source` declares the field `first` before `second`, and
+/// so drops it first.
+fn drops_before(source: &str, first: &str, second: &str) -> bool {
+    let at = |name: &str| {
+        let place = fields(source, "Node")
+            .iter()
+            .position(|(_, f, _)| *f == name);
+        place.unwrap_or_else(|| panic!("defect: Node has no field {name}"))
+    };
+    at(first) < at(second)
+}
+
+/// A node dropped without a stop drops its fields in the order they are
+/// declared. The transports, in `runtime`, go before the peers, which own
+/// their connected UDP sockets and the threads that drain them.
+#[test]
+fn a_dropped_node_drops_its_transports_before_its_peers() {
+    assert!(
+        drops_before(&NODE_SOURCE, "runtime", "peers"),
+        "defect: Node declares its peers before its runtime"
+    );
+    let planted = plant(&NODE_SOURCE, "Node", "    early: settle::PeerMap,");
+    assert!(
+        !drops_before(&planted, "runtime", "early"),
+        "defect: peers declared before the runtime are not found"
+    );
+}
+
 #[test]
 fn a_source_checked_out_with_crlf_line_endings_is_read_and_planted_in_as_its_lf_text() {
     let crlf = NODE_SOURCE.replace('\n', "\r\n");

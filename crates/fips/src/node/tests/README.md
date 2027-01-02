@@ -166,7 +166,10 @@ it holds the node to. In outline:
   `msg2_refused_reads.rs`, `crossed_dial.rs`, `stored_msg2.rs`,
   `stored_msg2_install.rs`, `second_path_msg1.rs`, `silent_backoff.rs`,
   `silent_replay.rs`, `discovery_msg1_cap.rs`, `claim_dials.rs`,
-  `claim_slots.rs`, `lan_label.rs` and `link_setup_diag.rs`.
+  `claim_slots.rs`, `lan_label.rs`, `link_setup_diag.rs` and
+  `dial_ends.rs` (what a dial or an answer that comes to nothing leaves: the
+  retry counted once its round has ended, the adopted transport left to the
+  sweep of unused ones, and the link ids drawn).
 - **Restarts, roaming and redials:** `peer_restart.rs`,
   `restart_dial.rs`, `restart_replay.rs`, `roam_gates.rs`,
   `roam_redial.rs`, `roam_rekey_unseen.rs`, `roam_replay.rs` and
@@ -243,7 +246,9 @@ it holds the node to. In outline:
   native API's payload bound against a session's path MTU).
 - **Multipath:** `paths.rs`, `path_accept.rs`, `path_control.rs`,
   `path_intake.rs`, `path_kinds.rs`, `path_load.rs`, `path_narrow_hop.rs`,
-  `path_padding.rs`, `path_score.rs`, `send_report.rs` and `ble_queue.rs`.
+  `path_padding.rs`, `path_score.rs`, `send_report.rs` (also what a refused
+  frame, rekey prompt or message on a redial's leg spends of its epoch's
+  counters, and what it records as never sent) and `ble_queue.rs`.
 - **Transports at node level:** `tcp.rs`, `late_connect.rs` (a TCP connect
   that opens after the node has given its dial up, or whose connection has
   closed again before the node looks), `ble.rs`, `ble_address.rs`

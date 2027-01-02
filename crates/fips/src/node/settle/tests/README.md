@@ -27,7 +27,9 @@ tests.
   an owner in `fips-core` too, whose fields are listed in `fips_core::scan` and
   read against its source by that crate's tests; that `ActivePeer` has no
   setter but the listed ones; and that every field of the peer's record is
-  `pub(super)`. Each scan finds a planted line. The sources are read with LF
+  `pub(super)`. It also holds `Node` to declaring its transports before its
+  peers, which is the order a node dropped without a stop drops them in.
+  Each scan finds a planted line. The sources are read with LF
   line endings, and a test reads and plants in a CRLF copy, as a Windows
   checkout has. The census cannot tell a field put on the exempt list wrongly.
 - `defaults.rs`: the link rekey and path settings the node derives at the

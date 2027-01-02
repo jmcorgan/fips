@@ -41,6 +41,7 @@ mod crossed_dial;
 mod decrypt_failure;
 mod decrypt_forged;
 mod decrypt_replay;
+mod dial_ends;
 mod dialer;
 mod disconnect;
 mod discovery;
