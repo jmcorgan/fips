@@ -40,7 +40,9 @@ and the native datagram API (`../native/`) reuses `Request` and
 - `mod.rs`: `serve`, which reads one request line within 5 seconds and
   4096 bytes (taking at most one byte past the cap, so a request with no
   newline is refused as soon as it reaches it), dispatches it, writes one
-  response line and closes;
+  response line and closes; `serve_within`, the same with a cap of the
+  caller's, which the node's own socket uses so that a `bloom_find` with the
+  most npubs it takes fits (`NODE_REQUEST_SIZE`);
   `ControlSocket` (Unix and Windows forms) and its accept loop; and
   re-exports `compose`, `composes` and, at their old paths, the IPv6
   adapter's `firewall_state` and `listening`.
@@ -66,10 +68,17 @@ and the native datagram API (`../native/`) reuses `Request` and
   on-loop render byte for byte.
 - `commands.rs`: `dispatch` for what the rx loop answers: `connect`,
   `disconnect`, `unbar` (clear a peer's redial-loop bar), `probe_start`,
-  `probe_poll`, `probe_cancel`, and the path commands `path_show`,
-  `path_pin` and `path_unpin`. `path_show` is a read
+  `probe_poll`, `probe_cancel`, `bloom_find`, and the path commands
+  `path_show`, `path_pin` and `path_unpin`. `path_show` is a read
   that needs the path machines at the instant of the request, which no
   snapshot carries. An unknown command is answered `unknown command: <name>`.
+- `bloom_find.rs`: `bloom_find`, which of the Bloom filters the node holds
+  of its peers, or last sent them, contain the given node addresses. A read
+  on the loop, because the snapshot carries the filters' counts and not the
+  filters, and copying a kilobyte or more for each peer into it every tick
+  would be paid by every node for a question rarely asked. It hashes each
+  address once for all filters. `parse_addr` and `MAX_ADDRS` are public for
+  `fipsctl`, which checks a list before it sends it.
 - `probe.rs`: the JSON projection of a probe report, plain serde structs
   mirroring the core's stage records. Every key is always present except
   `rtt_ms`, `srtt_ms` and `path_mtu`; the `path` block always says

@@ -463,6 +463,37 @@ fn a_child_elsewhere_that_nobody_claimed_for_a_while_is_elsewhere_again_once_its
 }
 
 #[test]
+fn the_last_honest_filter_of_a_child_is_kept_while_its_latest_is_a_return_merged_or_not() {
+    let (mut rig, big, _, own) = claimed_by_chance();
+    assert_eq!(rig.state.kept_filter(&big), None, "no return yet");
+    let back = both(&rig.send(big), &own);
+    rig.hear(big, &back);
+    assert_eq!(rig.state.child_view(&big), ChildView::Kept(&own));
+    assert_eq!(rig.state.kept_filter(&big), Some(&own));
+    rig.seconds(DOUBT_MS / 1000 + PAUSE_LONGEST_MS / 1000 + 1);
+    assert_eq!(rig.state.child_view(&big), ChildView::Latest, "setup");
+    assert_eq!(rig.state.kept_filter(&big), Some(&own));
+    rig.hear(big, &own);
+    assert_eq!(rig.state.kept_filter(&big), None, "its latest is honest");
+}
+
+#[test]
+fn a_return_found_only_on_a_tick_leaves_no_last_honest_filter() {
+    let (mut rig, big, _, own) = claimed_by_chance();
+    let back = both(&rig.send(big), &own);
+    rig.hear(big, &back);
+    assert_eq!(rig.state.kept_filter(&big), Some(&own), "setup");
+    // The child leaves and comes back, and its filter stays the same.
+    rig.state.note_declared(&big, true, false, false, rig.now);
+    rig.state.note_declared(&big, false, true, false, rig.now);
+    assert_eq!(rig.standing(&big), None, "setup: forgotten");
+    rig.second();
+    assert_eq!(rig.standing(&big), Some(Standing::Doubted));
+    assert_eq!(rig.state.kept_filter(&big), None);
+    assert_eq!(rig.state.child_view(&big), ChildView::Latest);
+}
+
+#[test]
 fn a_child_doubted_again_later_is_merged_with_its_latest_filter() {
     let (mut rig, big, other, own) = claimed_by_chance();
     let back = both(&rig.send(big), &own);

@@ -42,8 +42,9 @@ decode announcements, call `BloomState`, and send what it returns.
 - **Test hooks.** `BloomState::last_update_sent` and
   `inbound_recomputes`, which exist only for fips-mesh's tests, are
   gated on `test-hooks`. Every other `BloomState` method is public in
-  every build, and `BloomFilter::contains_bytes`, whose untyped byte form
-  may change, is `#[doc(hidden)]`.
+  every build. `BloomFilter::contains_bytes`, whose untyped byte form may
+  change, is `#[doc(hidden)]`, and so are `addr_hash` and `holds`, which test
+  many filters for one address while hashing it once.
 - **The wire vocabulary stays public.** `FilterAnnounce` keeps
   `with_size_class`, `filter_size_bytes` and `is_valid`, which state the
   size-class rule of the wire format, although nothing outside the core
@@ -144,7 +145,11 @@ All of it is one decision without I/O. The caller passes in the time and
 the node's place in the tree, and calls `judge_announce` when a child's
 filter is stored, `judge_children` once a tick and `note_declared` for
 each tree declaration. `child_standing` and `pausing` tell for display and
-the log what was concluded.
+the log what was concluded, and `kept_filter` gives the last filter of such a
+child that was no return. It is merged only in the first doubt, and held after
+that until the record ends or it is too old to tell where the child is. There
+is none when the return was found by `judge_children` and not as it came, since
+the filter it replaced is gone by then.
 
 A FilterAnnounce the link refuses as larger than its MTU is retried every
 tick and refused every time, so it is logged at WARN once per peering:

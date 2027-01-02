@@ -8,6 +8,7 @@
 //! - Unix: Uses a Unix domain socket for local IPC
 //! - Windows: Uses a TCP socket on localhost (see commit 3)
 
+pub mod bloom_find;
 pub mod commands;
 mod compose;
 pub mod probe;
@@ -31,8 +32,13 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, info};
 
-/// Maximum request size in bytes (4 KB).
+/// Maximum request size in bytes (4 KB), for every socket but the node's.
 pub(crate) const MAX_REQUEST_SIZE: usize = 4096;
+
+/// Maximum request size in bytes on the node's control socket: room for a
+/// `bloom_find` of as many npubs as it takes, each 63 characters, its quotes,
+/// a comma and some spaces.
+const NODE_REQUEST_SIZE: usize = MAX_REQUEST_SIZE + bloom_find::MAX_ADDRS * 70;
 
 /// I/O timeout for client connections.
 const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -41,14 +47,28 @@ const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub type ControlMessage = (Request, oneshot::Sender<Response>);
 
 /// Serve one client connection over any AsyncRead + AsyncWrite stream: read
-/// one request line, answer it with `dispatch`, write one response line and
-/// close.
+/// one request line of at most [`MAX_REQUEST_SIZE`] bytes, answer it with
+/// `dispatch`, write one response line and close.
 ///
 /// Shared by every control-style socket, so each one reads, limits, times out
 /// and writes the same way. Returns `Ok(false)` when the response could not be
 /// written in time, which each caller logs in its own words.
 pub(crate) async fn serve<S, D, F>(
     stream: S,
+    dispatch: D,
+) -> Result<bool, Box<dyn std::error::Error>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    D: FnOnce(Request) -> F,
+    F: std::future::Future<Output = Response>,
+{
+    serve_within(stream, MAX_REQUEST_SIZE, dispatch).await
+}
+
+/// [`serve`], for a request of at most `cap` bytes.
+async fn serve_within<S, D, F>(
+    stream: S,
+    cap: usize,
     dispatch: D,
 ) -> Result<bool, Box<dyn std::error::Error>>
 where
@@ -66,13 +86,13 @@ where
         loop {
             // Bound each read so a request with no newline is never buffered
             // past one byte over the cap.
-            let limit = (MAX_REQUEST_SIZE + 1 - total) as u64;
+            let limit = (cap + 1 - total) as u64;
             let n = (&mut buf_reader).take(limit).read_line(&mut line).await?;
             if n == 0 {
                 break; // EOF
             }
             total += n;
-            if total > MAX_REQUEST_SIZE {
+            if total > cap {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "request too large",
@@ -144,7 +164,8 @@ async fn handle_connection<S>(
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    if !serve(stream, |request| answer(request, control_tx, read_handle)).await? {
+    let dispatch = |request| answer(request, control_tx, read_handle);
+    if !serve_within(stream, NODE_REQUEST_SIZE, dispatch).await? {
         debug!("Control socket write failed or timed out");
     }
     Ok(())

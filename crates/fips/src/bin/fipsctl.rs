@@ -8,6 +8,7 @@
 
 use clap::{Parser, Subcommand};
 use fips::config::{read_key_file, write_key_file, write_pub_file};
+use fips::control::bloom_find::{MAX_ADDRS, parse_addr};
 use fips::hosts::HostMap;
 use fips::version;
 use fips::{ConfigError, Identity};
@@ -128,6 +129,11 @@ enum Commands {
     Path {
         #[command(subcommand)]
         what: PathCommands,
+    },
+    /// Ask the node about its Bloom filters
+    Bloom {
+        #[command(subcommand)]
+        what: BloomCommands,
     },
     /// Diagnose reachability of a mesh endpoint
     Probe {
@@ -266,6 +272,23 @@ enum PathCommands {
     Unpin {
         /// Peer identifier: npub (bech32) or hostname from /etc/fips/hosts
         peer: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum BloomCommands {
+    /// Show which of the node's filters contain the given node addresses: for
+    /// each peer the filter received from it, the last honest one kept for a
+    /// child that gives this node's filter back, and the one last sent to it.
+    /// A filter can also claim an address that was never put into it
+    Find {
+        /// Node addresses, each an npub (bech32) or 32 hex digits
+        #[arg(value_name = "ADDRESS", required_unless_present = "file")]
+        addresses: Vec<String>,
+        /// Read more addresses from this file, one per line, or from standard
+        /// input with '-'. Empty lines and lines starting with '#' are skipped
+        #[arg(short = 'f', long = "file", value_name = "FILE")]
+        file: Option<PathBuf>,
     },
 }
 
@@ -494,6 +517,61 @@ fn path_request(what: &PathCommands) -> String {
             serde_json::json!({"npub": resolve_peer(peer)}),
         ),
     }
+}
+
+/// Build the request for a `bloom` subcommand, reading the file it names.
+fn bloom_request(what: &BloomCommands) -> Result<String, String> {
+    let BloomCommands::Find { addresses, file } = what;
+    let addrs = match file.as_deref() {
+        None => find_addrs(addresses, "", std::io::empty()),
+        Some(path) if path == Path::new("-") => {
+            find_addrs(addresses, "standard input", std::io::stdin().lock())
+        }
+        Some(path) => {
+            let name = path.display().to_string();
+            let file = std::fs::File::open(path).map_err(|e| format!("cannot read {name}: {e}"))?;
+            find_addrs(addresses, &name, BufReader::new(file))
+        }
+    }?;
+    Ok(build_command(
+        "bloom_find",
+        serde_json::json!({ "addresses": addrs }),
+    ))
+}
+
+/// The addresses of `args`, then those of `input`, one on each line, as the
+/// node addresses in hex that the request carries. `name` is what an error
+/// calls `input`.
+///
+/// Every address is read here as well as by the node, so that an error can name
+/// the line it is on, and so that decoding thousands of npubs is not done on
+/// the node's main loop.
+fn find_addrs(args: &[String], name: &str, input: impl BufRead) -> Result<Vec<String>, String> {
+    let mut addrs = Vec::new();
+    let mut add = |text: &str| {
+        let addr = parse_addr(text).map_err(|e| format!("{text:?}: {e}"))?;
+        if addrs.len() == MAX_ADDRS {
+            return Err(format!(
+                "more than {MAX_ADDRS} addresses, the most one request takes"
+            ));
+        }
+        addrs.push(addr.to_string());
+        Ok(())
+    };
+    for arg in args {
+        add(arg.trim())?;
+    }
+    for (i, line) in input.lines().enumerate() {
+        let line = line.map_err(|e| format!("cannot read {name}: {e}"))?;
+        let text = line.trim();
+        if !text.is_empty() && !text.starts_with('#') {
+            add(text).map_err(|e| format!("{name}, line {}: {e}", i + 1))?;
+        }
+    }
+    if addrs.is_empty() {
+        return Err(format!("no address in {name}"));
+    }
+    Ok(addrs)
 }
 
 /// The warning for a `path_pin` reply whose pin is kept but not in force,
@@ -848,6 +926,13 @@ fn main() {
             build_command("disconnect", serde_json::json!({"npub": npub}))
         }
         Commands::Path { what } => path_request(what),
+        Commands::Bloom { what } => match bloom_request(what) {
+            Ok(request) => request,
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        },
         Commands::Probe {
             target,
             json,
@@ -1956,6 +2041,10 @@ mod query_tests;
 #[cfg(test)]
 #[path = "tests/fipsctl_path.rs"]
 mod path_tests;
+
+#[cfg(test)]
+#[path = "tests/fipsctl_bloom.rs"]
+mod bloom_tests;
 
 #[cfg(test)]
 #[path = "tests/fipsctl_probe.rs"]

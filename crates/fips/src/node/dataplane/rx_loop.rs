@@ -520,8 +520,9 @@ impl Node {
                     mark!(Mark::Arm(Arm::Control));
                     // Only mutating COMMAND requests (`connect` / `disconnect`,
                     // the probe commands, `path_pin` / `path_unpin`) and
-                    // `path_show`, which reads the live path machines the
-                    // snapshot does not carry, reach the rx_loop now. Every
+                    // `path_show` and `bloom_find`, which read live path
+                    // machines and filters no snapshot carries, reach the
+                    // rx_loop now. Every
                     // pure-read `show_*` query is
                     // served off-loop from the read handle in the control accept
                     // task (`snapshot_dispatch`), so it never round-trips here —

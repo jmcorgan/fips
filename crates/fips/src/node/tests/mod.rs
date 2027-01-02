@@ -21,6 +21,7 @@ mod ble_lifecycle;
 mod ble_queue;
 mod bloom;
 mod bloom_echo;
+mod bloom_find;
 mod bloom_hold;
 mod bloom_loop;
 mod bloom_moved;

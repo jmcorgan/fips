@@ -36,6 +36,14 @@ The tests run with `cargo test -p fips-mesh --bins`.
   the control socket's round trip test in `crates/fips/src/node/tests/path_control.rs`
   also sends, so the client and the daemon are checked against one source.
   It opens no socket, so unlike `fipsctl.rs` it runs on every platform.
+- `fipsctl_bloom.rs` tests `../fipsctl.rs` as module `bloom_tests`: what
+  `bloom find` asks for (`bloom_request`, `find_addrs`). The addresses of the
+  command line and then those of the file, one a line, in hex whether given
+  as npubs or as hex; empty lines and comments skipped; and the errors for a
+  line that is no address, named by its number, for no address at all, for
+  more than 4,096 and for a file that cannot be read. One test runs the test
+  binary again with a list on its standard input. It opens no socket, so it
+  runs on every platform.
 - `fipsctl_probe.rs` tests `../fipsctl.rs` as module `probe_tests`: the
   probe client's ceiling (`probe_ceiling_ms`) and its cleanup lines
   (`probe_cleanup_lines`). The client waits for the daemon's reported budget
