@@ -4,6 +4,7 @@
 //! The two tests that bind a real interface do so only where they may.
 
 use super::*;
+use fips_core::transport::presence::DetachReason;
 
 #[test]
 fn test_parse_mac_addr_valid() {
@@ -446,20 +447,6 @@ async fn a_poisoned_binding_does_not_strand_the_transport() {
 }
 
 #[test]
-fn the_probe_floor_sits_under_the_poll_interval() {
-    // The floor coalesces a firehose event source (`PF_ROUTE` on macOS has
-    // no group filter, so it delivers every routing message on the box)
-    // without becoming the thing that governs detection latency. If it
-    // ever reached the poll interval it would be the cadence rather than a
-    // bound on it.
-    assert!(MIN_PROBE_INTERVAL < WATCH_INTERVAL);
-    assert!(
-        !MIN_PROBE_INTERVAL.is_zero(),
-        "a zero floor coalesces nothing"
-    );
-}
-
-#[test]
 fn a_present_probe_answers_for_loopback_and_refuses_a_fiction() {
     // `lo` is up on every host this test runs on, and the fictional name
     // is the negative control. Together they pin that the probe reads
@@ -806,19 +793,19 @@ fn the_probe_floor_coalesces_a_burst_but_never_delays_a_lone_wake_up() {
     // remainder...
     assert_eq!(
         probe_delay(Duration::ZERO),
-        Some(MIN_PROBE_INTERVAL),
+        Some(PROBE_GAP),
         "a wake-up with no gap waits the whole floor"
     );
-    let half = MIN_PROBE_INTERVAL / 2;
+    let half = PROBE_GAP / 2;
     assert_eq!(
         probe_delay(half),
-        Some(MIN_PROBE_INTERVAL - half),
+        Some(PROBE_GAP - half),
         "a wake-up mid-floor waits only the remainder"
     );
 
     // ...and one after a quiet period waits for nothing, which is what
     // keeps event-driven detection sub-second rather than floor-limited.
-    assert_eq!(probe_delay(MIN_PROBE_INTERVAL), None);
+    assert_eq!(probe_delay(PROBE_GAP), None);
     assert_eq!(probe_delay(Duration::from_secs(3600)), None);
 }
 
@@ -952,77 +939,12 @@ async fn a_netdev_recreated_under_its_name_reads_as_replaced() {
          the name looks fine"
     );
     assert_eq!(
-        classify_detach(false, true, eth.binding.tasks_alive()),
+        classify(false, true, eth.binding.tasks_alive()),
         Some(DetachReason::Replaced)
     );
 
     eth.stop_async().await.expect("stop");
     let _ = ip(&["link", "del", iface]);
-}
-
-#[test]
-fn every_detach_classification_is_total_and_ordered() {
-    // All eight probe combinations, because the branch between them was
-    // the untested part. `Replaced` and `SocketDied` are otherwise
-    // unreachable from a test: both need a bind that succeeded and then a
-    // specific external event, and the integration suite cannot arrange
-    // the recreate deterministically either — the netlink event from a
-    // delete is acted on within microseconds, so `Gone` wins that race.
-    use DetachReason::{Gone, Replaced, SocketDied};
-
-    // (gone, replaced, dead) -> expected
-    let cases = [
-        ((false, false, false), None),
-        ((false, false, true), Some(SocketDied)),
-        ((false, true, false), Some(Replaced)),
-        ((false, true, true), Some(Replaced)),
-        ((true, false, false), Some(Gone)),
-        ((true, false, true), Some(Gone)),
-        ((true, true, false), Some(Gone)),
-        ((true, true, true), Some(Gone)),
-    ];
-    for ((gone, replaced, dead), expected) in cases {
-        assert_eq!(
-            classify_detach(gone, replaced, dead),
-            expected,
-            "classify_detach({gone}, {replaced}, {dead})"
-        );
-    }
-}
-
-#[test]
-fn a_healthy_binding_is_the_only_unclassified_state() {
-    // The gate the loop actually uses: anything other than all-three-false
-    // is a detach. Stated separately from the table so a future fourth
-    // probe cannot be added and silently default to "still bound".
-    assert!(classify_detach(false, false, false).is_none());
-    for (gone, replaced, dead) in [
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
-    ] {
-        assert!(
-            classify_detach(gone, replaced, dead).is_some(),
-            "a failing probe must detach"
-        );
-    }
-}
-
-#[test]
-fn detach_reason_labels_are_the_ones_greppers_expect() {
-    // These strings are an interface: operators grep the detach log line
-    // for them.
-    assert_eq!(DetachReason::Gone.as_str(), "interface down");
-    assert_eq!(DetachReason::Replaced.as_str(), "interface replaced");
-    assert_eq!(DetachReason::SocketDied.as_str(), "socket died");
-
-    // And they are distinct, or a grep cannot tell two causes apart.
-    let labels = std::collections::HashSet::from([
-        DetachReason::Gone.as_str(),
-        DetachReason::Replaced.as_str(),
-        DetachReason::SocketDied.as_str(),
-    ]);
-    assert_eq!(labels.len(), 3);
 }
 
 #[tokio::test]

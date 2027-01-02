@@ -11,8 +11,8 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   missing interface starts the transport absent and a bind fault fails the
   start; what a send, a second start, a stop and a drop do while the interface
   is away; the presence edges published, kept while the channel is full and
-  superseded by a newer one; the absence deadline, the probe floor and the
-  classification and labels of a detach; and the interface queries of
+  superseded by a newer one; the absence deadline and the probe floor; and the
+  interface queries of
   `../io.rs`, asked of the loopback interface and of one that is not there.
   One test reads an interface with no addresses, which the runner makes and
   names in `FIPS_TEST_ADDRLESS_IFACE`. Three bind a real interface where they

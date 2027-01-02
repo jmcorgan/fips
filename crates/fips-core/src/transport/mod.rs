@@ -12,6 +12,8 @@
 #[doc(hidden)]
 pub mod framing;
 #[doc(hidden)]
+pub mod presence;
+#[doc(hidden)]
 pub mod stream;
 mod types;
 

@@ -16,9 +16,9 @@
 //! existing; a socket bound to a device that is down is still bound.
 
 use super::binding::{Buffers, Opener};
-use crate::transport::presence::bind_backoff;
 use crate::transport::watcher::LinkWatcher;
 use crate::transport::{PresenceTx, TransportError, TransportPresence};
+use fips_core::transport::presence::bind_backoff;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

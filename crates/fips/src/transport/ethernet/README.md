@@ -11,15 +11,15 @@ empty Windows placeholder types, which that gate keeps from compiling.)
 The node builds one `EthernetTransport` per `transports.ethernet` entry,
 hands it its public key for beacons and a channel for presence edges, and
 drives it through `TransportHandle::Ethernet` in `../mod.rs`.
-`EthernetConfig` is in `crates/fips/src/config/transport.rs`. It uses three
-shared modules one level up: `../presence.rs` (the presence state machine and
-absence policy, re-exported here as `Presence` and `AbsencePolicy` so the
-published path stays `transport::ethernet`; a UDP instance bound to an
-interface takes its bind back-off from there), `../medium.rs` (wired or
-wireless, read at each bind, which only this transport asks) and
-`../watcher.rs` (kernel link events, which that UDP instance and the node watch
-too). On Linux it sizes its
-socket buffers through `../sockbuf.rs`.
+`EthernetConfig` is in `crates/fips/src/config/transport.rs`. The rules for an
+interface that can come and go are `fips_core::transport::presence`, whose
+`Presence` and `AbsencePolicy` are re-exported here, so the published path stays
+`transport::ethernet`. It uses three shared modules one level up:
+`../presence.rs` (where the transport keeps how its interface stands),
+`../medium.rs` (wired or wireless, read at each bind, which only this transport
+asks) and `../watcher.rs` (kernel link events, which a UDP instance bound to an
+interface and the node watch too). On Linux it sizes its socket buffers through
+`../sockbuf.rs`.
 
 ## Binding and presence
 
@@ -43,8 +43,8 @@ The mutable half of a bound interface (socket, effective MTU, local MAC,
 medium, device index and the receive and beacon tasks) lives in a
 `Binding` the binder replaces whole on a rebind, while sends, `mtu()` and
 the control API read it through an `Arc`. A `None` socket is absence. The
-binder wakes on a `LinkWatcher` event or a 1 s poll (`WATCH_INTERVAL`),
-and probes at most ten times a second (`MIN_PROBE_INTERVAL`), because
+binder wakes on a `LinkWatcher` event or a 1 s poll (`PROBE_EVERY`),
+and probes at most ten times a second (`PROBE_GAP`), because
 macOS's `PF_ROUTE` source delivers every routing message on the host. It
 detaches when the interface is gone, when its device was replaced under
 the same name, or when a receive or beacon task has died: the receive
@@ -70,7 +70,7 @@ or the device it reads from is gone or replaced.
 ## Files
 
 - `mod.rs`: `EthernetTransport`, the binder (`bind_and_spawn`, `bind_now`,
-  `binder_loop`, `classify_detach`), the receive loop and its per-frame
+  `binder_loop`), the receive loop and its per-frame
   decision (`dispatch_frame`, `data_payload`), the beacon sender, MAC
   helpers, and `Drop`, which stops the binder and releases the socket for a
   transport dropped without `stop_async`. `dispatch_frame` ignores any frame
@@ -118,8 +118,8 @@ or the device it reads from is gone or replaced.
   never steers the transport.
 - The detach log line's `reason=` strings (`interface down`,
   `interface replaced`, `socket died`) are what operators grep for, and
-  the unit test `detach_reason_labels_are_the_ones_greppers_expect` pins
-  them. Changing one changes an interface.
+  the unit test `detach_reason_labels_are_the_ones_greppers_expect` in
+  `fips-core` pins them. Changing one changes an interface.
 - The binding is tied to a device index, not a name. A device recreated
   under the same name gets a new index; one that leaves the namespace and
   returns keeps its index, so the socket's own bound index is what shows

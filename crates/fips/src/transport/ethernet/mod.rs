@@ -10,29 +10,35 @@
 //!
 //! The interface a transport names is not required to exist when the daemon
 //! starts. `start_async` binds if it can and otherwise returns `Ok` with the
-//! transport [`Absent`](presence::Presence::Absent); a binder task then waits
+//! transport [`Absent`](Presence::Absent); a binder task then waits
 //! for the interface, binds when it appears, tears down when it goes away, and
 //! rebinds when it returns. Start-time absence and runtime detach are the same
 //! transition, so a node that boots before wifi and a node whose wifi reloads
-//! at 03:00 take one code path. See [`crate::transport::presence`] for the
-//! state machine.
+//! at 03:00 take one code path. The rules are
+//! `fips_core::transport::presence`.
 
 pub mod addr;
 pub mod io;
 pub mod neighbor;
 pub mod stats;
 
-pub use crate::transport::presence::{AbsencePolicy, Presence};
 pub use addr::parse_mac_string;
+#[doc(inline)]
+pub use fips_core::transport::presence::{AbsencePolicy, Presence};
 
 use super::{
     DiscoveredPeer, MTU_FLOOR, PacketTx, PresenceTx, ReceivedPacket, Transport, TransportError,
     TransportPresence, TransportState, TransportType,
 };
 use crate::config::EthernetConfig;
+use crate::time::TimerInstant;
 use crate::transport::medium;
-use crate::transport::presence::{ABSENCE_ERROR_AFTER, ChurnGuard, PresenceState, bind_backoff};
+use crate::transport::presence::PresenceState;
 use crate::transport::watcher::LinkWatcher;
+use fips_core::transport::presence::churn::ChurnGuard;
+use fips_core::transport::presence::{
+    ABSENCE_ERROR_AFTER, PROBE_EVERY, PROBE_GAP, bind_backoff, classify, replaced,
+};
 use fips_core::transport::{TransportAddr, TransportId};
 use io::{
     AsyncPacketSocket, ETHERNET_BROADCAST, PacketSocket, interface_present, interface_present_probe,
@@ -51,23 +57,6 @@ use tracing::{debug, error, info, trace, warn};
 /// The header each frame carries inside the interface MTU: 1 byte frame type,
 /// 2 bytes LE payload length.
 const HEADER_LEN: u16 = 3;
-
-/// Presence poll interval for the fallback watcher.
-///
-/// Deliberately small. `getifaddrs` plus a flags read is cheap, and letting
-/// this drift to tens of seconds reintroduces exactly the boot-race latency
-/// the mechanism exists to remove.
-const WATCH_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Floor on how often the presence probe may run.
-///
-/// The Linux event source is bound to `RTNLGRP_LINK` and speaks only when a
-/// link changes. `PF_ROUTE` has no group filter, so the macOS source delivers
-/// every routing message on the box — route churn, ARP, DHCP renewals, a VPN
-/// going up and down — and each one would otherwise wake the binder into a
-/// full `getifaddrs` walk. Coalescing to ten probes a second keeps detection
-/// sub-second while bounding the work an unrelated chatty network can cause.
-const MIN_PROBE_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Consecutive receive errors tolerated before the receive loop gives up and
 /// hands the transport back to the binder.
@@ -147,38 +136,22 @@ impl Binding {
         *self.medium.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether `interface` still names the device this binding is attached to.
-    ///
-    /// A recreated netdev takes a new kernel index, so the old socket is bound
-    /// to nothing while the name resolves fine. An interface moved to another
-    /// network namespace and back keeps its index, but the kernel unhooked the
-    /// socket when it left. Nothing else notices either: the receive loop on
-    /// a stale `AF_PACKET` socket never becomes readable, so it never errors
-    /// and never exits, and send failures are reported to the caller rather
-    /// than to the binder. Without this check a listen-only node — one with
-    /// `announce: false`, and so no beacon sender to fail — sits `present`
-    /// and deaf indefinitely after a `wifi reload`.
-    ///
-    /// The current index is therefore compared with the one the socket
-    /// reports now ([`PacketSocket::bound_index`]), which is -1 once the
-    /// interface was unregistered, whether it came back or not. With no
-    /// socket held, the index stored at bind stands in.
-    fn device_replaced(&self, interface: &str) -> bool {
+    /// The index of the device the binding is attached to, as the socket
+    /// reports it now ([`PacketSocket::bound_index`]): -1 once its interface was
+    /// unregistered, whether it came back or not. With no socket held, the index
+    /// stored at bind stands in. `None` with no binding.
+    fn held_index(&self) -> Option<i64> {
         let stored = self.bound_index.load(Ordering::Relaxed);
-        if stored == 0 {
-            return false;
-        }
-        match io::interface_index(interface) {
-            Some(current) => {
-                let bound = self
-                    .socket()
-                    .map_or(i64::from(stored), |s| i64::from(s.get_ref().bound_index()));
-                i64::from(current) != bound
-            }
-            // The name is gone; the caller's presence probe reports that more
-            // precisely, so this is not the check that should claim it.
-            None => false,
-        }
+        (stored != 0).then(|| {
+            self.socket()
+                .map_or(i64::from(stored), |s| i64::from(s.get_ref().bound_index()))
+        })
+    }
+
+    /// Whether `interface` names another device by now than the one this
+    /// binding is attached to.
+    fn device_replaced(&self, interface: &str) -> bool {
+        replaced(io::interface_index(interface), self.held_index())
     }
 
     /// Whether every task of the current binding is still running.
@@ -1007,7 +980,7 @@ fn publish_presence(ctx: &Arc<BinderContext>, present: bool) -> Option<bool> {
 /// what "immediate" degrades to without one.
 async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>) {
     let watcher = LinkWatcher::new();
-    let mut ticker = tokio::time::interval(WATCH_INTERVAL);
+    let mut ticker = tokio::time::interval(PROBE_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Consume the immediate first tick: `start_async` has just probed.
     ticker.tick().await;
@@ -1024,7 +997,7 @@ async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>)
     // judged on its own duration rather than inheriting the last one's.
     let mut absence_reported = false;
     // Damping for bindings that keep succeeding and then dying young.
-    let mut churn = ChurnGuard::new();
+    let mut churn = ChurnGuard::default();
     // `start_async` binds inline and publishes that edge itself, outside this
     // guard. Seed the guard from that bind, or the guard believes it has
     // announced nothing: `detached` takes `announced` to decide whether an
@@ -1034,7 +1007,7 @@ async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>)
     // early-returns while `bound_at` is `None`, which it is for a bind this
     // loop did not perform.
     if ctx.presence.is_present() {
-        churn.bound(Instant::now());
+        churn.bound(TimerInstant::now());
     }
     // A presence edge the channel refused, to retry on the next tick. Health
     // is a level, so only the most recent value matters — an older pending
@@ -1088,11 +1061,11 @@ async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>)
             };
             let replaced = !gone && ctx.binding.device_replaced(&ctx.interface);
             let dead = !ctx.binding.tasks_alive();
-            let detach = classify_detach(gone, replaced, dead);
+            let detach = classify(gone, replaced, dead);
             if detach.is_none() {
                 // Still bound. A binding held back during a churn streak is
                 // announced here, once it has proved it will last.
-                if churn.stabilized(Instant::now()) {
+                if churn.stabilized(TimerInstant::now()) {
                     info!(
                         transport_id = %ctx.transport_id,
                         interface = %ctx.interface,
@@ -1110,10 +1083,10 @@ async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>)
             ctx.neighbor_buffer.take();
             absence_reported = false;
 
-            let outcome = churn.detached(Instant::now());
+            let outcome = churn.detached(TimerInstant::now());
             if outcome.log_edge {
                 let reason = detach
-                    .expect("classify_detach returned Some above")
+                    .expect("a binding that holds was dealt with above")
                     .as_str();
                 // `warn`, not `error`. A link coming and going is the weather
                 // in a mesh daemon, and a cable unplugged for two seconds does
@@ -1177,7 +1150,7 @@ async fn binder_loop(ctx: Arc<BinderContext>, initial_unpublished: Option<bool>)
 
         match bind_and_spawn(&ctx).await {
             Ok(()) => {
-                if churn.bound(Instant::now()).announce {
+                if churn.bound(TimerInstant::now()) {
                     info!(
                         transport_id = %ctx.transport_id,
                         interface = %ctx.interface,
@@ -1229,74 +1202,9 @@ fn probe_delay(since_last_probe: Duration) -> Option<Duration> {
     // `filter` rather than bare `checked_sub`: at exact equality the
     // subtraction yields `Some(0)`, and the loop this replaced used a strict
     // `<`, so a zero wait must be "no wait" and not a zero-length sleep.
-    MIN_PROBE_INTERVAL
+    PROBE_GAP
         .checked_sub(since_last_probe)
         .filter(|remaining| !remaining.is_zero())
-}
-
-/// Why a bound interface stopped being usable.
-///
-/// The three probes the binder runs while `Present` are independent, and the
-/// operator-facing distinction between them is the whole diagnostic value of
-/// the detach line: "the cable is out" and "your netdev was recreated under
-/// you" want different responses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DetachReason {
-    /// The name no longer resolves, or resolves to an interface that is down.
-    Gone,
-    /// The name still resolves, but to a *different device* than the one bound
-    /// — a recreated veth, a reloaded phy. The socket is attached to something
-    /// that no longer exists while the name looks fine.
-    Replaced,
-    /// The socket's loops have exited, so the descriptor under them is dead
-    /// even though the interface is present and unchanged.
-    SocketDied,
-}
-
-impl DetachReason {
-    /// The `reason=` field of the detach log line.
-    ///
-    /// These strings are load-bearing: `testing/iface-binding/test.sh` greps
-    /// them, and an operator greps them. Changing one is a change to an
-    /// interface, not a wording tweak.
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Gone => "interface down",
-            Self::Replaced => "interface replaced",
-            Self::SocketDied => "socket died",
-        }
-    }
-}
-
-/// Classify a bound transport's liveness from the three probe answers, or
-/// `None` while it is still bound and healthy.
-///
-/// Extracted from the binder loop so the decision is testable without a
-/// privileged bind. Reaching `Replaced` or `SocketDied` in a live daemon
-/// requires a successful bind and then a specific external event — a netdev
-/// recreated under the same name, or five consecutive receive errors — which
-/// no unit test can arrange and which the integration suite cannot arrange
-/// deterministically either (the netlink event from a delete is acted on
-/// within microseconds, so `Gone` wins that race in practice). The inputs are
-/// each tested on their own; this makes the branch between them total and
-/// exhaustively tested, which is the half that was reachable.
-///
-/// Precedence is `Gone` before `Replaced` before `SocketDied`, and it matters:
-/// an interface that has gone away has also, trivially, been "replaced" and
-/// its socket is also dead, so the most specific true statement about *why*
-/// has to win. Callers pass `replaced` already masked by `!gone`, so the
-/// first arm is belt-and-braces rather than load-bearing — but a total
-/// function should not depend on its caller having masked correctly.
-fn classify_detach(gone: bool, replaced: bool, dead: bool) -> Option<DetachReason> {
-    if gone {
-        Some(DetachReason::Gone)
-    } else if replaced {
-        Some(DetachReason::Replaced)
-    } else if dead {
-        Some(DetachReason::SocketDied)
-    } else {
-        None
-    }
 }
 
 /// Report an absence that has outlasted [`ABSENCE_ERROR_AFTER`], once.

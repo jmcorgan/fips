@@ -119,7 +119,7 @@ async fn a_binder_that_begins_with_a_binding_tells_the_node_once_when_its_interf
         "a neighbour heard on the binding that went was left to drain"
     );
     assert_eq!(
-        edge(&mut edges, 2 * WATCH_INTERVAL).await,
+        edge(&mut edges, 2 * PROBE_EVERY).await,
         None,
         "told again at a later probe"
     );

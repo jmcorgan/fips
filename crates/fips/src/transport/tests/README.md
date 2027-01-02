@@ -77,10 +77,7 @@ private items.
 - `presence.rs`: declared from `../presence.rs` as its `tests` module. The
   presence state starts absent, reports only real edges and tells new hardware
   by its MAC; its clock measures an absence or a binding, not a phase, so a
-  failed bind does not restart it; a poisoned lock still answers; the bind
-  back-off climbs to 30 s; bindings that die young back off, and after the third
-  such death a new one is announced only once it has lasted 10 s; and the
-  labels `show_transports` prints.
+  failed bind does not restart it; and a poisoned lock still answers.
 - `sockbuf.rs`: declared from `../sockbuf.rs` as its `tests` module. A
   buffer sized through `set_buffer` is never smaller than the plain socket
   option alone gives and is what the kernel reports, with or without

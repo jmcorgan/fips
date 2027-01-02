@@ -55,7 +55,7 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   the node's presence channel (`set_presence_tx`), so node health reads
   `Degraded` while the instance has no socket, as for an Ethernet
   transport. A failed bind on a present interface is logged once and
-  retried with `presence::bind_backoff`; a failed bind at start on a
+  retried with `fips_core::transport::presence::bind_backoff`; a failed bind at start on a
   present interface still fails the start.
 - `classify.rs`: what happens to each received datagram before FMP sees
   it, `Fmp` or `Discard`. The default filter discards the two reserved

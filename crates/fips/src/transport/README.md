@@ -112,11 +112,11 @@ second channel.
   allowed with `CAP_NET_ADMIN`, which a node running its TUN device has)
   and falls back to the plain options, reporting what was granted. Used by
   the UDP sockets and the Ethernet packet socket.
-- `presence.rs` (Linux, macOS): the presence state machine for a
-  transport bound to an interface that can come and go (`Absent`,
-  `Binding`, `Present`), the `AbsencePolicy` (`required` degrades node
-  health; `optional` does not), bind backoff and the churn guard. Ethernet
-  uses all of it; the UDP binder (`udp/binder.rs`) uses the bind backoff.
+- `presence.rs` (Linux, macOS): `PresenceState`, where the Ethernet transport
+  keeps whether its interface is bound, since when and after how many tries. The
+  rules for an interface that can come and go are
+  `fips_core::transport::presence`; the UDP binder (`udp/binder.rs`) takes its
+  bind backoff from there.
 - `medium.rs` (Linux, macOS): whether an interface is wired or wireless,
   from `/sys/class/net/<interface>` on Linux or the `SIOCGIFMEDIA` media
   word on macOS, read when a transport binds and never on the send path.
