@@ -19,6 +19,7 @@ pub struct TooLarge {
 /// `mtu` is what the transport reports to the node, so the refusal is what path
 /// MTU discovery acts on. It comes before the question of a connection: the node
 /// lowers a path's MTU by it, which an answer that there is none would hide.
+#[inline]
 pub const fn fits(len: usize, mtu: u16) -> Result<(), TooLarge> {
     if len > mtu as usize {
         return Err(TooLarge { len, mtu });

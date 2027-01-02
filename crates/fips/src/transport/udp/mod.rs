@@ -23,6 +23,7 @@ use classify::classify;
 pub use classify::{Classifier, DatagramClass};
 #[cfg(test)]
 pub(crate) use dns::TestResolver;
+use fips_core::transport::mtu::fits;
 use io::{AsyncUdpSocket, UdpRawSocket};
 pub(crate) use stats::UdpStats;
 use std::collections::HashMap;
@@ -535,13 +536,7 @@ impl UdpTransport {
             return Err(TransportError::NotStarted);
         }
 
-        if data.len() > self.config.mtu() as usize {
-            self.stats.record_mtu_exceeded();
-            return Err(TransportError::MtuExceeded {
-                packet_size: data.len(),
-                mtu: self.config.mtu(),
-            });
-        }
+        fits(data.len(), self.config.mtu()).inspect_err(|_| self.stats.record_mtu_exceeded())?;
 
         let Some(socket_addr) = self.send_target(addr, data).await? else {
             return Ok(data.len());

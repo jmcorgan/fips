@@ -25,10 +25,11 @@ and the path intake reads `interface()` (`crates/fips/src/node/handlers/path_int
   whose interface is missing comes up with no socket and its binder
   (`binder.rs`) binds one later.
   `adopt_socket_async` starts the transport on a socket another subsystem
-  already bound, keeping that socket's NAT mapping. `send_async` resolves
-  the address and sends, and reports a family mismatch (an IPv4 socket
-  sending to an IPv6 address) itself rather than passing on the kernel's
-  `EAFNOSUPPORT`. The receive loop
+  already bound, keeping that socket's NAT mapping. `send_async` asks
+  `fips_core::transport::mtu::fits` whether the packet may go out for its
+  size, and only then resolves the address and sends. It reports a family
+  mismatch (an IPv4 socket sending to an IPv6 address) itself rather than
+  passing on the kernel's `EAFNOSUPPORT`. The receive loop
   reads batches of up to 32 datagrams where the platform allows (see
   `io/`), classifies each and forwards the rest in arrival order, backing
   off between 100 ms and 1 s on repeated receive errors. Hostname
