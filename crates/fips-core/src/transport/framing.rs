@@ -13,7 +13,7 @@ use core::fmt;
 
 /// The largest established frame a stream receive loop accepts: the largest
 /// `mtu` any peer can be configured with, since `mtu` is a `u16`, and so the
-/// largest frame any peer's `check_mtu` admits.
+/// largest frame any peer sends ([`fits`](super::mtu::fits)).
 ///
 /// Nothing tells a stream sender its peer's configured `mtu`, so bounding
 /// receives by the local value closes the connection on every frame

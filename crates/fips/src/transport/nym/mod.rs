@@ -26,6 +26,7 @@ use crate::config::NymConfig;
 use crate::transport::pool::Connection;
 use crate::transport::pool::{Closing, Pool, Shared, stop_writers};
 use crate::transport::socks5::{self, DialError, Proxied, Socks5Auth, Socks5Dialer, SocksTarget};
+use fips_core::transport::mtu::fits;
 use fips_core::transport::stream::table::{ConnId, Limits, Unsent};
 use fips_core::transport::stream::{PoolKey, unasked_timeout};
 use fips_core::transport::{TransportAddr, TransportId};
@@ -295,7 +296,7 @@ impl NymTransport {
         if !self.state.is_operational() {
             return Err(TransportError::NotStarted);
         }
-        self.check_mtu(data)?;
+        fits(data.len(), self.config.mtu()).inspect_err(|_| self.stats.record_mtu_exceeded())?;
         let lane = if node_fault!(PathLaneShared) {
             Lane::Data
         } else {
@@ -360,18 +361,6 @@ impl NymTransport {
             stats: self.stats.clone(),
             stopped: receive_loop_stopped,
         }
-    }
-
-    /// Reject a packet larger than the transport MTU before queueing it.
-    fn check_mtu(&self, data: &[u8]) -> Result<(), TransportError> {
-        if data.len() > self.config.mtu() as usize {
-            self.stats.record_mtu_exceeded();
-            return Err(TransportError::MtuExceeded {
-                packet_size: data.len(),
-                mtu: self.config.mtu(),
-            });
-        }
-        Ok(())
     }
 
     /// Initiate a non-blocking connection to a remote address.

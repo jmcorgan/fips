@@ -39,6 +39,7 @@ use fips_core::transport::ethernet::{
     Beacon, BeaconFailed, Beacons, HEADER_LEN, Heard, MAX_NEIGHBOURS, Neighbours, Reads,
     UNBOUND_MTU, buffer_len, data_frame, destination, hear, payload_mtu,
 };
+use fips_core::transport::mtu::fits;
 use fips_core::transport::presence::machine::{Effect, Machine, Made, Seen, Tell};
 use fips_core::transport::presence::replaced;
 use fips_core::transport::{TransportAddr, TransportId};
@@ -532,13 +533,7 @@ impl EthernetTransport {
                 interface: self.interface.clone(),
             })?;
 
-        let mtu = self.binding.mtu();
-        if data.len() > mtu as usize {
-            return Err(TransportError::MtuExceeded {
-                packet_size: data.len(),
-                mtu,
-            });
-        }
+        fits(data.len(), self.binding.mtu())?;
 
         let dest_mac = destination(addr.as_bytes())
             .map_err(|e| TransportError::InvalidAddress(e.to_string()))?;

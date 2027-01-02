@@ -36,6 +36,7 @@ use crate::config::TcpConfig;
 use crate::transport::pool::Connection as TcpConnection;
 use crate::transport::pool::{Closing, Pool, Shared, stop_writers};
 use backend::{AcceptConfig, Dialler, accept_loop, log_closed};
+use fips_core::transport::mtu::fits;
 pub(crate) use fips_core::transport::stream::INBOUND_IDLE_TIMEOUT;
 #[cfg(test)]
 use fips_core::transport::stream::PoolKey;
@@ -367,7 +368,7 @@ impl TcpTransport {
         if !self.state.is_operational() {
             return Err(TransportError::NotStarted);
         }
-        self.check_mtu(data)?;
+        fits(data.len(), self.config.mtu()).inspect_err(|_| self.stats.record_mtu_exceeded())?;
         let lane = if node_fault!(PathLaneShared) {
             Lane::Data
         } else {
@@ -451,24 +452,6 @@ impl TcpTransport {
             );
             log_closed(self.transport_id, &left.closed);
         })
-    }
-
-    /// Reject a packet larger than the transport MTU before queueing it.
-    ///
-    /// The MTU is what this transport reports to the node, so the refusal
-    /// is the `MtuExceeded` signal path MTU discovery acts on. Receivers
-    /// accept frames up to `RECV_CEILING`, the largest `mtu` any peer can
-    /// be configured with, so a frame this check admits is never refused
-    /// for its size by a peer with a smaller `mtu`.
-    fn check_mtu(&self, data: &[u8]) -> Result<(), TransportError> {
-        if data.len() > self.config.mtu() as usize {
-            self.stats.record_mtu_exceeded();
-            return Err(TransportError::MtuExceeded {
-                packet_size: data.len(),
-                mtu: self.config.mtu(),
-            });
-        }
-        Ok(())
     }
 
     /// Close a specific connection asynchronously.

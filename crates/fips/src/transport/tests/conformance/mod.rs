@@ -346,9 +346,9 @@ trait Raw {
 /// connection with one receive error.
 ///
 /// The largest frame any sender can admit is `RECV_CEILING` bytes, because
-/// `mtu` is a `u16` and `check_mtu` admits no frame longer than the sender's
-/// `mtu`. A frame claiming more is beyond every peer's `mtu`, so the
-/// receiver refuses it before allocating.
+/// `mtu` is a `u16` and no frame longer than the sender's own goes out
+/// (`fips_core::transport::mtu::fits`). A frame claiming more is beyond every
+/// peer's `mtu`, so the receiver refuses it before allocating.
 async fn a_frame_of_the_receive_ceiling_is_delivered_and_one_claiming_more_closes(mut r: impl Raw) {
     let errors_before = r.recv_errors();
     r.write(&frame(RECV_CEILING)).await;

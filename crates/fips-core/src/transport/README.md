@@ -23,8 +23,10 @@ here, `fips_core::transport::...`; fips-mesh re-exports none of them but
   `RECV_CEILING` is the largest frame a stream transport accepts. The size of
   each kind of frame is the wire module's (`proto::fmp::wire::frame_size`).
   TCP, Tor, Nym and BLE in fips-mesh read by it. Hidden from the docs.
-- `mtu.rs`: `MTU_FLOOR`, the least MTU a transport may run with (256). Hidden from
-  the docs.
+- `mtu.rs`: `MTU_FLOOR`, the least MTU a transport may run with (256), and `fits`,
+  whether a packet may go out on a transport for its size, or `TooLarge`. TCP, Tor,
+  Nym and Ethernet in fips-mesh ask it at each send; UDP compares for itself, and BLE
+  goes by the MTU of each link. Hidden from the docs.
 - `types.rs`: `TransportId` (one transport instance), `LinkId` (one
   link), `LinkDirection` (who opened it), `TransportAddr` (an opaque
   address in the transport's own form), `LinkStats` (a link's

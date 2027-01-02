@@ -46,6 +46,7 @@ use ethernet::EthernetTransport;
 use fips_core::identity::NodeAddr;
 /// Defined in fips-core, for the rules there that sort frames by it.
 pub use fips_core::transport::Lane;
+use fips_core::transport::mtu::TooLarge;
 use fips_core::transport::{LinkDirection, LinkId, LinkStats, TransportAddr, TransportId};
 #[cfg(test)]
 use loopback::LoopbackTransport;
@@ -256,6 +257,17 @@ pub enum TransportError {
 
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+// Hidden, as the type it converts is: an embedder reads the variant.
+#[doc(hidden)]
+impl From<TooLarge> for TransportError {
+    fn from(TooLarge { len, mtu }: TooLarge) -> Self {
+        Self::MtuExceeded {
+            packet_size: len,
+            mtu,
+        }
+    }
 }
 
 impl TransportError {
