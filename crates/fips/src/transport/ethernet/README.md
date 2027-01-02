@@ -16,7 +16,7 @@ interface that can come and go are `fips_core::transport::presence`, whose
 `transport::ethernet`. What a frame is, how one is written, which neighbours
 are kept, when to beacon and when to give up a failing socket is
 `fips_core::transport::ethernet`. The transport uses two shared
-modules one level up: `../medium.rs`
+modules one level up: `../medium/`
 (wired or wireless, read at each bind, which only this transport asks) and
 `../watcher/` (kernel link events, which a UDP instance bound to an interface
 and the node watch too). On Linux it sizes its socket buffers through

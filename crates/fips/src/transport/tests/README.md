@@ -59,21 +59,6 @@ private items.
   byte is taken; a stream that ends inside a prefix or a frame; and the texts
   of its errors, which the log lines of a failed receive show. Which prefixes
   are refused is tested in `fips-core`, whose rule it is.
-- `medium.rs`: declared from `../medium.rs` as its `tests` module. The
-  medium classifiers, which are pure, from facts captured on a Linux VM
-  host's interfaces and from the layouts the kernel gives a Wi-Fi interface:
-  an 802.11 interface is wireless by any of `wireless`, `phy80211` or
-  `DEVTYPE=wlan`; an Ethernet-framed interface backed by hardware with no
-  device type is wired; a bridge, a veth, a tunnel, the loopback interface,
-  a WWAN or VLAN device and an absent interface are unknown. The sysfs read
-  gives back the facts a temporary tree lays out the way sysfs does, and a
-  name that would leave `/sys/class/net` is unknown without a read. BSD
-  media words built from `<net/if_media.h>` are classified by their type
-  bits, and so are the two a field tester read on a Mac: `0x80` from Wi-Fi
-  is wireless and `0x100030` from a USB Ethernet adapter is wired. The
-  macOS read itself (`SIOCGIFMEDIA`) is compiled by the cross-check and not
-  run; the structure's 44-byte size and the request number built from it
-  are held by compile-time assertions there.
 - `sockbuf.rs`: declared from `../sockbuf.rs` as its `tests` module. A
   buffer sized through `set_buffer` is never smaller than the plain socket
   option alone gives and is what the kernel reports, with or without

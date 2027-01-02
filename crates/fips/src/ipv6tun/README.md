@@ -122,7 +122,7 @@ Drivers:
   its own and reads only the reply carrying it: FreeBSD can deliver the reply
   to an earlier lookup to a routing socket opened after it. Its ioctl
   number builder, `ioc`, is shared with the macOS interface medium read in
-  `crates/fips/src/transport/medium.rs`.
+  `crates/fips/src/transport/medium/ifmedia.rs`.
 
 `tests/` holds the adapter's tests; `crates/fips/src/ipv6tun/tests/README.md` describes
 each file.

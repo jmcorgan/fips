@@ -112,11 +112,12 @@ second channel.
   allowed with `CAP_NET_ADMIN`, which a node running its TUN device has)
   and falls back to the plain options, reporting what was granted. Used by
   the UDP sockets and the Ethernet packet socket.
-- `medium.rs` (Linux, macOS): whether an interface is wired or wireless,
+- `medium/` (Linux, macOS): whether an interface is wired or wireless,
   from `/sys/class/net/<interface>` on Linux or the `SIOCGIFMEDIA` media
   word on macOS, read when a transport binds and never on the send path.
   A link's path machine uses it to rank paths whose scores are within the
-  switch margin. Anything the read cannot settle is `Unknown`.
+  switch margin. Anything the read cannot settle is `Unknown`. Its README
+  says what each source can tell.
 - `watcher/` (Unix): `LinkWatcher`, which wakes its caller when the kernel
   reports a link change, from a netlink socket on Linux and Android or a
   `PF_ROUTE` socket on macOS and FreeBSD. Messages are not parsed: an event only

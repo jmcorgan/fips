@@ -1,6 +1,8 @@
 //! The medium classifiers and the Linux read, from facts captured on real
 //! interfaces and from sysfs trees laid out as the kernel lays them out.
 
+use super::ifmedia::{IFM_ETHER, IFM_IEEE80211, from_media_word};
+use super::sysfs::{Sysfs, from_sysfs, read_sysfs};
 use super::*;
 use std::fs;
 use std::path::Path;
