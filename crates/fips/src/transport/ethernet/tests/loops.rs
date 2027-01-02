@@ -21,6 +21,12 @@ fn dead_socket(end: std::os::fd::OwnedFd) -> Arc<AsyncPacketSocket> {
     Arc::new(PacketSocket::over(end).into_async().unwrap())
 }
 
+/// What the system calls the error a dead socket fails with. The words differ
+/// between C libraries, and the log lines carry them.
+fn not_a_socket() -> std::io::Error {
+    std::io::Error::from_raw_os_error(libc::ENOTSOCK)
+}
+
 /// Let the tasks run as far as they get without the clock moving.
 async fn settle() {
     for _ in 0..10 {
@@ -77,15 +83,19 @@ async fn the_receive_loop_waits_longer_after_each_error_and_ends_at_the_fifth_in
     assert_eq!(stats.snapshot().recv_errors, 5);
     assert!(task.is_finished(), "still reading after 5 errors in a row");
     assert_eq!(stats.snapshot().frames_recv, 0);
+    let refused = not_a_socket();
     assert_eq!(
         logged(&logs),
         [
-            "DEBUG message=Ethernet receive loop starting transport_id=transport:1",
-            "WARN message=Ethernet receive error transport_id=transport:1 \
-             error=receive failed: Socket operation on non-socket (os error 88)",
+            "DEBUG message=Ethernet receive loop starting transport_id=transport:1".to_string(),
+            format!(
+                "WARN message=Ethernet receive error transport_id=transport:1 \
+                 error=receive failed: {refused}"
+            ),
             "WARN message=Ethernet receive loop giving up on this socket; handing back \
-             to the interface binder transport_id=transport:1 errors=5",
-            "DEBUG message=Ethernet receive loop stopped transport_id=transport:1",
+             to the interface binder transport_id=transport:1 errors=5"
+                .to_string(),
+            "DEBUG message=Ethernet receive loop stopped transport_id=transport:1".to_string(),
         ]
     );
 }
@@ -182,17 +192,24 @@ async fn the_beacon_sender_ends_at_the_third_failure_after_the_first_beacon_whic
         "still sending after 3 failures in a row"
     );
     assert_eq!(stats.snapshot().beacons_sent, 0);
+    let refused = not_a_socket();
     assert_eq!(
         logged(&logs),
         [
-            "DEBUG message=Beacon sender starting transport_id=transport:1 interval_secs=10",
-            "WARN message=Failed to send initial beacon transport_id=transport:1 \
-             error=send failed: Socket operation on non-socket (os error 88)",
-            "WARN message=Failed to send beacon transport_id=transport:1 \
-             error=send failed: Socket operation on non-socket (os error 88)",
+            "DEBUG message=Beacon sender starting transport_id=transport:1 interval_secs=10"
+                .to_string(),
+            format!(
+                "WARN message=Failed to send initial beacon transport_id=transport:1 \
+                 error=send failed: {refused}"
+            ),
+            format!(
+                "WARN message=Failed to send beacon transport_id=transport:1 \
+                 error=send failed: {refused}"
+            ),
             "INFO message=Beacon socket looks dead; handing back to the interface binder \
-             transport_id=transport:1 consecutive_errors=3",
-            "DEBUG message=Beacon sender stopped transport_id=transport:1",
+             transport_id=transport:1 consecutive_errors=3"
+                .to_string(),
+            "DEBUG message=Beacon sender stopped transport_id=transport:1".to_string(),
         ]
     );
 }
