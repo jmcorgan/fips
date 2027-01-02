@@ -117,13 +117,13 @@ second channel.
   word on macOS, read when a transport binds and never on the send path.
   A link's path machine uses it to rank paths whose scores are within the
   switch margin. Anything the read cannot settle is `Unknown`.
-- `watcher.rs` (Unix): `LinkWatcher`, which wakes its caller when the
-  kernel reports a link change (netlink `RTNLGRP_LINK` on Linux and
-  Android, a `PF_ROUTE` socket on macOS and FreeBSD); `groups::EGRESS_PATH`
-  adds address and route events. Messages are not parsed: an event only
+- `watcher/` (Unix): `LinkWatcher`, which wakes its caller when the kernel
+  reports a link change, from a netlink socket on Linux and Android or a
+  `PF_ROUTE` socket on macOS and FreeBSD. Messages are not parsed: an event only
   says to re-ask. A watcher the kernel refuses never fires, so a caller
   that selects against a poll timer degrades to polling. Used by Ethernet,
-  the UDP binder, and the node's network monitor and path handling.
+  the UDP binder, and the node's network monitor and path handling. Its README
+  says what each source can do.
 - `loopback.rs` (tests only): `LoopbackTransport`, which delivers frames
   between nodes in one process through a shared registry and unbounded
   channels, so multi-node tests do not lose handshake packets to kernel

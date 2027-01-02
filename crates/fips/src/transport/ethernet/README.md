@@ -18,7 +18,7 @@ are kept, when to beacon and when to give up a failing socket is
 `fips_core::transport::ethernet`. The transport uses two shared
 modules one level up: `../medium.rs`
 (wired or wireless, read at each bind, which only this transport asks) and
-`../watcher.rs` (kernel link events, which a UDP instance bound to an interface
+`../watcher/` (kernel link events, which a UDP instance bound to an interface
 and the node watch too). On Linux it sizes its socket buffers through
 `../sockbuf.rs`.
 

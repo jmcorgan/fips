@@ -23,10 +23,22 @@
 //! ticker — the ticker simply always wins, and the caller degrades to polling
 //! without a special case.
 //!
-//! Callers that need a *different* event group should extend
-//! `open_link_socket` rather than opening a second socket beside this one:
-//! `RTNLGRP_LINK` carries link state only, so a route change with both
-//! interfaces up produces no event here.
+//! Callers that need *different* events should ask for them with
+//! [`LinkWatcher::with_groups`] rather than open a second socket beside this one:
+//! [`LinkWatcher::new`] hears of link state only on Linux, so a route change with
+//! both interfaces up produces no event there.
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod netlink;
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+mod pf_route;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub use netlink::groups;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use netlink::{PRESENCE, open};
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+use pf_route::{PRESENCE, open};
 
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -57,30 +69,6 @@ impl Drop for LinkEventSocket {
 }
 
 impl LinkEventSocket {
-    /// The multicast group mask this socket is actually subscribed to, read
-    /// back from the kernel rather than remembered from the bind.
-    ///
-    /// `getsockname` on a netlink socket fills `sockaddr_nl.nl_groups` with the
-    /// legacy 32-bit subscription mask, which covers every group in
-    /// [`groups`]. Reading it back is the only way to tell a watcher that
-    /// *asked* for the right groups from one that got them: a bind with a
-    /// wrong mask succeeds just as happily as a bind with the right one, and
-    /// then silently never delivers the messages the caller subscribed for.
-    #[cfg(all(test, any(target_os = "linux", target_os = "android")))]
-    fn bound_groups(&self) -> Option<u32> {
-        let mut sa: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
-        let mut len = std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t;
-        // SAFETY: `self.fd` is the netlink socket this struct owns, and `sa` /
-        // `len` are a correctly sized out-parameter pair for `getsockname`.
-        let rc = unsafe {
-            libc::getsockname(self.fd, &mut sa as *mut _ as *mut libc::sockaddr, &mut len)
-        };
-        if rc < 0 {
-            return None;
-        }
-        Some(sa.nl_groups)
-    }
-
     fn recv(&self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = unsafe { libc::recv(self.fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
         if n < 0 {
@@ -89,92 +77,6 @@ impl LinkEventSocket {
             Ok(n as usize)
         }
     }
-}
-
-/// Netlink multicast groups a watcher can subscribe to where the backend is
-/// netlink.
-///
-/// Spelled as literals because the constants' names and availability differ
-/// across libc versions; the values are ABI. These are the `RTMGRP_*` bitmask
-/// form taken by `sockaddr_nl.nl_groups`, not the `RTNLGRP_*` ordinals.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub mod groups {
-    /// Interfaces appearing, disappearing, or changing state.
-    pub const LINK: u32 = 0x1;
-    /// IPv4 addresses added to or removed from an interface.
-    pub const IPV4_IFADDR: u32 = 0x10;
-    /// IPv4 route table changes, including the default route moving.
-    pub const IPV4_ROUTE: u32 = 0x40;
-    /// IPv6 addresses added to or removed from an interface.
-    pub const IPV6_IFADDR: u32 = 0x100;
-    /// IPv6 route table changes.
-    pub const IPV6_ROUTE: u32 = 0x400;
-
-    /// Everything that can change which local address the host would use to
-    /// reach a given destination.
-    ///
-    /// [`LINK`] alone does not cover it. A default route moving between two
-    /// interfaces that both stay up emits no link message at all — verified
-    /// with `ip monitor`, which reports zero events in the link group for
-    /// that change and two in the route group. A watcher that wants to hear
-    /// about egress-path changes rather than interface presence needs this.
-    pub const EGRESS_PATH: u32 = LINK | IPV4_IFADDR | IPV4_ROUTE | IPV6_IFADDR | IPV6_ROUTE;
-}
-
-/// Open the platform's link-event socket, non-blocking.
-///
-/// `groups` is ignored where the backend is `PF_ROUTE`: it has no group
-/// selection and delivers every routing message to every reader, so a caller
-/// that wants more than link events already has them there.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn open_link_socket(groups: u32) -> std::io::Result<LinkEventSocket> {
-    let fd = unsafe {
-        libc::socket(
-            libc::AF_NETLINK,
-            libc::SOCK_RAW | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            libc::NETLINK_ROUTE,
-        )
-    };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let socket = LinkEventSocket { fd };
-
-    let mut sa: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
-    sa.nl_family = libc::AF_NETLINK as u16;
-    sa.nl_groups = groups;
-    let ret = unsafe {
-        libc::bind(
-            fd,
-            &sa as *const libc::sockaddr_nl as *const libc::sockaddr,
-            std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
-        )
-    };
-    if ret < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(socket)
-}
-
-/// Open the platform's link-event socket, non-blocking.
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn open_link_socket(_groups: u32) -> std::io::Result<LinkEventSocket> {
-    // PF_ROUTE delivers RTM_IFINFO (and the rest of the routing messages) to
-    // every reader; no bind and no group selection exist for it.
-    let fd = unsafe { libc::socket(libc::PF_ROUTE, libc::SOCK_RAW, libc::AF_UNSPEC) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let socket = LinkEventSocket { fd };
-
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(socket)
 }
 
 /// A source of "something about the links changed" wake-ups.
@@ -207,11 +109,7 @@ impl LinkWatcher {
     /// Subscribes to link events only, which is what a caller asking "is this
     /// interface here?" needs.
     pub fn new() -> Self {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        let groups = groups::LINK;
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let groups = 0;
-        Self::with_groups(groups)
+        Self::with_groups(PRESENCE)
     }
 
     /// Open a watcher over an explicit set of netlink multicast groups.
@@ -222,7 +120,7 @@ impl LinkWatcher {
     /// for the set that covers a change of egress path rather than of
     /// interface presence.
     pub fn with_groups(groups: u32) -> Self {
-        let inner = match open_link_socket(groups) {
+        let inner = match open(groups) {
             // SAFETY: `LinkEventSocket` owns its descriptor and closes it only
             // on drop, and its private `fd` is never reassigned, so the
             // descriptor stays open and unchanged for the life of the `AsyncFd`.
@@ -360,5 +258,4 @@ impl LinkWatcher {
 }
 
 #[cfg(test)]
-#[path = "tests/watcher.rs"]
 mod tests;

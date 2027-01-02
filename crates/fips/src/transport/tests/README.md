@@ -83,10 +83,6 @@ private items.
   granted past `net.core.rmem_max`. Unprivileged that test returns early,
   and fails instead when `FIPS_TEST_PRIVILEGED` is set; run it by hand
   under `sudo` with that variable set.
-- `watcher.rs`: declared from `../watcher.rs` as its `tests` module. On Linux
-  the event source opens, for link events and for the wider egress-path
-  groups; a source whose reads keep failing is given up after a few pauses
-  instead of spinning; and a watcher with no source never fires.
 
 `mod.rs` and `stream.rs` still carry older
 inline `mod tests` blocks. New tests go here rather than into those blocks;

@@ -55,6 +55,15 @@ async fn the_egress_path_mask_opens_a_source() {
     );
 }
 
+/// A watcher for presence is woken by link events and nothing else: the kernel
+/// says what its socket is subscribed to.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_watcher_for_presence_hears_link_events_only() {
+    let heard = LinkWatcher::new().subscribed_groups();
+    assert_eq!(heard, Some(groups::LINK));
+}
+
 /// The mask actually reaches the socket.
 ///
 /// `EGRESS_PATH` is a superset of `LINK`, so a watcher built on it must

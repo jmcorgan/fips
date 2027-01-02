@@ -566,7 +566,7 @@ pass "(f) health clears again when the interface returns"
 
 # ── (g) the link-event fast path is actually the one in use ──────────────
 #
-# The whole suite would pass with `open_link_socket()` hardcoded to Err: the
+# The whole suite would pass with the link watcher's `open()` hardcoded to Err: the
 # 1 s poll is a complete fallback and covers every `wait_for` window here, so
 # nothing else asserts that the netlink path exists, let alone that it is what
 # detected anything. The binder says which backing it got at startup, so ask
