@@ -2,15 +2,17 @@
 //!
 //! Commands that modify node state (connect, disconnect, the path pin) are
 //! handled here, separate from read-only queries in `queries.rs`, along with
-//! `path_show`, a read that needs the path machines at the instant of the
-//! request, which the published snapshot does not carry.
+//! the two reads that need what the published snapshot does not carry:
+//! `path_show`, the path machines at the instant of the request, and
+//! `bloom_find`, the peers' Bloom filters.
 
+use super::bloom_find::bloom_find;
 use super::protocol::Response;
 use crate::node::Node;
 use serde_json::Value;
 use tracing::debug;
 
-/// Dispatch a mutating command to the appropriate handler.
+/// Dispatch a command served on the main loop to the appropriate handler.
 pub async fn dispatch(node: &mut Node, command: &str, params: Option<&Value>) -> Response {
     match command {
         "connect" => connect(node, params).await,
@@ -18,6 +20,7 @@ pub async fn dispatch(node: &mut Node, command: &str, params: Option<&Value>) ->
         "probe_start" => probe_start(node, params).await,
         "probe_poll" => probe_poll(node, params),
         "probe_cancel" => probe_cancel(node, params).await,
+        "bloom_find" => bloom_find(node, params),
         "path_show" => path_show(node, params),
         "path_pin" => path_pin(node, params).await,
         "path_unpin" => path_unpin(node, params).await,

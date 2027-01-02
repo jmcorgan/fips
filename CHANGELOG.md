@@ -138,6 +138,16 @@ with v0.6.x or earlier peers.
 - The receive-path `RejectReason` classification (shipped in 0.4.0) is
   additionally wired into the Noise XX handshake cluster
   (msg1/msg2/msg3) and the rekey-initiator outbound sites on `next`.
+- `fipsctl bloom find` tells which of the Bloom filters a running node holds
+  contain given nodes. Name up to 4,096 of them, as npubs or hex node
+  addresses, on the command line or in a file with `--file` (`-` for standard
+  input). For each peer it covers the latest filter received from it, the last
+  honest one kept for a child that gives this node's own filter back, and the
+  one last sent to it, and says which of these the node merges into what it
+  sends on. An answer can be a false positive, so each filter comes with its
+  size and set bits, from which the rate follows. The control socket's command
+  is `bloom_find`, and that socket now takes requests of up to 290,816 bytes
+  in place of 4,096.
 
 ### Changed
 

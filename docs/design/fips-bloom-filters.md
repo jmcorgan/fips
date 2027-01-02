@@ -587,6 +587,9 @@ at WARN. `show_bloom` tells for each child which step it is in: `doubted`,
 `elsewhere` or `looped`. DEBUG lines tell when the node begins to merge only
 the address of a child in step 3, with `why=pause` or `why=limit`, and when
 it merges the whole filter again. Parents and non-tree peers are not checked.
+To see what a returned filter holds, `fipsctl bloom find` tells which of a list
+of nodes it claims, beside the last honest filter of the same child
+([reference](../reference/control-socket.md#filter-membership)).
 
 ## Implementation Status
 

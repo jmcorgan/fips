@@ -3051,7 +3051,8 @@ mod tests {
             assert_eq!(resp.status, "ok", "{cmd} off-loop response not ok");
         }
 
-        // Mutations are NOT served off-loop; they take the rx_loop COMMAND
+        // Mutations, and `bloom_find`, which reads filters the snapshot does
+        // not carry, are NOT served off-loop; they take the rx_loop COMMAND
         // path. A probe served from the one-tick-stale off-loop snapshot would
         // silently never run, so the three probe commands are asserted here
         // alongside connect/disconnect.
@@ -3061,6 +3062,7 @@ mod tests {
             "probe_start",
             "probe_poll",
             "probe_cancel",
+            "bloom_find",
         ] {
             let req = Request {
                 command: cmd.to_string(),

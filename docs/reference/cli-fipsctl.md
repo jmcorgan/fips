@@ -205,6 +205,38 @@ What each field of `path show` means, and the `why` of the `Path switched`
 log line a pin or a failover produces, is in
 [control-socket.md](control-socket.md#paths).
 
+### `bloom find [<address>...] [--file <file>]`
+
+Show which of the Bloom filters this node holds contain the given node
+addresses, as the JSON that `bloom_find` answers
+([control-socket.md](control-socket.md#filter-membership) describes every
+field). For each peer it covers the latest filter received from it, the last
+honest one kept for a child that gives this node's own filter back, and the
+one last sent to it. Use it to find out which peers claim a node, or whether
+the entries in a filter are nodes you know.
+
+| Argument | Description |
+| -------- | ----------- |
+| `address` | A node address, as an npub or as the 32 hex digits `show peers` prints as `node_addr`. Host names are not looked up. |
+| `-f`, `--file <file>` | Read more addresses from this file, one on each line, or from standard input with `-`. Empty lines and lines starting with `#` are skipped. |
+
+At least one address is needed, and at most 4,096 in all. An address that does
+not parse ends the command with exit status 1 before anything is asked; the
+message names the line it is on.
+
+Each `holds` lists positions in `addresses`, from 0. To see the addresses
+themselves, here those that the filters received from peers contain:
+
+```sh
+fipsctl bloom find --file nodes.txt |
+  jq '.addresses as $a | .peer_filters[]
+      | {display_name, tree_role, returns, received: [.received.holds[]? | $a[.]]}'
+```
+
+An address in `holds` can be a false positive, since a Bloom filter also claims
+some addresses that were never put into it. The chance for one address is
+`(set_bits / num_bits) ^ hash_count`.
+
 ### `probe <target>`
 
 Diagnose whether a mesh endpoint is reachable, in five stages, and

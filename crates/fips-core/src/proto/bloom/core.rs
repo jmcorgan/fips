@@ -25,7 +25,7 @@ pub struct BloomFilter {
 }
 
 /// The two base hashes of an address.
-pub(super) type AddrHash = (u64, u64);
+pub type AddrHash = (u64, u64);
 
 /// The bits set in `f` of `a` and `b`, eight bytes at a time.
 fn count(a: &[u8], b: &[u8], f: impl Fn(u64, u64) -> u64) -> usize {
@@ -131,12 +131,14 @@ impl BloomFilter {
     }
 
     /// The two base hashes of an address, for testing many filters for it.
-    pub(super) fn addr_hash(node_addr: &NodeAddr) -> AddrHash {
+    #[doc(hidden)]
+    pub fn addr_hash(node_addr: &NodeAddr) -> AddrHash {
         Self::base_hashes(node_addr.as_bytes())
     }
 
     /// Whether the filter might contain the address hashed to `addr`.
-    pub(super) fn holds(&self, addr: &AddrHash) -> bool {
+    #[doc(hidden)]
+    pub fn holds(&self, addr: &AddrHash) -> bool {
         (0..self.hash_count).all(|i| self.get_bit(self.bit_index(addr.0, addr.1, i)))
     }
 

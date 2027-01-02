@@ -21,7 +21,7 @@ Debian package installs all four to `/usr/bin` from `target/release`
 - `fipsctl.rs`: the command-line control client. Sends one request per
   invocation to the daemon's control socket (`../control/`) and prints
   the reply: `show`, `acl`, `connect`,
-  `disconnect`, `path`, `probe`, `stats` and, in a `profiling` build,
+  `disconnect`, `path`, `bloom`, `probe`, `stats` and, in a `profiling` build,
   `profile`. `keygen` and `address` work offline from key files and
   never contact the daemon. Peers are named by npub or by a host name
   from `/etc/fips/hosts`. For `show status` it also asks the IPv6

@@ -77,7 +77,9 @@ can connect. See the security note in
 ## Request Format
 
 One JSON object per line, terminated by `\n`. Maximum request size is
-4096 bytes; a longer request is refused with the error
+290816 bytes on the daemon's control socket, which leaves room for a
+`bloom_find` of 4,096 npubs, and 4096 bytes on the gateway's and on the IPv6
+adapter's status socket. A longer request is refused with the error
 `read error: request too large`.
 
 A request must be a JSON object naming `command` once and `params` at most
@@ -128,7 +130,7 @@ write timeout is dropped and the connection closed with no response.
 | ------- | ----- |
 | `empty request` | Connection closed before a newline was received. |
 | `invalid request: <serde error>` | Malformed JSON or missing `command`. |
-| `read error: request too large` | Request exceeded 4096 bytes. |
+| `read error: request too large` | Request exceeded the socket's size limit (see [Request Format](#request-format)). |
 | `read timeout` / `read error: ...` | Slow client or transport failure. |
 | `unknown command: <name>` | Command not registered with this daemon. |
 | `missing params for <name>` | Command requires `params` but none were provided. |
@@ -178,8 +180,8 @@ fixtures.
 
 ### Field reference
 
-The values below are what the read-only queries and the path commands
-report, and how to read them.
+The values below are what the read-only queries, `bloom_find` and the path
+commands report, and how to read them.
 
 #### Node state
 
@@ -390,6 +392,81 @@ refused announce leaves the peer's stored filter and sequence as they were.
 | `debounce_suppressed` | Send attempts the per-peer debounce turned away; a pending update goes on a later tick. |
 | `send_failed` | Sends the link refused; each is retried on a later tick. |
 
+#### Filter membership
+
+`bloom_find` tests a list of node addresses against every filter the node
+holds of its peers and the one it last sent to each. It changes nothing. A
+request and its answer, wrapped and shortened here:
+
+```json
+{"command": "bloom_find", "params": {"addresses": [
+  "00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100"]}}
+```
+
+```json
+{
+  "own_node_addr": "5f0c...",
+  "addresses": ["00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100"],
+  "peer_filters": [
+    {
+      "peer": "9a41...", "display_name": "hydra",
+      "tree_role": "child", "returns": "doubted", "merged": "kept",
+      "received": {"set_bits": 1210, "num_bits": 8192, "hash_count": 5, "holds": [0, 1]},
+      "kept": {"set_bits": 45, "num_bits": 8192, "hash_count": 5, "holds": [1]},
+      "sent": {"set_bits": 1175, "num_bits": 8192, "hash_count": 5, "holds": [0]}
+    }
+  ]
+}
+```
+
+`addresses` repeats what was asked as hex node addresses, in the request's
+order. Every `holds` lists positions in it, from 0. `peer_filters` has one row
+for each peer, in the order of their addresses. Every key is always present;
+`null` stands for a filter the node does not have.
+
+| Key | Meaning |
+| --- | ------- |
+| `peer`, `display_name`, `tree_role`, `returns` | As in `show_bloom`. |
+| `received` | The latest filter accepted from the peer, as it came. This is the one lookups are matched against, whatever is merged. |
+| `kept` | For a child whose latest filter gives this node's own back (`returns` is not `null`): its last filter that did not, whether or not it is merged. `null` also when the child had sent none before, when the node has dropped it as too old, or when the node found the latest filter to be a return only some time after it came, as for a child that left and came back. So `null` does not show that the child never sent an honest filter. |
+| `sent` | The last filter this node sent the peer. What a node sends differs for each peer, since it leaves out what it merges of that peer, so these are this node's own outgoing filters, one for each peer. The node also remembers up to three earlier ones for each, which are not reported. The peer may not hold it: it can still be on its way, or the peer may have refused it. |
+| `merged` | What of the peer goes into the filters this node sends to others now: `received`, `kept`, `address` (the peer's own address alone, in a pause or at the limit), or `null` for nothing, as for a peer outside the tree. See [how children that return a filter are treated](../design/fips-bloom-filters.md#child-echo-guard). |
+| `set_bits`, `num_bits`, `hash_count` | The filter's set bits, its size in bits, and its number of hash functions. |
+
+An address missing from `holds` was never put into that filter. One that is
+listed **can be a false positive**: the filter then claims it only because
+other addresses set the same bits. The chance of that for one address is
+about
+
+```text
+(set_bits / num_bits) ^ hash_count
+```
+
+so of `n` addresses that are not in the filter, about `n` times that many are
+listed all the same. At 1,210 of 8,192 bits it is 0.00007, or about one
+address in 14,000; at 4,096 bits, half of them, it is 0.03, or about 128 of
+4,096 addresses. To tell whether a count means anything, compare it with that
+number, or ask about as many random addresses in the same request and compare
+with how many of those are listed. Filters merged from one another share their
+false positives, so an address listed for several of them is no surer than one
+listed for the first.
+
+The main loop handles no packets while it works on the answer. Give hex node
+addresses in a long list, as `fipsctl` does whatever it is given: decoding an
+npub takes several times as long as testing it in every filter of a dozen
+peers, and for 4,096 npubs it takes some tens of milliseconds on a desktop
+processor, more on a small one.
+The time also grows with the number of peers and with how full the filters
+are: at a hundred peers, 4,096 addresses take some tens of milliseconds even in
+hex. Ask a busy node with many peers in several smaller lists.
+
+| Message | Cause |
+| ------- | ----- |
+| `missing params for bloom_find` | No `params`. |
+| `missing 'addresses' parameter` | No `addresses`, or one that is not a list. |
+| `too many addresses: <n>, at most 4096 in one request` | Split the list over several requests. |
+| `addresses[<i>]: <reason>` | The entry at position `i`, from 0, is not a string, is an npub that does not decode, or is neither an npub nor 32 hex digits. Nothing is answered for the others. |
+
 #### Times and ages
 
 A key that names a moment, such as `authenticated_at_ms`, `last_seen_ms`,
@@ -440,6 +517,7 @@ not reproduced here to avoid duplicating the source.
 | ------- | --------------- | --------- |
 | `connect` | `npub` (bech32), `address` (transport endpoint), `transport` (`udp`, `tcp`, `tor`, `nym`, `ethernet`, or `udp/<instance>`) | Asks the node to dial the peer over the named transport. A bare type is dialled on a running transport of that type; `udp/<instance>` only on the UDP instance configured under that name, running with a socket of the address's family (a dual-stack `[::]` socket also takes an IPv4 address), and with a numeric `ip:port` address. Only `udp` takes an instance. When the type is not `udp`, or the named instance cannot carry the address, the address is not dialled and no other instance is used in its place: the command fails, or succeeds without dialling, with `detail` `peer live, not dialled` for a peer whose link is live and with `refreshed` `false` and no `detail`, as a new dial reports, while a dial to the peer is already in flight. The rule and the error text are in [`fipsctl connect`](cli-fipsctl.md#connect-peer-address-transport). Returns the API result on success or an error string on failure. |
 | `disconnect` | `npub` (bech32) | Asks the node to drop the link to the named peer. |
+| `bloom_find` | `addresses` (list of node addresses, each an npub or 32 hex digits, at most 4,096) | Which of the Bloom filters this node holds contain each address: a read, served here because the published state carries the filters' sizes and counts and not the filters. `data`: `own_node_addr`, `addresses[]` and `peer_filters[]`; see [Filter membership](#filter-membership). |
 | `path_show` | `npub` (bech32) | A peer's paths at this instant: a read, served here because it needs the path machines. `data`: `peer`, `enabled`, `capable`, `link_cost`, `link_cost_held`, `pin` (`null`, or `transport_id`, `transport`, `addr` and `in_force`), and `paths[]`, each a `show_peers` path with `path_id`, `acked`, `heard_ms_ago`, `unanswered`, `mtu`, `rx_frames`, `rx_bytes` and `auth_failures`. |
 | `path_pin` | `npub` (bech32), `transport` (instance name or numeric id); optional `address` | Pins the link to the transport, or with `address` to one path on it. `data`: `pinned`, the pin as the node holds it after the request, read the same way as `path_show`'s `pin`: `transport_id`, `transport` (the instance name, `null` for an unnamed instance), `addr` (`null` for a pin of the whole transport) and `in_force` (`true` while a Live, acknowledged path the pin names is held; `false` while the pin is kept but suspended). `pinned` is `null` only for a link that has no path machine yet, or one whose last path the node has just given up and is about to close. A pin that is not in force is still a success. Refused with multipath disabled. How long a pin lasts is in [`fipsctl path`](cli-fipsctl.md#path-what). |
 | `path_unpin` | `npub` (bech32) | Clears the pin. `data`: `pinned`, `null`. Refused with multipath disabled. |
@@ -546,7 +624,7 @@ both commands return `gateway not yet initialized`.
 The IPv6 adapter, which runs the TUN and the `.fips` DNS responder,
 answers for its own status on a socket of its own beside the daemon's
 control socket. It speaks the same protocol as the control socket: one
-request line, one response line, the same 4096-byte request limit,
+request line, one response line, a 4096-byte request limit,
 5-second timeouts and error messages.
 
 ### Where it is

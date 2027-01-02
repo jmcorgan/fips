@@ -189,7 +189,10 @@ it holds the node to. In outline:
   `tree_gate.rs`, `tree_send_failure.rs`, `tree_mtu.rs` (TreeAnnounce
   sends the link refuses as too large), `tree_distance_json.rs`
   (`show_tree`'s distances readable by an `i64` JSON reader), `bloom.rs`,
-  `bloom_echo.rs` (the child echo guard at one node), `bloom_moved.rs`
+  `bloom_echo.rs` (the child echo guard at one node), `bloom_find.rs` (what
+  the `bloom_find` command says each filter of a parent, an honest child and
+  a child that returns the node's filter contains, and which of them it says
+  is merged; built on the node of `bloom_echo.rs`), `bloom_moved.rs`
   (whole meshes ticked for 40 simulated seconds after a link is lost and a
   region moves under another child, once or back and forth, or after two are
   and two regions trade places: every node can be looked up again within 25 s,

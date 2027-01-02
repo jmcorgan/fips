@@ -18,17 +18,17 @@ use crate::testutil::capture_logs_scoped;
 
 /// A converged mesh and, at node `u`, its child `c` and another tree peer `p`:
 /// in a four-node chain its parent, at a root another child.
-struct Chain {
+pub(super) struct Chain {
     nodes: Vec<TestNode>,
     u: usize,
-    p: NodeAddr,
-    c: NodeAddr,
+    pub(super) p: NodeAddr,
+    pub(super) c: NodeAddr,
 }
 
 impl Chain {
     /// Build the chain, find the node with both a parent and a child, and
     /// give C a small honest stored filter, its own address.
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let nodes = run_tree_test(4, &[(0, 1), (1, 2), (2, 3)], false).await;
         let (u, p, c) = nodes
             .iter()
@@ -62,6 +62,17 @@ impl Chain {
         Self::with_own_filter(chain).await
     }
 
+    /// U below the root P, with the child C and a second one, which is returned.
+    pub(super) async fn with_sibling() -> (Self, NodeAddr) {
+        let nodes = mesh(4, &[(0, 1), (1, 2), (1, 3)], &[]).await;
+        let [p, c, sibling] = [0, 2, 3].map(|i| *nodes[i].node.node_addr());
+        let role = |addr| nodes[1].node.tree_role(addr);
+        assert_eq!(role(&p), TreeRole::Parent, "setup");
+        assert_eq!([role(&c), role(&sibling)], [TreeRole::Child; 2], "setup");
+        let chain = Chain { nodes, u: 1, p, c };
+        (Self::with_own_filter(chain).await, sibling)
+    }
+
     /// Give C a small honest stored filter, its own address.
     async fn with_own_filter(mut self) -> Self {
         let c = self.c;
@@ -72,12 +83,12 @@ impl Chain {
     }
 
     /// The node under test.
-    fn node(&mut self) -> &mut Node {
+    pub(super) fn node(&mut self) -> &mut Node {
         &mut self.nodes[self.u].node
     }
 
     /// Deliver an announce of `filter` from `from` with its next sequence.
-    async fn announce(&mut self, from: NodeAddr, filter: &BloomFilter) {
+    pub(super) async fn announce(&mut self, from: NodeAddr, filter: &BloomFilter) {
         let node = self.node();
         let seq = node.get_peer(&from).expect("a peer").filter_sequence() + 1;
         let payload = FilterAnnounce::new(filter.clone(), seq).encode().unwrap();
@@ -93,17 +104,17 @@ impl Chain {
     }
 
     /// The filter U holds for `peer`.
-    fn stored(&mut self, peer: &NodeAddr) -> Option<BloomFilter> {
+    pub(super) fn stored(&mut self, peer: &NodeAddr) -> Option<BloomFilter> {
         self.node().get_peer(peer)?.inbound_filter().cloned()
     }
 
     /// What U merges for `peer` into the filters it sends.
-    fn merged(&mut self, peer: &NodeAddr) -> Option<BloomFilter> {
+    pub(super) fn merged(&mut self, peer: &NodeAddr) -> Option<BloomFilter> {
         self.node().peer_inbound_filters().remove(peer)
     }
 
     /// Let `secs` seconds pass, U ticking once in each.
-    async fn seconds(&mut self, secs: u64) {
+    pub(super) async fn seconds(&mut self, secs: u64) {
         for _ in 0..secs {
             crate::time::advance(std::time::Duration::from_secs(1));
             self.node().check_bloom_state().await;
@@ -143,7 +154,7 @@ impl Chain {
     }
 
     /// What U concluded about its child C.
-    fn standing(&mut self) -> Option<Standing> {
+    pub(super) fn standing(&mut self) -> Option<Standing> {
         let c = self.c;
         self.node().bloom_state.child_standing(&c)
     }
@@ -164,7 +175,7 @@ impl Chain {
     }
 
     /// Send U's current filter to `to`, so it is U's last-sent filter there.
-    async fn send(&mut self, to: NodeAddr) -> BloomFilter {
+    pub(super) async fn send(&mut self, to: NodeAddr) -> BloomFilter {
         let filter = self.outgoing(to);
         let node = self.node();
         // The debounce is a brake, not what is under test.
@@ -179,7 +190,11 @@ impl Chain {
 
     /// Give P's side `count` synthetic entries tagged `tag`, then send U's
     /// filter to C. Returns the entries and the filter sent.
-    async fn parent_side(&mut self, tag: u8, count: u16) -> (Vec<NodeAddr>, BloomFilter) {
+    pub(super) async fn parent_side(
+        &mut self,
+        tag: u8,
+        count: u16,
+    ) -> (Vec<NodeAddr>, BloomFilter) {
         let (p, c) = (self.p, self.c);
         // Claiming C, P would be a witness that C is elsewhere.
         let (addrs, filter) = filter_beside(&[p], addrs(tag, count), &[c]);
@@ -222,13 +237,13 @@ impl Chain {
         (at(&self.p), at(&self.c))
     }
 
-    async fn cleanup(mut self) {
+    pub(super) async fn cleanup(mut self) {
         cleanup_nodes(&mut self.nodes).await;
     }
 }
 
 /// `count` distinct addresses whose bytes are all `tag` but the index.
-fn addrs(tag: u8, count: u16) -> Vec<NodeAddr> {
+pub(super) fn addrs(tag: u8, count: u16) -> Vec<NodeAddr> {
     (0..count)
         .map(|i| {
             let mut bytes = [tag; 16];
@@ -239,7 +254,7 @@ fn addrs(tag: u8, count: u16) -> Vec<NodeAddr> {
 }
 
 /// A filter holding `addrs`.
-fn filter_of(addrs: &[NodeAddr]) -> BloomFilter {
+pub(super) fn filter_of(addrs: &[NodeAddr]) -> BloomFilter {
     let mut f = BloomFilter::new();
     for a in addrs {
         f.insert(a);
@@ -634,7 +649,7 @@ async fn a_child_announcing_half_of_an_earlier_larger_filter_we_sent_it_is_merge
 /// C, a child of the root U, had 200 nodes below it, and then returns what U
 /// sent it with 200 entries of nodes that are gone. Returns what it announced
 /// before and last.
-async fn return_at_the_root(max_fpr: f64) -> (Chain, BloomFilter, BloomFilter) {
+pub(super) async fn return_at_the_root(max_fpr: f64) -> (Chain, BloomFilter, BloomFilter) {
     let mut chain = Chain::at_root(max_fpr).await;
     let (p, c) = (chain.p, chain.c);
     let us = *chain.node().node_addr();
@@ -752,7 +767,7 @@ async fn a_looped_child_that_leaves_or_restarts_ends_the_finding_in_the_log() {
 
 /// C returns U's filter while P's claims C and nothing of U's, so that U takes
 /// C for elsewhere. Returns what C announced.
-async fn elsewhere() -> (Chain, BloomFilter) {
+pub(super) async fn elsewhere() -> (Chain, BloomFilter) {
     let mut chain = Chain::new().await;
     let echo = chain.claimed_return().await;
     assert_eq!(chain.standing(), Some(Standing::Elsewhere));

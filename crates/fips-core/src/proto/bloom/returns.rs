@@ -505,6 +505,16 @@ impl BloomState {
         self.returns.view(child, false)
     }
 
+    /// The last filter of `child` that was no return, while its latest one is
+    /// one. It is merged only as long as [`child_view`](Self::child_view) says
+    /// so, and kept after that to tell where the child is. `None` too when the
+    /// child had sent none before, when the latest was found to be a return only
+    /// some time after it came, as after the child left and came back, and when
+    /// the kept one is too old to tell where the child is.
+    pub fn kept_filter(&self, child: &NodeAddr) -> Option<&BloomFilter> {
+        self.returns.records.get(child)?.kept.as_ref()
+    }
+
     /// The standing of `child`; `None` while its latest filter is no return.
     pub fn child_standing(&self, child: &NodeAddr) -> Option<Standing> {
         self.returns.state(child)

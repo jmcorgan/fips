@@ -510,6 +510,20 @@ fn entries(tag: u8, from: u16, count: u16) -> BloomFilter {
     f
 }
 
+/// The filter claims some of these addresses by chance, so a test of one hash
+/// too few or too many, or of another bit, tells them apart.
+#[test]
+fn an_address_hashed_beforehand_is_held_exactly_when_the_filter_contains_it() {
+    let filter = entries(0xA1, 0, 1500);
+    let asked: Vec<NodeAddr> = (0..8000).map(counted).collect();
+    let by_chance = asked.iter().filter(|a| filter.contains(a)).count();
+    assert!((100..2000).contains(&by_chance), "setup: {by_chance}");
+    for addr in &asked {
+        let hash = BloomFilter::addr_hash(addr);
+        assert_eq!(filter.holds(&hash), filter.contains(addr), "{addr:?}");
+    }
+}
+
 #[test]
 fn a_filter_returning_what_was_sent_plus_one_entry_echoes_it() {
     let sent = entries(0xA1, 0, 1000);
