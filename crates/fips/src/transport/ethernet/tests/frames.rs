@@ -1,9 +1,6 @@
-//! The per-frame receive rules and the destination check, without a socket.
-//!
-//! A MAC whose first octet has its low bit set is a group address (multicast
-//! or broadcast). It is never a valid unicast sender, so a frame claiming one
-//! as its source is dropped before dispatch, and nothing but the beacon itself
-//! is sent to one.
+//! What the transport does with a received frame, without a socket: what it gives
+//! the node, whom it keeps as a neighbour, what it counts and what it logs. What
+//! a frame is taken for is tested in `fips-core`, where that is decided.
 
 use super::*;
 use secp256k1::{Secp256k1, SecretKey};
@@ -14,168 +11,146 @@ const UNICAST: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 /// An IPv4 multicast group address.
 const MULTICAST: [u8; 6] = [0x01, 0x00, 0x5e, 0x00, 0x00, 0x01];
 
-/// The broadcast address.
-const BROADCAST: [u8; 6] = [0xff; 6];
-
 fn pubkey() -> XOnlyPublicKey {
     let secp = Secp256k1::new();
     let sk = SecretKey::from_slice(&[0x42; 32]).unwrap();
     sk.public_key(&secp).x_only_public_key().0
 }
 
-/// A data frame carrying `payload`: type, little-endian length, payload.
-fn data_frame(payload: &[u8]) -> Vec<u8> {
-    let mut frame = vec![FRAME_TYPE_DATA];
-    frame.extend_from_slice(&(payload.len() as u16).to_le_bytes());
-    frame.extend_from_slice(payload);
-    frame
+/// A neighbour's beacon.
+fn beacon() -> Vec<u8> {
+    Beacon::new(pubkey()).bytes().to_vec()
 }
 
-/// What one frame came to: what it delivered, the discovery buffer's contents
-/// afterwards and the counters.
-type Heard = (Option<ReceivedPacket>, Vec<DiscoveredPeer>, EthernetStats);
+/// What a transport that has heard nobody has under its lock.
+pub(super) fn shared() -> Arc<Mutex<Shared>> {
+    Arc::new(Mutex::new(Shared {
+        presence: Machine::new(AbsencePolicy::Required, TimerInstant::now()),
+        neighbours: Neighbours::default(),
+    }))
+}
+
+/// What one frame came to: what it delivered, who is kept as a neighbour
+/// afterwards, and the counters.
+type Came = (Option<ReceivedPacket>, Vec<[u8; 6]>, EthernetStats);
 
 /// Run one frame through the dispatch with listening on.
-fn dispatch(frame: &[u8], src: [u8; 6]) -> Heard {
+fn dispatch(frame: &[u8], src: [u8; 6]) -> Came {
     dispatch_listening(frame, src, true)
 }
 
 /// Run one frame through the dispatch.
-fn dispatch_listening(frame: &[u8], src: [u8; 6], listen: bool) -> Heard {
-    let neighbors = NeighborBuffer::new(TransportId::new(1));
-    let stats = EthernetStats::new();
-    let packet = dispatch_frame(frame, src, listen, &neighbors, &stats, TransportId::new(1));
-    (packet, neighbors.take(), stats)
+fn dispatch_listening(frame: &[u8], src: [u8; 6], listen: bool) -> Came {
+    let (shared, stats, id) = (shared(), EthernetStats::new(), TransportId::new(1));
+    let packet = dispatch_frame(frame, src, listen, &shared, &stats, id);
+    let heard = locked(&shared).take_neighbours(id);
+    (
+        packet,
+        heard.into_iter().map(|(mac, _)| mac).collect(),
+        stats,
+    )
 }
 
 #[test]
-fn a_beacon_from_a_group_source_is_not_buffered() {
-    for src in [MULTICAST, BROADCAST] {
-        let (packet, buffered, stats) = dispatch(&build_beacon(&pubkey()), src);
-        assert!(packet.is_none());
+fn a_frame_from_a_group_source_is_counted_as_one_and_neither_delivered_nor_kept() {
+    for frame in [beacon(), data_frame(b"payload")] {
+        let (packet, kept, stats) = dispatch(&frame, MULTICAST);
+        assert!(packet.is_none(), "delivered: {packet:?}");
+        assert!(kept.is_empty(), "kept for dialing: {kept:?}");
         assert_eq!(stats.snapshot().group_drops, 1, "the drop is counted");
-        assert!(
-            buffered.is_empty(),
-            "a beacon from {} was buffered for dialing",
-            format_mac(&src)
-        );
     }
 }
 
 #[test]
-fn a_data_frame_from_a_group_source_is_not_delivered() {
-    for src in [MULTICAST, BROADCAST] {
-        let (packet, _buffered, stats) = dispatch(&data_frame(b"payload"), src);
-        assert_eq!(stats.snapshot().group_drops, 1, "the drop is counted");
-        assert!(
-            packet.is_none(),
-            "a data frame from {} was delivered",
-            format_mac(&src)
-        );
-    }
-}
-
-#[test]
-fn a_group_destination_is_refused() {
-    for dst in [MULTICAST, BROADCAST] {
-        let result = parse_mac_addr(&TransportAddr::from_bytes(&dst));
-        assert!(
-            matches!(result, Err(TransportError::InvalidAddress(_))),
-            "a send to {} was not refused: {result:?}",
-            format_mac(&dst)
-        );
-    }
-}
-
-#[test]
-fn a_beacon_from_a_unicast_source_is_buffered() {
-    let (packet, buffered, stats) = dispatch(&build_beacon(&pubkey()), UNICAST);
+fn the_sender_of_a_beacon_is_kept_as_a_neighbour() {
+    let (packet, kept, stats) = dispatch(&beacon(), UNICAST);
     assert!(packet.is_none());
-    assert_eq!(buffered.len(), 1, "the beacon was not buffered");
-    assert_eq!(buffered[0].addr, TransportAddr::from_mac(UNICAST));
+    assert_eq!(kept, [UNICAST]);
     assert_eq!(stats.snapshot().beacons_recv, 1);
     assert_eq!(stats.snapshot().group_drops, 0);
 }
 
 #[test]
 fn a_data_frame_from_a_unicast_source_is_delivered() {
-    let (packet, _buffered, _stats) = dispatch(&data_frame(b"payload"), UNICAST);
+    let (packet, kept, _stats) = dispatch(&data_frame(b"payload"), UNICAST);
     let packet = packet.expect("the data frame was not delivered");
     assert_eq!(packet.remote_addr, TransportAddr::from_mac(UNICAST));
     assert_eq!(packet.data, b"payload");
-}
-
-#[test]
-fn a_unicast_destination_is_accepted() {
-    let mac = parse_mac_addr(&TransportAddr::from_bytes(&UNICAST)).unwrap();
-    assert_eq!(mac, UNICAST);
-}
-
-/// The one place a test states the header's length as a number; the rest
-/// reckon with `HEADER_LEN`.
-#[test]
-fn the_header_before_a_payload_is_3_bytes() {
-    assert_eq!(HEADER_LEN, 3);
-    assert_eq!(data_frame(b"payload").len(), b"payload".len() + 3);
-}
-
-#[test]
-fn a_beacon_is_counted_but_not_buffered_with_listen_off() {
-    let beacon = build_beacon(&pubkey());
-    let (_, buffered, stats) = dispatch_listening(&beacon, UNICAST, true);
-    assert_eq!(buffered.len(), 1, "precondition: the beacon is a good one");
-    assert_eq!(stats.snapshot().beacons_recv, 1);
-
-    let (packet, buffered, stats) = dispatch_listening(&beacon, UNICAST, false);
-    assert!(packet.is_none());
-    assert!(
-        buffered.is_empty(),
-        "a transport that does not listen kept a neighbour"
-    );
-    assert_eq!(stats.snapshot().beacons_recv, 1);
-    assert_eq!(stats.snapshot().beacons_dropped, 0);
+    assert!(kept.is_empty(), "a data frame is no beacon");
 }
 
 /// `beacons_recv` counts what came in under the beacon type, so a neighbour
 /// that speaks another version shows there and nowhere else.
 #[test]
-fn a_beacon_of_another_version_or_with_a_key_that_is_no_point_is_counted_but_not_buffered() {
-    let good = build_beacon(&pubkey());
-    let mut version = good;
-    version[1] = 0xff;
-    let mut key = good;
-    key[2..].fill(0xff);
-    for (what, beacon) in [
-        ("another version", &version[..]),
-        ("a key that is no point", &key[..]),
-        ("its last byte missing", &good[..good.len() - 1]),
+fn a_beacon_is_counted_but_its_sender_not_kept_with_listen_off_or_when_it_cannot_be_read() {
+    let beacon = beacon();
+    let cut = &beacon[..beacon.len() - 1];
+    for (what, frame, listen) in [
+        ("listen off", &beacon[..], false),
+        ("cut short", cut, true),
+        ("cut short, listen off", cut, false),
     ] {
-        let (packet, buffered, stats) = dispatch(beacon, UNICAST);
+        let (packet, kept, stats) = dispatch_listening(frame, UNICAST, listen);
         assert!(packet.is_none(), "{what}");
-        assert!(buffered.is_empty(), "{what}: buffered for dialing");
+        assert!(kept.is_empty(), "{what}: kept for dialing");
         let counts = stats.snapshot();
         assert_eq!(counts.beacons_recv, 1, "{what}");
         assert_eq!(counts.beacons_dropped, 0, "{what}");
     }
 }
 
-/// Every beacon is counted as received, and the one the full buffer refuses as
+/// Have `eth` hear a beacon from neighbour number `n`.
+fn hear_from(eth: &EthernetTransport, n: u16) {
+    let [high, low] = n.to_be_bytes();
+    let src = [0x02, 0, 0, 0, high, low];
+    let id = eth.transport_id;
+    let packet = dispatch_frame(&beacon(), src, true, &eth.shared, &eth.stats, id);
+    assert!(packet.is_none());
+}
+
+/// A transport that was never started.
+fn transport() -> EthernetTransport {
+    let (tx, _rx) = crate::transport::packet_channel(1);
+    EthernetTransport::new(TransportId::new(1), None, EthernetConfig::default(), tx)
+}
+
+/// Every beacon is counted as received, and the one there is no room for as
 /// dropped too.
 #[test]
-fn of_1025_neighbours_heard_1024_are_buffered_and_one_is_counted_as_dropped() {
-    let neighbors = NeighborBuffer::new(TransportId::new(1));
-    let stats = EthernetStats::new();
-    let beacon = build_beacon(&pubkey());
-    for n in 0..1025u16 {
-        let [high, low] = n.to_be_bytes();
-        let src = [0x02, 0, 0, 0, high, low];
-        let packet = dispatch_frame(&beacon, src, true, &neighbors, &stats, TransportId::new(1));
-        assert!(packet.is_none());
-    }
-    let counts = stats.snapshot();
+fn of_1025_neighbours_heard_1024_are_kept_and_one_is_counted_as_dropped() {
+    let eth = transport();
+    (0..1025).for_each(|n| hear_from(&eth, n));
+    let counts = eth.stats().snapshot();
     assert_eq!(counts.beacons_recv, 1025);
     assert_eq!(counts.beacons_dropped, 1);
-    assert_eq!(neighbors.take().len(), 1024);
+    assert_eq!(eth.discover().unwrap().len(), 1024);
+}
+
+#[test]
+fn a_discovered_peer_is_the_senders_mac_and_its_key_and_is_reported_once_last_heard_last() {
+    let eth = transport();
+    // "2|\u{46c}Zd": six bytes that decode as UTF-8, seen on a veth MAC. It is
+    // shown as a MAC all the same.
+    let text = [0x32, 0x7c, 0xd1, 0xac, 0x5a, 0x64];
+    assert!(core::str::from_utf8(&text).is_ok());
+    for src in [text, UNICAST, text] {
+        dispatch_frame(
+            &beacon(),
+            src,
+            true,
+            &eth.shared,
+            &eth.stats,
+            eth.transport_id,
+        );
+    }
+    let peers = eth.discover().unwrap();
+    let addrs: Vec<String> = peers.iter().map(|p| p.addr.to_string()).collect();
+    assert_eq!(addrs, ["02:11:22:33:44:55", "32:7c:d1:ac:5a:64"]);
+    for peer in &peers {
+        assert_eq!(peer.transport_id, TransportId::new(1));
+        assert_eq!(peer.pubkey_hint, Beacon::new(pubkey()).hint());
+    }
+    assert!(eth.discover().unwrap().is_empty(), "reported twice");
 }
 
 /// What a frame is, its bytes, its source, and what it adds to `frames_recv`,
@@ -224,7 +199,7 @@ fn logged(f: impl FnOnce()) -> Vec<String> {
 #[test]
 fn what_a_frame_is_taken_for_is_logged_at_trace_in_these_words() {
     let data = data_frame(b"payload");
-    let beacon = build_beacon(&pubkey());
+    let beacon = beacon();
     let cases: [(&str, &[u8], [u8; 6], &str); 6] = [
         (
             "data",
@@ -283,28 +258,21 @@ fn what_a_frame_is_taken_for_is_logged_at_trace_in_these_words() {
 /// logged of them.
 #[test]
 fn a_look_for_neighbours_tells_of_refused_beacons_at_the_first_and_the_tenth_only() {
-    let neighbors = NeighborBuffer::new(TransportId::new(1));
-    let stats = EthernetStats::new();
-    let beacon = build_beacon(&pubkey());
-    let hear = |n: u16| {
-        let [high, low] = n.to_be_bytes();
-        let src = [0x02, 0, 0, 0, high, low];
-        dispatch_frame(&beacon, src, true, &neighbors, &stats, TransportId::new(1));
-    };
+    let eth = transport();
     for refused in 0..=12 {
-        (0..1024).for_each(hear);
+        (0..1024).for_each(|n| hear_from(&eth, n));
         if refused > 0 {
-            hear(1024);
+            hear_from(&eth, 1024);
         }
         let want: &[String] = match refused {
             1 | 10 => &[format!(
-                "fips::transport::ethernet::neighbor WARN message=discovery buffer full, \
+                "fips::transport::ethernet WARN message=discovery buffer full, \
                  beacons from unseen neighbors refused transport_id=transport:1 \
                  dropped={refused} cap=1024"
             )],
             _ => &[],
         };
-        let lines = logged(|| drop(neighbors.take()));
+        let lines = logged(|| drop(eth.discover()));
         assert_eq!(lines, want, "after {refused} refusals");
     }
 }

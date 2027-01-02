@@ -126,6 +126,25 @@ interface is in `local_mac`.
 **Recorded in** the CHANGELOG's Unreleased section: the Library surface
 entry on `EthernetTransport::presence_state`.
 
+## `fips::transport::ethernet::neighbor` is gone
+
+**What changed.** The module held the transport's own buffer of neighbours heard
+(`NeighborBuffer`), the functions that wrote and read a beacon (`build_beacon`,
+`parse_beacon`) and the constants of its format. The library never handed one of
+these buffers to a program.
+
+**What to do.** Ask a transport whom it has heard with `discover`, on the
+transport or on its `TransportHandle`. Each `DiscoveredPeer` has the sender's
+address and the key its beacon claims. A program that writes or reads beacons
+itself has to bring its own code: the frame is `0x01`, the version `0x01` and the
+sender's 32-byte x-only public key.
+
+If you filter the log by target, the line "discovery buffer full, beacons from
+unseen neighbors refused" is now under `fips::transport::ethernet`.
+
+**Recorded in** the CHANGELOG's Unreleased section: the Library surface
+entry on `fips::transport::ethernet::neighbor`.
+
 ## `fips::nostr::classify_datagram` is gone
 
 **What changed.** The library no longer exports this function, which told a

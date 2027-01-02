@@ -7,7 +7,7 @@ it tests, declared from that file as
 source file's private items. `mod.rs` is the exception: it is the `tests`
 module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 
-- `mod.rs` tests `../mod.rs`: the MAC address and data frame helpers; that a
+- `mod.rs` tests `../mod.rs`: the MAC address helpers; that a
   missing interface starts the transport absent and a bind fault fails the
   start; what a send, a second start, a stop and a drop do while the interface
   is away; the presence edges published, kept while the channel is full and
@@ -66,11 +66,6 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 - `stats.rs` tests `../stats.rs` as its `tests` module: kernel drop readings
   add up to a running total, and the total appears under `kernel_drops` in
   the stats JSON that `show_transports` serves and the chaos harness reads.
-- `neighbor.rs` tests `../neighbor.rs` as its `tests` module: a beacon reads
-  back as the key it was built from, and a short one or one of another type or
-  version does not; the buffer holds one entry for each MAC, drains the oldest
-  sighting first, refuses and counts a new MAC once 1024 are held, and always
-  refreshes one it holds.
 - `send_frame.rs` tests `../io.rs` as its `tests` module: `send_frame`, which
   only the macOS reader thread calls, delivers into a channel with room and
   stops for a receiver that is gone or a shutdown request while the channel is
@@ -91,26 +86,23 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
   behind. It counts them in a child process that runs this one test by its full
   name, so a rename has to change the name there too. It needs `CAP_NET_RAW`,
   with the same rule as `io_linux.rs`.
-- `frames.rs` tests `../mod.rs` as module `frame_tests`: the per-frame
-  receive rules in `dispatch_frame` and the destination check in
-  `parse_mac_addr`, with no socket. A beacon or data frame from a group
-  (multicast or broadcast) source address is dropped and counted in
-  `group_drops`, and a send to a group destination is refused; the same
-  frames from a unicast source are buffered or delivered. Every beacon counts
-  in `beacons_recv`, but one of another version, one with a bad key and any
-  with `listen` off is not buffered, and of 1025 senders the last is refused
+- `frames.rs` tests `../mod.rs` as module `frame_tests`: what `dispatch_frame`
+  does with a received frame, with no socket. A frame from a group (multicast or
+  broadcast) source address is dropped and counted in `group_drops`; the payload
+  of a data frame is delivered, and the sender of a beacon kept. Every beacon counts
+  in `beacons_recv`, but the sender of one that cannot be read, and of any with
+  `listen` off, is not kept, and of 1025 senders the last is refused
   and counted in `beacons_dropped`. An empty frame counts as nothing; an
-  unknown type or a malformed data frame counts as received and no more. What a
-  frame is taken for is logged at trace in fixed words, and beacons refused for
-  want of room at `warn` once at the first and again at the tenth. One
-  test states the 3 bytes of the header; the other files reckon with
-  `HEADER_LEN`.
-- `mtu.rs` tests `../mod.rs` as module `mtu_tests`: the MTU of a binding is
-  the interface MTU less the frame header or a smaller configured one; an
-  interface MTU that leaves 256 bytes is the least accepted, and the refusal of
-  a smaller one names the interface, its MTU and that least one; a transport
-  that has never bound reports what a 1500-byte interface leaves. It needs no
-  socket.
+  unknown type or a malformed data frame counts as received and no more. A
+  discovered peer has the sender's MAC address and its key, and is reported once.
+  What a frame is taken for is logged at trace in fixed words, and beacons refused
+  for want of room at `warn` once at the first and again at the tenth. What a
+  frame is, and where one may be sent, is tested in `fips-core`, and so are the
+  bytes: frames are made with `data_frame` and `Beacon` here.
+- `mtu.rs` tests `../mod.rs` as module `mtu_tests`: the refusal of an interface
+  whose MTU is too small names the interface, its MTU and the least one; a
+  transport that has never bound reports what a 1500-byte interface leaves. It
+  needs no socket. The rule is tested in `fips-core`.
 - `send.rs` tests `../mod.rs` as module `send_tests`, on Linux: a send on an
   unbound transport is refused for the interface, then a frame over the MTU
   for its size, with both numbers, and only then a bad address, in words that say
@@ -154,8 +146,9 @@ module of `../mod.rs`, declared as `#[cfg(test)] mod tests;`.
 
 - No source file in `crates/fips/src/transport/ethernet/` has an inline test
   block; tests go here, in the file for their subject.
-- The receive loop's per-frame decision lives in `dispatch_frame`, apart
-  from the socket, so a new receive rule gets its test in `frames.rs`.
+- What a frame is taken for is decided in `fips-core`, so a new receive rule gets
+  its test there. What the transport then counts, logs and delivers is
+  `dispatch_frame`, apart from the socket, and is tested in `frames.rs`.
 - The network-namespace tests in `rebind.rs` need root. They are
   `#[ignore]`d, so the normal test run skips them, and
   `testing/root-tests.sh` runs them as one group, with their count; GitHub

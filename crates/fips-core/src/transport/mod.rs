@@ -10,7 +10,11 @@
 //! the types re-exported below, never a module here; a test holds that.
 
 #[doc(hidden)]
+pub mod ethernet;
+#[doc(hidden)]
 pub mod framing;
+#[doc(hidden)]
+pub mod mtu;
 #[doc(hidden)]
 pub mod presence;
 #[doc(hidden)]

@@ -6,6 +6,7 @@
 //! the loopback network. Linux only, for that reason, and it needs no privilege.
 //! The clock is Tokio's and paused, so it stands at the loop's own next wait.
 
+use super::frame_tests::shared;
 use super::*;
 use crate::testutil::{LogCapture, capture_logs_scoped};
 use secp256k1::{Secp256k1, SecretKey};
@@ -55,9 +56,9 @@ async fn the_receive_loop_waits_longer_after_each_error_and_ends_at_the_fifth_in
         socket,
         id,
         tx,
-        1500 - HEADER_LEN,
+        UNBOUND_MTU,
         true,
-        Arc::new(NeighborBuffer::new(id)),
+        shared(),
         stats.clone(),
     ));
     settle().await;
@@ -114,9 +115,9 @@ async fn a_frame_between_two_errors_ends_the_streak_so_the_receive_loop_goes_on(
         dead_socket(ours.try_clone().unwrap().into()),
         id,
         tx,
-        1500 - HEADER_LEN,
+        UNBOUND_MTU,
         true,
-        Arc::new(NeighborBuffer::new(id)),
+        shared(),
         stats.clone(),
     ));
     // The loop has to wait for its socket here, so this asks until it has read.
@@ -156,11 +157,12 @@ async fn the_beacon_sender_ends_at_the_third_failure_after_the_first_beacon_whic
 
     let key = SecretKey::from_slice(&[0x42; 32]).unwrap();
     let key = key.public_key(&Secp256k1::new()).x_only_public_key().0;
+    let beacon = Beacon::new(key);
     let (logs, _guard) = capture_logs_scoped();
     let stats = Arc::new(EthernetStats::new());
     let task = tokio::spawn(beacon_sender_loop(
         socket,
-        key,
+        beacon,
         10,
         stats.clone(),
         TransportId::new(1),
@@ -213,7 +215,7 @@ async fn each_beacon_that_goes_out_is_counted_and_all_but_the_first_are_traced()
     let stats = Arc::new(EthernetStats::new());
     let task = tokio::spawn(beacon_sender_loop(
         socket,
-        key,
+        Beacon::new(key),
         10,
         stats.clone(),
         TransportId::new(1),

@@ -1,6 +1,7 @@
 # crates/fips-core/src/transport/tests
 
-Unit tests for the files one level up. `presence/` and `stream/` have their own.
+Unit tests for the files one level up. `ethernet/`, `presence/` and `stream/` have
+their own. `mtu.rs` holds one constant and has none.
 
 - `framing.rs`: tests for `framing.rs` (`transport::framing::tests::...`):
   where a frame of each kind ends, read from prefixes written by hand; the

@@ -68,16 +68,12 @@ pub(crate) mod stream;
 #[path = "tests/conformance/mod.rs"]
 mod conformance;
 mod stats_common;
+pub(crate) use fips_core::transport::mtu::MTU_FLOOR;
 pub(crate) use stats_common::PoolCounters;
 
 // ============================================================================
 // Packet Channel Types
 // ============================================================================
-
-/// Least MTU in bytes a transport may run with, configured or taken from its
-/// interface (FRC-1301). A Bluetooth channel whose peer takes
-/// less is refused by the same bound.
-pub(crate) const MTU_FLOOR: u16 = 256;
 
 /// A packet received from a transport.
 #[derive(Clone, Debug)]

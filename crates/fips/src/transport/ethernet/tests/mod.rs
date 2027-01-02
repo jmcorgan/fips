@@ -1,5 +1,4 @@
-//! The Ethernet transport without a privileged bind: its MAC and data-frame
-//! helpers, how it starts, waits, stops and restarts while its interface is
+//! The Ethernet transport without a privileged bind: its MAC helpers, how it starts, waits, stops and restarts while its interface is
 //! absent, and what it publishes about that.
 //! The two tests that bind a real interface do so only where they may.
 
@@ -28,28 +27,6 @@ pub(super) fn take_for_bound(eth: &EthernetTransport) {
 fn stopped(shared: &Mutex<Shared>) -> bool {
     let effects = locked(shared).presence.wake(TimerInstant::now());
     effects.is_empty()
-}
-
-#[test]
-fn test_parse_mac_addr_valid() {
-    let addr = TransportAddr::from_bytes(&[0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
-    let mac = parse_mac_addr(&addr).unwrap();
-    assert_eq!(mac, [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
-}
-
-#[test]
-fn test_parse_mac_addr_wrong_length() {
-    let addr = TransportAddr::from_bytes(&[0xaa, 0xbb, 0xcc]);
-    assert!(parse_mac_addr(&addr).is_err());
-
-    let addr = TransportAddr::from_string("192.168.1.1:2121");
-    assert!(parse_mac_addr(&addr).is_err());
-}
-
-#[test]
-fn test_parse_mac_addr_all_zeros() {
-    let addr = TransportAddr::from_bytes(&[0, 0, 0, 0, 0, 0]);
-    assert!(parse_mac_addr(&addr).is_err());
 }
 
 #[test]
@@ -82,83 +59,6 @@ fn test_parse_mac_string_invalid() {
     assert!(parse_mac_string("not:a:mac:at:all:x").is_err());
     assert!(parse_mac_string("").is_err());
     assert!(parse_mac_string("aa-bb-cc-dd-ee-ff").is_err());
-}
-
-#[test]
-fn test_frame_type_data_prefix() {
-    // Verify data frames have type prefix + 2-byte LE length + payload
-    let data = vec![1, 2, 3, 4];
-    let mut frame = Vec::with_capacity(3 + data.len());
-    frame.push(FRAME_TYPE_DATA);
-    frame.extend_from_slice(&(data.len() as u16).to_le_bytes());
-    frame.extend_from_slice(&data);
-
-    assert_eq!(frame[0], 0x00); // frame type
-    assert_eq!(u16::from_le_bytes([frame[1], frame[2]]), 4); // length
-    assert_eq!(&frame[3..], &[1, 2, 3, 4]); // payload
-}
-
-/// Build a data frame as the sender does: type, LE length, payload.
-fn data_frame(payload: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(3 + payload.len());
-    frame.push(FRAME_TYPE_DATA);
-    frame.extend_from_slice(&(payload.len() as u16).to_le_bytes());
-    frame.extend_from_slice(payload);
-    frame
-}
-
-#[test]
-fn test_data_frame_padding_trimmed() {
-    // Simulate Ethernet minimum-frame padding: a 4-byte payload produces
-    // a 7-byte frame (type + len + payload), padded to 46 bytes by NIC.
-    // Drives the receive loop's own parse, not a copy of it.
-    let mut frame = data_frame(&[0xAA, 0xBB, 0xCC, 0xDD]);
-    frame.resize(46, 0x00);
-
-    assert_eq!(data_payload(&frame), Ok(&[0xAA, 0xBB, 0xCC, 0xDD][..]));
-}
-
-#[test]
-fn test_data_payload_unpadded_frame_returns_whole_payload() {
-    let payload: Vec<u8> = (0..200).map(|i| i as u8).collect();
-    let frame = data_frame(&payload);
-
-    assert_eq!(data_payload(&frame), Ok(&payload[..]));
-}
-
-#[test]
-fn test_data_payload_zero_length_padded_frame_returns_empty() {
-    let mut frame = data_frame(&[]);
-    frame.resize(46, 0x00);
-
-    assert_eq!(data_payload(&frame), Ok(&[][..]));
-}
-
-#[test]
-fn test_data_payload_frame_shorter_than_header_is_rejected() {
-    assert_eq!(
-        data_payload(&[FRAME_TYPE_DATA, 0x04]),
-        Err(DataFrameError::TooShort { len: 2 })
-    );
-}
-
-#[test]
-fn test_data_payload_length_field_beyond_received_bytes_is_rejected() {
-    let mut frame = data_frame(&[0xAA, 0xBB, 0xCC, 0xDD]);
-    frame.truncate(6);
-
-    assert_eq!(
-        data_payload(&frame),
-        Err(DataFrameError::LengthExceeds {
-            payload_len: 4,
-            available: 3
-        })
-    );
-}
-
-#[test]
-fn test_beacon_size() {
-    assert_eq!(neighbor::BEACON_SIZE, 34);
 }
 
 // ── Dynamic interface binding ─────────────────────────────────────────

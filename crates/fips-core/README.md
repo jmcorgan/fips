@@ -37,6 +37,10 @@ a user of the `fips` library names as `fips_core::...` or
   it: when to look for it and bind it, how long to back off, when a binding is
   over, and what the node is told. Hidden and for the transports only, like the
   two above;
+- `transport::ethernet` and `transport::mtu`, what a transport of raw Ethernet
+  frames decides about them: the bytes of a data frame and of a beacon, what a
+  received frame is, where one may be sent, and which neighbours are kept; and
+  the least MTU of any transport. Hidden and for the transports only too;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an
   alias over `OsEntropy`;
@@ -417,7 +421,8 @@ in any release:
   the spanning tree's state and `proto::bloom::BloomState`), the
   node's identity cache, path MTUs, rate limiters and statistics history
   (`node`), the per-address limiter (`proto::rate_limit`),
-  `transport::framing`, `transport::presence`, `transport::stream`,
+  `transport::ethernet`, `transport::framing`, `transport::mtu`,
+  `transport::presence`, `transport::stream`,
   `utils::bound_log`, `utils::counts`, `utils::hash`, `utils::onlink`,
   `utils::punch` and `utils::routable`, and single items elsewhere, such as the Noise
   session's worker hand-outs. `#[doc(hidden)]` is a convention: the

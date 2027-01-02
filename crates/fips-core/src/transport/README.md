@@ -15,11 +15,16 @@ here, `fips_core::transport::...`; fips-mesh re-exports none of them but
 
 - `mod.rs`: declares the modules and re-exports the six public types of
   `types`, and nothing else.
+- `ethernet/`: what a transport of raw Ethernet frames decides about them: their
+  bytes, what a received one is, where one may be sent, and which neighbours are
+  kept. Hidden from the docs. Its README describes it.
 - `framing.rs`: where a frame on a byte stream ends. `remaining` answers from
   the frame's first four bytes, or refuses them with a `FrameError`;
   `RECV_CEILING` is the largest frame a stream transport accepts. The size of
   each kind of frame is the wire module's (`proto::fmp::wire::frame_size`).
   TCP, Tor, Nym and BLE in fips-mesh read by it. Hidden from the docs.
+- `mtu.rs`: `MTU_FLOOR`, the least MTU a transport may run with (256). Hidden from
+  the docs.
 - `types.rs`: `TransportId` (one transport instance), `LinkId` (one
   link), `LinkDirection` (who opened it), `TransportAddr` (an opaque
   address in the transport's own form), `LinkStats` (a link's

@@ -14,8 +14,7 @@ use super::addr::BleAddr;
 
 /// Buffer for discovered BLE peers, drained by `discover()`.
 ///
-/// Follows the same pattern as Ethernet's `NeighborBuffer`: peers are
-/// added from the scan loop and drained by the node's neighbor polling.
+/// Peers are added from the scan loop and drained by the node's neighbor polling.
 pub struct NeighborBuffer {
     transport_id: TransportId,
     peers: Mutex<Vec<DiscoveredPeer>>,

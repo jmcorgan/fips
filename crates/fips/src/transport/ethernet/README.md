@@ -14,7 +14,9 @@ drives it through `TransportHandle::Ethernet` in `../mod.rs`.
 `EthernetConfig` is in `crates/fips/src/config/transport.rs`. The rules for an
 interface that can come and go are `fips_core::transport::presence`, whose
 `Presence` and `AbsencePolicy` are re-exported here, so the published path stays
-`transport::ethernet`. It uses two shared modules one level up: `../medium.rs`
+`transport::ethernet`. What a frame is, how one is written and which neighbours
+are kept is `fips_core::transport::ethernet`. The transport uses two shared
+modules one level up: `../medium.rs`
 (wired or wireless, read at each bind, which only this transport asks) and
 `../watcher.rs` (kernel link events, which a UDP instance bound to an interface
 and the node watch too). On Linux it sizes its socket buffers through
@@ -33,7 +35,7 @@ kernel says so (`ENODEV` or `ENXIO`) to the bind itself or to the reads of
 its MAC address and MTU that follow, they return `InterfaceUnavailable` and
 the binder waits. Any other error at the first bind fails the start, an
 interface MTU below 259 among them: it leaves less than the 256-byte least
-link MTU after the frame header (`effective_mtu`). A bind refused later, on an
+link MTU after the frame header (`payload_mtu` in `fips-core`). A bind refused later, on an
 interface that appears or returns with such an MTU, is logged once at `error`
 and retried with a back-off, so raising the MTU is enough. The interface MTU
 is read only at a bind; a change while bound is not seen.
@@ -66,6 +68,8 @@ or the device it reads from is gone or replaced.
 
 ## Wire format
 
+The bytes are written and read by `fips_core::transport::ethernet`.
+
 - Data frame: `[0x00][length:2 LE][payload][padding]`. The length field
   lets the receiver trim the zero padding a NIC adds to a short frame,
   which would otherwise be handed to AEAD verification as ciphertext. The
@@ -78,12 +82,10 @@ or the device it reads from is gone or replaced.
 ## Files
 
 - `mod.rs`: `EthernetTransport`, the binder (`BinderContext`, `bind_now`,
-  `binder_loop`), the receive loop and its per-frame
-  decision (`dispatch_frame`, `data_payload`), the beacon sender, MAC
-  helpers, and `Drop`, which stops the binder and releases the socket for a
-  transport dropped without `stop_async`. `dispatch_frame` ignores any frame
-  whose source is a group address, since taking one as a peer would send
-  link traffic to every host on the segment. It declares `rebind_tests`
+  `binder_loop`), the receive loop, `dispatch_frame`, which carries out what
+  `fips-core` takes a frame for and counts and logs it, the beacon sender,
+  `format_mac`, and `Drop`, which stops the binder and releases the socket for a
+  transport dropped without `stop_async`. It declares `rebind_tests`
   (Linux only), `detach_tests`, `congestion_tests`, `medium_tests`,
   `frame_tests`, `mtu_tests`, `send_tests` and `loop_tests` (Linux only),
   `exit_tests`, `log_tests` and `tests` from `tests/`.
@@ -104,11 +106,6 @@ or the device it reads from is gone or replaced.
   read can return several frames chained by `bpf_hdr`, split by
   `parse_next_frame`. The ioctl numbers and structure sizes are written
   out and held by compile-time assertions. Its tests run on macOS only.
-- `neighbor.rs`: the beacon format (`build_beacon`, `parse_beacon`) and
-  `NeighborBuffer`, the discovered peers `discover()` drains, keyed by
-  source MAC and capped at 1024 distinct MACs. A MAC already in the buffer
-  is always refreshed, so a flood of new MACs cannot hide a known
-  neighbor; beacons refused for room are counted.
 - `addr.rs`: `parse_mac_string`, a colon-separated MAC to six bytes.
 - `stats.rs`: `EthernetStats` and the snapshot `show_transports` reports.
 - `tests/`: the unit tests kept out of the source files. Its README names
@@ -117,15 +114,17 @@ or the device it reads from is gone or replaced.
 ## Rules for this level
 
 - The transport's lock is an ordinary one, which blocks the thread. It is never
-  held across an `.await`, nor while the interface is looked at or bound. What the
+  held across an `.await`, nor while the interface is looked at or bound. It covers
+  the presence machine and the neighbours heard; of the frames only a beacon takes
+  it, and a data frame none. What the
   presence machine answers is done under it, in order, so that the node and the
   log are told in the order things happened. A socket that was let go is dropped
   with the lock free, since on macOS the last drop waits for the reader thread.
 - `bind_now` fills the `Binding` before the machine hears of the bind, so the
   transport never reads as bound without a socket.
-- The transport object survives a detach. Configuration, `TransportId`,
-  statistics and the neighbor buffer persist; only the descriptor and its
-  tasks go. Recovery from a dead socket is the binder's job: a task that
+- The transport object survives a detach. Configuration, `TransportId`
+  and statistics persist; only the descriptor, its tasks and the neighbours heard
+  through it go. Recovery from a dead socket is the binder's job: a task that
   cannot go on exits, and the binder rebinds. Do not add socket reopening
   to the receive or beacon loops.
 - Presence is `IFF_UP`, not carrier. Binding needs no carrier and a socket
@@ -141,6 +140,7 @@ or the device it reads from is gone or replaced.
   it was replaced.
 - A send while absent fails as absence, not as `NotStarted`, so a caller
   can tell an interface that is away from a transport never started.
-- The neighbor buffer's cap bounds what an unauthenticated broadcast
-  frame naming a new MAC each time can make the node hold.
+- No rule about a frame is written here. What is heard, kept or refused is
+  decided in `fips-core`, the same for both platforms; this file counts it, logs it
+  and hands it on.
 - Unit tests go in `tests/`, never in a source file.

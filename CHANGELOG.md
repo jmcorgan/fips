@@ -88,6 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interface, since when, and how many binds were made and have failed, is in
   `TransportHandle::interface_presence`.
 
+- **Source-breaking for consumers of the library crate**: the module
+  `fips::transport::ethernet::neighbor` is gone, with `NeighborBuffer`,
+  `build_beacon`, `parse_beacon` and the constants of the beacon. The neighbours a
+  transport has heard come from `discover`, as before. The log line that tells of
+  beacons refused for want of room now has the target `fips::transport::ethernet`,
+  like every other line of the transport, and no longer `...::ethernet::neighbor`.
+
 #### Identity and config
 
 - Five more settings now run at a bound that other nodes depend on, with a

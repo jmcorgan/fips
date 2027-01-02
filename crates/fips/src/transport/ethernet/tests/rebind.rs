@@ -317,8 +317,8 @@ fn a_recreated_interface_is_rebound_for_sending_and_receiving_with_announce_off(
             arrived = received(&mut peer_rx, b"to peer");
         }
         assert!(
-            matches!(last, Some(Ok(_))),
-            "the node's send on the recreated interface fails: {last:?}"
+            matches!(last, Some(Ok(7))),
+            "the node's send of 7 bytes on the recreated interface fails: {last:?}"
         );
         assert!(arrived, "the node's frames do not reach the peer");
     });
@@ -527,7 +527,7 @@ fn an_interface_too_small_for_a_256_byte_link_is_not_bound_until_its_mtu_is_rais
             reaches(&node, Presence::Present).await,
             "not bound 30 s after its MTU was raised"
         );
-        assert_eq!(node.mtu(), 1400 - HEADER_LEN);
+        assert_eq!(usize::from(node.mtu()), 1400 - HEADER_LEN);
         assert_eq!(
             node.interface_presence().failed_attempts,
             0,

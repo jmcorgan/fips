@@ -31,11 +31,13 @@ fn transport_on_a_missing_interface() -> (EthernetTransport, super::super::Packe
     )
 }
 
-/// The key a beacon names its sender by.
-fn beacon_key() -> XOnlyPublicKey {
-    let secp = Secp256k1::new();
+/// The receive loop's part when a neighbour's beacon comes in.
+fn hear_a_beacon(eth: &EthernetTransport) {
     let sk = SecretKey::from_slice(&[0x42; 32]).expect("a valid secret key");
-    sk.public_key(&secp).x_only_public_key().0
+    let key = sk.public_key(&Secp256k1::new()).x_only_public_key().0;
+    let mac = [0x16, 0x2c, 0x01, 0x84, 0x27, 0x54];
+    let kept = locked(&eth.shared).neighbours.add(mac, Beacon::new(key));
+    assert!(kept, "precondition: there is room for a neighbour");
 }
 
 #[tokio::test]
@@ -53,8 +55,7 @@ async fn a_beacon_heard_before_the_interface_detaches_is_not_left_to_drain() {
     // The receive loop's part, then the bind's: a beacon buffered on a
     // binding the transport reads as held. The binder's next probe finds
     // the interface gone and takes the detach branch.
-    eth.neighbor_buffer
-        .add_peer([0x16, 0x2c, 0x01, 0x84, 0x27, 0x54], beacon_key());
+    hear_a_beacon(&eth);
     take_for_bound(&eth);
 
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -92,8 +93,7 @@ async fn a_binder_that_begins_with_a_binding_tells_the_node_once_when_its_interf
     let (tx, mut edges) = tokio::sync::mpsc::channel(4);
     locked(&eth.shared).presence.start(TimerInstant::now());
     take_for_bound(&eth);
-    eth.neighbor_buffer
-        .add_peer([0x16, 0x2c, 0x01, 0x84, 0x27, 0x54], beacon_key());
+    hear_a_beacon(&eth);
     let ctx = Arc::new(BinderContext {
         presence_tx: Some(tx),
         ..eth.context()

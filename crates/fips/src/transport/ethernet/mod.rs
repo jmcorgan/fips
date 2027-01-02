@@ -19,7 +19,6 @@
 
 pub mod addr;
 pub mod io;
-pub mod neighbor;
 pub mod stats;
 
 pub use addr::parse_mac_string;
@@ -27,18 +26,21 @@ pub use addr::parse_mac_string;
 pub use fips_core::transport::presence::{AbsencePolicy, Presence};
 
 use super::{
-    DiscoveredPeer, InterfacePresence, MTU_FLOOR, PacketTx, PresenceTx, ReceivedPacket, Transport,
+    DiscoveredPeer, InterfacePresence, PacketTx, PresenceTx, ReceivedPacket, Transport,
     TransportError, TransportPresence, TransportState, TransportType,
 };
 use crate::config::EthernetConfig;
 use crate::time::TimerInstant;
 use crate::transport::medium;
 use crate::transport::watcher::LinkWatcher;
+use fips_core::transport::ethernet::{
+    Beacon, HEADER_LEN, Heard, MAX_NEIGHBOURS, Neighbours, UNBOUND_MTU, buffer_len, data_frame,
+    destination, hear, payload_mtu,
+};
 use fips_core::transport::presence::machine::{Effect, Machine, Made, Seen, Tell};
 use fips_core::transport::presence::replaced;
 use fips_core::transport::{TransportAddr, TransportId};
 use io::{AsyncPacketSocket, ETHERNET_BROADCAST, PacketSocket, interface_present_probe};
-use neighbor::{FRAME_TYPE_BEACON, FRAME_TYPE_DATA, NeighborBuffer, build_beacon, parse_beacon};
 use stats::EthernetStats;
 
 use fips_core::proto::path::Medium;
@@ -49,10 +51,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, trace, warn};
-
-/// The header each frame carries inside the interface MTU: 1 byte frame type,
-/// 2 bytes LE payload length.
-const HEADER_LEN: u16 = 3;
 
 /// Consecutive receive errors tolerated before the receive loop gives up and
 /// hands the transport back to the binder.
@@ -222,6 +220,25 @@ impl Binding {
 struct Shared {
     /// How the interface stands, and what is to be done about it next.
     presence: Machine<TimerInstant>,
+    /// Who was heard since the node last asked.
+    neighbours: Neighbours,
+}
+
+impl Shared {
+    /// Take out the neighbours heard, and log if it is time to tell of beacons
+    /// there was no room for.
+    fn take_neighbours(&mut self, transport_id: TransportId) -> Vec<([u8; 6], Beacon)> {
+        let taken = self.neighbours.take();
+        if let Some(refused) = taken.refused {
+            warn!(
+                transport_id = %transport_id,
+                dropped = refused,
+                cap = MAX_NEIGHBOURS,
+                "discovery buffer full, beacons from unseen neighbors refused"
+            );
+        }
+        taken.heard
+    }
 }
 
 /// Take the transport's lock, ignoring poisoning.
@@ -238,8 +255,8 @@ fn locked(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 
 /// Everything the binder task needs to bind, run, and rebind.
 ///
-/// The transport object survives detach: this context, the neighbor buffer,
-/// the statistics and the `TransportId` all persist across an interface going
+/// The transport object survives detach: this context, the statistics and the
+/// `TransportId` all persist across an interface going
 /// away and coming back. Only the file descriptor and its loops go.
 struct BinderContext {
     transport_id: TransportId,
@@ -247,7 +264,6 @@ struct BinderContext {
     interface: String,
     config: EthernetConfig,
     packet_tx: PacketTx,
-    neighbor_buffer: Arc<NeighborBuffer>,
     stats: Arc<EthernetStats>,
     binding: Arc<Binding>,
     shared: Arc<Mutex<Shared>>,
@@ -271,7 +287,8 @@ pub struct EthernetTransport {
     state: TransportState,
     /// The socket and its derived values, replaced wholesale on each rebind.
     binding: Arc<Binding>,
-    /// How the interface stands, shared with the binder.
+    /// How the interface stands and who was heard on it, shared with the binder
+    /// and the receive loop.
     shared: Arc<Mutex<Shared>>,
     /// Channel for delivering received packets to Node.
     packet_tx: PacketTx,
@@ -279,8 +296,6 @@ pub struct EthernetTransport {
     binder_task: Option<JoinHandle<()>>,
     /// Interface name (from config).
     interface: String,
-    /// Neighbor buffer for discovered peers.
-    neighbor_buffer: Arc<NeighborBuffer>,
     /// Transport-level statistics.
     stats: Arc<EthernetStats>,
     /// Node's public key for beacon construction.
@@ -299,7 +314,6 @@ impl EthernetTransport {
         packet_tx: PacketTx,
     ) -> Self {
         let interface = config.interface.clone();
-        let neighbor_buffer = Arc::new(NeighborBuffer::new(transport_id));
         let stats = Arc::new(EthernetStats::new());
         let policy = AbsencePolicy::from_optional(config.optional());
 
@@ -308,16 +322,15 @@ impl EthernetTransport {
             name,
             config,
             state: TransportState::Configured,
-            // The common 1500-byte interface MTU less the frame header;
-            // replaced by the real value at the first bind.
-            binding: Arc::new(Binding::new(1500 - HEADER_LEN)),
+            // Replaced by the real value at the first bind.
+            binding: Arc::new(Binding::new(UNBOUND_MTU)),
             shared: Arc::new(Mutex::new(Shared {
                 presence: Machine::new(policy, TimerInstant::now()),
+                neighbours: Neighbours::default(),
             })),
             packet_tx,
             binder_task: None,
             interface,
-            neighbor_buffer,
             stats,
             local_pubkey: None,
             presence_tx: None,
@@ -444,7 +457,6 @@ impl EthernetTransport {
             interface: self.interface.clone(),
             config: self.config.clone(),
             packet_tx: self.packet_tx.clone(),
-            neighbor_buffer: self.neighbor_buffer.clone(),
             stats: self.stats.clone(),
             binding: self.binding.clone(),
             shared: self.shared.clone(),
@@ -524,8 +536,7 @@ impl EthernetTransport {
 
     /// Send a packet asynchronously.
     ///
-    /// The data is prepended with a FRAME_TYPE_DATA prefix byte before
-    /// transmission.
+    /// The data goes out behind the header of a data frame.
     pub async fn send_async(
         &self,
         addr: &TransportAddr,
@@ -553,16 +564,9 @@ impl EthernetTransport {
             });
         }
 
-        let dest_mac = parse_mac_addr(addr)?;
-
-        // Prepend frame type prefix and 2-byte LE payload length.
-        // The length field lets the receiver trim Ethernet minimum-frame padding
-        // (NICs pad frames shorter than 46 bytes payload to 46 bytes with zeros,
-        // which would otherwise corrupt AEAD ciphertext verification).
-        let mut frame = Vec::with_capacity(3 + data.len());
-        frame.push(FRAME_TYPE_DATA);
-        frame.extend_from_slice(&(data.len() as u16).to_le_bytes());
-        frame.extend_from_slice(data);
+        let dest_mac = destination(addr.as_bytes())
+            .map_err(|e| TransportError::InvalidAddress(e.to_string()))?;
+        let frame = data_frame(data);
 
         let bytes_sent = socket.send_to(&frame, &dest_mac).await?;
         self.stats.record_send(bytes_sent);
@@ -574,8 +578,8 @@ impl EthernetTransport {
             "Ethernet frame sent"
         );
 
-        // Return the data bytes sent (excluding frame type prefix and length field)
-        Ok(bytes_sent.saturating_sub(3))
+        // Return the data bytes sent (excluding the frame header)
+        Ok(bytes_sent.saturating_sub(HEADER_LEN))
     }
 }
 
@@ -646,7 +650,15 @@ impl Transport for EthernetTransport {
     }
 
     fn discover(&self) -> Result<Vec<DiscoveredPeer>, TransportError> {
-        Ok(self.neighbor_buffer.take())
+        let heard = locked(&self.shared).take_neighbours(self.transport_id);
+        Ok(heard
+            .into_iter()
+            .map(|(mac, beacon)| DiscoveredPeer {
+                transport_id: self.transport_id,
+                addr: TransportAddr::from_mac(mac),
+                pubkey_hint: beacon.hint(),
+            })
+            .collect())
     }
 
     fn auto_connect(&self) -> bool {
@@ -720,7 +732,7 @@ impl BinderContext {
                 match effect {
                     Effect::TearDown => old = self.binding.tear_down(),
                     Effect::Forget => {
-                        self.neighbor_buffer.take();
+                        shared.take_neighbours(self.transport_id);
                     }
                     Effect::Edge { present, health } => {
                         if !self.publish(present, health) {
@@ -874,6 +886,11 @@ impl BinderContext {
         }
     }
 
+    /// The beacon that announces this node, if it knows its own key.
+    fn beacon(&self) -> Option<Beacon> {
+        self.local_pubkey.map(Beacon::new)
+    }
+
     /// Log a binding.
     fn tell_started(&self, bound: &Bound, rebind: bool) {
         if let Some(ref name) = self.name {
@@ -902,24 +919,18 @@ impl BinderContext {
 }
 
 /// The transport-wide MTU of a binding on `interface`, whose own MTU is
-/// `if_mtu`: that less the frame header, or `configured` when it is smaller.
-///
-/// An interface that leaves less than [`MTU_FLOOR`] is refused. That is a
-/// fault and not absence: the interface is there, and stays unusable until
-/// its MTU is raised.
+/// `if_mtu`, or the error that names an interface whose MTU is too small.
 fn effective_mtu(
     interface: &str,
     if_mtu: u16,
     configured: Option<u16>,
 ) -> Result<u16, TransportError> {
-    let most = if_mtu.saturating_sub(HEADER_LEN);
-    if most < MTU_FLOOR {
-        return Err(TransportError::StartFailed(format!(
+    payload_mtu(if_mtu, configured).map_err(|small| {
+        TransportError::StartFailed(format!(
             "interface {interface} has an MTU of {if_mtu}, below the {} bytes a FIPS link over it needs",
-            MTU_FLOOR + HEADER_LEN
-        )));
-    }
-    Ok(configured.map_or(most, |mtu| mtu.min(most)))
+            small.least
+        ))
+    })
 }
 
 /// Open the socket, start the receive and beacon loops, and put both where the
@@ -956,7 +967,7 @@ fn bind_now(ctx: &BinderContext) -> Result<Bound, TransportError> {
         let transport_id = ctx.transport_id;
         let packet_tx = ctx.packet_tx.clone();
         let listen_enabled = ctx.config.listen();
-        let neighbor_buffer = ctx.neighbor_buffer.clone();
+        let shared = ctx.shared.clone();
         let stats = ctx.stats.clone();
         tokio::spawn(async move {
             ethernet_receive_loop(
@@ -965,7 +976,7 @@ fn bind_now(ctx: &BinderContext) -> Result<Bound, TransportError> {
                 packet_tx,
                 effective_mtu,
                 listen_enabled,
-                neighbor_buffer,
+                shared,
                 stats,
             )
             .await;
@@ -974,13 +985,13 @@ fn bind_now(ctx: &BinderContext) -> Result<Bound, TransportError> {
     tasks.push(recv_task);
 
     if ctx.config.announce() {
-        if let Some(pubkey) = ctx.local_pubkey {
+        if let Some(beacon) = ctx.beacon() {
             let socket = socket.clone();
             let interval_secs = ctx.config.beacon_interval_secs();
             let stats = ctx.stats.clone();
             let transport_id = ctx.transport_id;
             tasks.push(tokio::spawn(async move {
-                beacon_sender_loop(socket, pubkey, interval_secs, stats, transport_id).await;
+                beacon_sender_loop(socket, beacon, interval_secs, stats, transport_id).await;
             }));
         } else {
             warn!(
@@ -1050,42 +1061,6 @@ async fn binder_loop(ctx: Arc<BinderContext>, mut wait: Option<Wait>) {
 // Receive Loop
 // ============================================================================
 
-/// Why a received data frame was dropped by [`data_payload`].
-///
-/// Private and only logged at trace, so not a `thiserror` type.
-#[derive(Debug, PartialEq, Eq)]
-enum DataFrameError {
-    /// Fewer bytes than the type byte and the length field.
-    TooShort { len: usize },
-    /// The length field names more payload than the frame carries.
-    LengthExceeds {
-        payload_len: usize,
-        available: usize,
-    },
-}
-
-/// Extract the payload of a received data frame.
-///
-/// `frame` is the received bytes including the type byte, which the caller
-/// has already matched as `FRAME_TYPE_DATA`. The layout is
-/// `[type:1][length:2 LE][payload:N][padding]`: the length field is what
-/// trims Ethernet minimum-frame padding, which would otherwise be handed to
-/// AEAD verification as ciphertext.
-fn data_payload(frame: &[u8]) -> Result<&[u8], DataFrameError> {
-    if frame.len() < 3 {
-        return Err(DataFrameError::TooShort { len: frame.len() });
-    }
-    let payload_len = u16::from_le_bytes([frame[1], frame[2]]) as usize;
-    let available = frame.len() - 3;
-    if payload_len > available {
-        return Err(DataFrameError::LengthExceeds {
-            payload_len,
-            available,
-        });
-    }
-    Ok(&frame[3..3 + payload_len])
-}
-
 /// Ethernet receive loop — runs as a spawned task.
 ///
 /// Returns on a dead socket (see [`RECV_ERROR_EXIT_THRESHOLD`]); the binder
@@ -1096,11 +1071,10 @@ async fn ethernet_receive_loop(
     packet_tx: PacketTx,
     mtu: u16,
     listen_enabled: bool,
-    neighbor_buffer: Arc<NeighborBuffer>,
+    shared: Arc<Mutex<Shared>>,
     stats: Arc<EthernetStats>,
 ) {
-    // Buffer with headroom: frame type prefix + MTU + some extra
-    let mut buf = vec![0u8; mtu as usize + 100];
+    let mut buf = vec![0u8; buffer_len(mtu)];
     let mut consecutive_errors: u32 = 0;
 
     debug!(transport_id = %transport_id, "Ethernet receive loop starting");
@@ -1113,7 +1087,7 @@ async fn ethernet_receive_loop(
                     &buf[..len],
                     src_mac,
                     listen_enabled,
-                    &neighbor_buffer,
+                    &shared,
                     &stats,
                     transport_id,
                 );
@@ -1158,79 +1132,52 @@ async fn ethernet_receive_loop(
     debug!(transport_id = %transport_id, "Ethernet receive loop stopped");
 }
 
-/// Decide what one received frame is: a data packet for the node, a beacon for
-/// the discovery buffer, or nothing.
+/// Do what one received frame calls for: make a packet of it for the node, keep
+/// the neighbour that sent a beacon, or drop it.
 ///
-/// Kept apart from the socket so the per-frame rules can be tested without
-/// one: the receive loop reads, calls this, and sends what it returns.
+/// Kept apart from the socket so that it can be tested without one: the receive
+/// loop reads, calls this, and sends what it returns. What the frame is, `hear`
+/// decides.
 fn dispatch_frame(
     frame: &[u8],
     src_mac: [u8; 6],
     listen_enabled: bool,
-    neighbor_buffer: &NeighborBuffer,
+    shared: &Mutex<Shared>,
     stats: &EthernetStats,
     transport_id: TransportId,
 ) -> Option<ReceivedPacket> {
-    if frame.is_empty() {
-        return None;
+    let heard = hear(frame, src_mac, listen_enabled);
+    if !matches!(heard, Heard::Nothing) {
+        stats.record_recv(frame.len());
     }
 
-    stats.record_recv(frame.len());
-
-    // A group address is never a unicast sender. Taking one as a peer's
-    // address would buffer it for dialing, or send link traffic back to it,
-    // which reaches every host on the segment.
-    if is_group(&src_mac) {
-        stats.record_group();
-        trace!(
-            transport_id = %transport_id,
-            remote_mac = %format_mac(&src_mac),
-            "Frame from a group source address, dropping"
-        );
-        return None;
-    }
-
-    let frame_type = frame[0];
-    match frame_type {
-        FRAME_TYPE_DATA => {
-            let data = match data_payload(frame) {
-                Ok(payload) => payload.to_vec(),
-                Err(DataFrameError::TooShort { len }) => {
-                    trace!("Data frame too short ({len} bytes), ignoring");
-                    return None;
-                }
-                Err(DataFrameError::LengthExceeds {
-                    payload_len,
-                    available,
-                }) => {
-                    trace!(
-                        "Data frame length field ({payload_len}) exceeds \
-                         available bytes ({available}), ignoring"
-                    );
-                    return None;
-                }
-            };
-            let bytes = data.len();
-            let addr = TransportAddr::from_mac(src_mac);
-            let packet = ReceivedPacket::new(transport_id, addr, data);
-
+    match heard {
+        Heard::Nothing => {}
+        Heard::Group => {
+            stats.record_group();
             trace!(
                 transport_id = %transport_id,
                 remote_mac = %format_mac(&src_mac),
-                bytes,
+                "Frame from a group source address, dropping"
+            );
+        }
+        Heard::Data(payload) => {
+            let addr = TransportAddr::from_mac(src_mac);
+            let packet = ReceivedPacket::new(transport_id, addr, payload.to_vec());
+            trace!(
+                transport_id = %transport_id,
+                remote_mac = %format_mac(&src_mac),
+                bytes = payload.len(),
                 "Ethernet data frame received"
             );
-            Some(packet)
+            return Some(packet);
         }
-        FRAME_TYPE_BEACON => {
+        Heard::Malformed(why) => trace!("{why}, ignoring"),
+        Heard::Beacon(beacon) => {
             stats.record_beacon_recv();
-
-            if listen_enabled && let Some(pubkey) = parse_beacon(frame) {
-                // `add_peer` reports whether the buffer took the
-                // beacon. It refuses once the distinct-MAC cap is
-                // reached, which is the bound on an unauthenticated
-                // broadcast frame naming a fresh MAC every time.
-                if !neighbor_buffer.add_peer(src_mac, pubkey) {
+            if let Some(beacon) = beacon {
+                // The table refuses a new neighbour once it is full.
+                if !locked(shared).neighbours.add(src_mac, beacon) {
                     stats.record_beacon_dropped();
                 }
                 trace!(
@@ -1239,18 +1186,14 @@ fn dispatch_frame(
                     "Neighbor beacon received"
                 );
             }
-            None
         }
-        _ => {
-            // Unknown frame type, ignore
-            trace!(
-                transport_id = %transport_id,
-                frame_type = frame_type,
-                "Unknown frame type, dropping"
-            );
-            None
-        }
+        Heard::Unknown(frame_type) => trace!(
+            transport_id = %transport_id,
+            frame_type,
+            "Unknown frame type, dropping"
+        ),
     }
+    None
 }
 
 // ============================================================================
@@ -1267,12 +1210,12 @@ fn dispatch_frame(
 /// while the interface is absent because the task simply does not exist then.
 async fn beacon_sender_loop(
     socket: Arc<AsyncPacketSocket>,
-    pubkey: XOnlyPublicKey,
+    beacon: Beacon,
     interval_secs: u64,
     stats: Arc<EthernetStats>,
     transport_id: TransportId,
 ) {
-    let beacon = build_beacon(&pubkey);
+    let beacon = beacon.bytes();
     let interval = tokio::time::Duration::from_secs(interval_secs);
 
     debug!(
@@ -1345,39 +1288,6 @@ async fn beacon_sender_loop(
 // ============================================================================
 // MAC Address Helpers
 // ============================================================================
-
-/// Parse a TransportAddr as a 6-byte MAC address.
-fn parse_mac_addr(addr: &TransportAddr) -> Result<[u8; 6], TransportError> {
-    let bytes = addr.as_bytes();
-    if bytes.len() != 6 {
-        return Err(TransportError::InvalidAddress(format!(
-            "expected 6-byte MAC, got {} bytes",
-            bytes.len()
-        )));
-    }
-    if bytes == [0, 0, 0, 0, 0, 0] {
-        return Err(TransportError::InvalidAddress(
-            "destination MAC is all zeros".into(),
-        ));
-    }
-    let mut mac = [0u8; 6];
-    mac.copy_from_slice(bytes);
-    // The beacon is the only frame sent to a group address, and it goes to
-    // the broadcast address directly rather than through here.
-    if is_group(&mac) {
-        return Err(TransportError::InvalidAddress(format!(
-            "destination MAC {} is a group address",
-            format_mac(&mac)
-        )));
-    }
-    Ok(mac)
-}
-
-/// Whether `mac` is a group (multicast or broadcast) address: the low bit of
-/// its first octet is set.
-fn is_group(mac: &[u8; 6]) -> bool {
-    mac[0] & 0x01 != 0
-}
 
 /// Format a MAC address as colon-separated hex for display.
 pub fn format_mac(mac: &[u8; 6]) -> String {
