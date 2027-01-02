@@ -278,6 +278,7 @@ fn what_the_transports_decide_has_no_clock_socket_log_or_platform_of_its_own() {
         "presence/machine.rs",
         "stream/mod.rs",
         "udp/classify.rs",
+        "udp/names.rs",
     ] {
         assert!(files.contains(&dir.join(want)), "{want} is not read");
     }

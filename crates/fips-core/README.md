@@ -45,9 +45,9 @@ a user of the `fips` library names as `fips_core::...` or
   transports only too;
 - `transport::udp`, what a transport over UDP decides about its datagrams: what a
   received one is, how long to wait after a failed read, which address families a
-  socket can send to, and which address of a name it takes. Hidden and for the
-  transports only too, but for two types of the classifier, which fips-mesh
-  re-exports;
+  socket can send to, and, for a name, which of its addresses is taken, how long that
+  one is used and what waits for a new one. Hidden and for the transports only too,
+  but for two types of the classifier, which fips-mesh re-exports;
 - `SessionIndex`, its random allocator `IndexAllocator` and
   `IndexError`; fips-mesh's `utils::index::IndexAllocator` is an
   alias over `OsEntropy`;

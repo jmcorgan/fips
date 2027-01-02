@@ -44,8 +44,8 @@ here, `fips_core::transport::...`; fips-mesh re-exports none of them but
   connections. Hidden from the docs. Its README describes it.
 - `udp/`: what a transport over UDP decides about its datagrams: what a received
   one is, how long to wait after a failed read, which address families a socket can
-  send to, and which address of a name it takes. Hidden from the docs. Its README
-  describes it.
+  send to, and, for a name, which of its addresses is taken, how long that one is
+  used and what waits for a new one. Hidden from the docs. Its README describes it.
 - `tests/`: the unit tests; its README describes it.
 
 ## Invariants
