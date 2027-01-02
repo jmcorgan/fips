@@ -344,7 +344,7 @@ pub(super) fn make_peer_identity() -> PeerIdentity {
 /// 2 on transport 1, authenticated at `authenticated_at`. A link's peer
 /// epoch, replay record and timestamp base live in its rekey machine, which
 /// exists only with keys, so a test that sets them stands up a keyed peer.
-/// The index binding is not executed: `peers_by_index` stays as it was.
+/// The index binding is not executed: `peers.by_index` stays as it was.
 pub(super) fn keyed_peer(
     node: &Node,
     remote: &Identity,

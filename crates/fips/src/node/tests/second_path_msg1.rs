@@ -263,7 +263,7 @@ async fn a_second_path_msg1_does_not_make_us_abandon_our_own_rekey() {
         "our own rekey must survive a second-path msg1"
     );
     assert!(
-        s.node.peers_by_index.contains_key(&rekey_index.as_u32()),
+        s.node.peers.by_index().contains_key(&rekey_index.as_u32()),
         "our rekey's index must stay registered"
     );
     assert!(

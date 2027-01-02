@@ -794,9 +794,9 @@ async fn arms(node: &mut Node) -> Vec<Arm> {
             vec![0; 2],
         ))
         .unwrap();
-    node.paths.fold(Some(crate::peer::peer_now()));
+    node.peers.wake_paths(Some(crate::peer::peer_now()));
     assert!(
-        node.paths.armed(),
+        node.peers.paths().armed(),
         "precondition: the path timer's arm is enabled"
     );
     let mut first = Vec::new();

@@ -229,7 +229,7 @@ pub(in crate::node) fn redial_leg(node: &Node) -> Vec<fips_core::identity::NodeA
                     e.leg().is_some()
                         && e.conn_is_inbound()
                         && e.conn_expected_identity().map(|id| *id.node_addr()) == Some(*peer)
-                }) && node.peers_by_index.get(&leg.index()).is_none()
+                }) && node.peers.by_index().get(&leg.index()).is_none()
                     && node.peers.links().contains_key(&link)
                     && node
                         .peers
@@ -265,7 +265,7 @@ pub(in crate::node) fn index_cache(node: &Node) -> Vec<(AddrKey, Option<LinkId>,
         .collect()
 }
 
-/// `index`: `peers_by_index` maps exactly the indices the peers' link
+/// `index`: `peers.by_index` maps exactly the indices the peers' link
 /// machines bind, each to the peer that binds it, whatever transport each
 /// binding recorded; the allocator holds those indices and the shell's own
 /// leases (a handshake carrier or leg) and nothing else; and, with a decrypt-worker
@@ -298,7 +298,8 @@ pub(in crate::node) fn index(node: &Node, step: &str) {
         .count();
     leased += node.legs().iter().count();
     let mapped: HashMap<_, _> = node
-        .peers_by_index
+        .peers
+        .by_index()
         .iter()
         .map(|(key, addr)| (*key, *addr))
         .collect();
@@ -314,7 +315,8 @@ pub(in crate::node) fn index(node: &Node, step: &str) {
     #[cfg(unix)]
     if node.runtime.pools.decrypt().is_some() {
         assert_eq!(
-            node.decrypt_registered_sessions, onworker,
+            *node.peers.on_workers(),
+            onworker,
             "{step}: the workers must hold exactly the sessions the machines delegated"
         );
     }

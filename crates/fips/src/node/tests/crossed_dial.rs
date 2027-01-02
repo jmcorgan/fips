@@ -376,7 +376,8 @@ async fn check_move(crossed: Crossed) {
         (
             nodes[s]
                 .node
-                .peers_by_index
+                .peers
+                .by_index()
                 .get(&outbound.as_u32())
                 .copied(),
             recorded

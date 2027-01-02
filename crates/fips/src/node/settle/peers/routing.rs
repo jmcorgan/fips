@@ -83,4 +83,18 @@ impl PeerTable {
         let held = self.peers.get_mut(peer)?;
         held.update_filter(filter, sequence, now_ms)
     }
+
+    /// The mutation lane's break `TreeCarryAcrossRestart`: keep when `peer`, which
+    /// a restart removes, was last sent a tree announce, for the install that
+    /// follows to take.
+    pub(in crate::node) fn carry_tree(&mut self, peer: &NodeAddr) {
+        let held = self.peers.get(peer);
+        self.tree_carry = held.map(|held| (*peer, held.last_tree_announce_sent_ms()));
+    }
+
+    /// Take what [`PeerTable::carry_tree`] kept, if it is of `peer`.
+    pub(in crate::node) fn carried_tree(&mut self, peer: &NodeAddr) -> Option<Option<u64>> {
+        let (of, sent) = self.tree_carry.take()?;
+        (of == *peer).then_some(sent)
+    }
 }

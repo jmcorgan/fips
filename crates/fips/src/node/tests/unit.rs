@@ -646,7 +646,7 @@ fn test_node_install_handshake() {
     // Verify peers_by_index is populated
     let our_index = peer.our_index().unwrap();
     assert_eq!(
-        node.peers_by_index.get(&our_index.as_u32()),
+        node.peers.by_index().get(&our_index.as_u32()),
         Some(&node_addr)
     );
 }
@@ -673,7 +673,10 @@ fn test_node_cross_connection_resolution() {
     // Verify first promotion populated peers_by_index
     let peer = node.get_peer(&node_addr).unwrap();
     let our_idx = peer.our_index().unwrap();
-    assert_eq!(node.peers_by_index.get(&our_idx.as_u32()), Some(&node_addr));
+    assert_eq!(
+        node.peers.by_index().get(&our_idx.as_u32()),
+        Some(&node_addr)
+    );
 
     // Still only one peer
     assert_eq!(node.peer_count(), 1);
@@ -726,7 +729,7 @@ fn a_promotion_for_a_held_identity_is_refused_and_keeps_the_peer() {
     );
     assert_eq!(node.peer_count(), 1);
     assert_eq!(
-        *node.peers_by_index,
+        **node.peers.by_index(),
         std::collections::HashMap::from([(held_index.as_u32(), node_addr)]),
         "peers_by_index holds the held peer's index and nothing else"
     );
@@ -884,17 +887,20 @@ fn test_node_peers_by_index_tracking() {
     let index = node.peers.raw_indices().allocate().unwrap();
 
     // Track in peers_by_index
-    node.peers_by_index.raw().insert(index.as_u32(), node_addr);
+    node.peers
+        .raw_by_index()
+        .raw()
+        .insert(index.as_u32(), node_addr);
 
     // Verify lookup
-    let found = node.peers_by_index.get(&index.as_u32());
+    let found = node.peers.by_index().get(&index.as_u32());
     assert_eq!(found, Some(&node_addr));
 
     // Clean up
-    node.peers_by_index.raw().remove(&index.as_u32());
+    node.peers.raw_by_index().raw().remove(&index.as_u32());
     let _ = node.peers.raw_indices().free(index);
 
-    assert!(node.peers_by_index.is_empty());
+    assert!(node.peers.by_index().is_empty());
 }
 
 #[tokio::test]
@@ -5408,7 +5414,7 @@ async fn test_rejected_msg1_leaves_no_registry_trace() {
     assert_eq!(node.peer_count(), 0);
     assert_eq!(node.link_count(), 0);
     assert!(
-        node.peers_by_index.is_empty(),
+        node.peers.by_index().is_empty(),
         "a rejected msg1 must allocate no session index"
     );
     assert_eq!(

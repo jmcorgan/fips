@@ -37,7 +37,7 @@ drops its transports before the peers with their connected sockets;
 - `routing.rs`: what the routing parts keep in a peer's record, which is their
   state and is filed here because it goes with the peer: its place in the tree,
   when it was last sent a tree announce and whether it is owed one, and its
-  filter.
+  filter. `carry_tree` and `carried_tree` serve a break of the mutation lane.
 - `step.rs`: the settlement core (`core`, `Table` of `fips-core`, with its link
   records, handshake legs and restart gates) and every change of it. `step` hands
   it one input, `poll` runs the legs' timers and `reap_leg` one leg's reap;
@@ -65,11 +65,14 @@ drops its transports before the peers with their connected sockets;
   asked, `connect_out`, `take_connect` once the connection opened or failed, and
   `forget_connect` for a dial that is given up.
 - `machines.rs`: the session indices, and the steps of a peer's machines that
-  draw them or give them back. `lease` draws one and `free_lease`, the only way
+  draw them or give them back. `bind` and `unbind` say which peer an index names
+  (`by_index` to read), and `worker_took` and `worker_dropped` whether a decrypt
+  worker holds its session (`on_worker`). `lease` draws one and `free_lease`, the only way
   back, takes one. `step_link` and `link_frame` step a held peer's rekey machine,
   `with_session` builds a new peer's machines for the executor to install, and
   `adopt_dial` moves a held peer onto another session, each lending the machines
-  the allocator for the call. The caller lends the rest (`Lent`), which is the
+  the allocator for the call, and `step_link` and `link_frame` the buffer a frame
+  is opened into. The caller lends the rest (`Lent`), which is the
   node's: its keys, its parameters, the facts of its transports.
 - `links.rs`: `LinkTable`, the node's links and the reverse lookup from a
   `(transport, address)` pair to the link at it, each writer taking the
@@ -139,12 +142,20 @@ drops its transports before the peers with their connected sockets;
   close rule, so a test that changes a bundle and then drives the node needs
   no call of its own. `recorded` gives the paths a peer's bundle holds as the
   feed tells them, which the resync writes.
-- `paths.rs`: `PathDriver`, what the node keeps beside the links' path machines,
-  which are the peers' own: the connections they wait for, those their released
-  paths left to close (`Closing`), the earliest instant at which one has work, and
-  the carrier last read for each link on each transport it is read on. A list is
-  taken whole, so what is added while it is worked through waits for the next
-  pass. `Node` still holds the driver as a field (`paths`).
+- `paths.rs`: the links' path machines. Each is its peer's own; `step_path` steps
+  one and hands back what it decided, joined with what the settlement core is told
+  of it: `pathed` runs the outputs of a step through the core's join, each
+  followed by the core input it stands for (`PathSteps`), and
+  `../../handlers/path.rs` carries them out. Beside them, in `PathDriver` (`paths`
+  to read): the connections they wait for (`wait_for`, `take_waiting`,
+  `forget_waiting`) and those their released paths left to close (`close_later`,
+  `take_closing`), each list taken whole, so what is added while it is worked
+  through waits for the next pass; the earliest instant
+  at which one has work (`wake_paths`, `paths_due`, `rewake_paths`), which, with
+  the two lists, says whether the path tick runs (`armed`); and the carrier last
+  read for each link on each transport it has a use for (`carrier_uses`,
+  `carrier_read`, `wants_carrier`, `move_carrier`). The lists of the next file are
+  changed through methods here too (`list_pair` and the others named `pair`).
 - `listings.rs`: `Listings`, in the path driver: the addresses each source of the
   node (`Feed`) lists for each linked peer, and the `Candidate` and `Unlisted`
   inputs a report gives the peer's path machine. A feed's repeat of an address it
@@ -159,8 +170,7 @@ drops its transports before the peers with their connected sockets;
   its handshake is promoted, given up or reaped; `PeerMap`,
   the authenticated peers (`install`, `take`, and `get_mut`, `values_mut`
   and `iter_mut` for a change to a peer that leaves the map as it is); and
-  `BindMap`, our session indices and the peer each names (`bind`, `unbind`),
-  which `Node` holds (`peers_by_index`).
+  `BindMap`, our session indices and the peer each names (`bind`, `unbind`).
 - `RedialMap`, in `maps.rs`: a cache of the settlement core's pending
   redials, one per held identity at most, each naming the inbound link its
   leg runs on and the index its msg2 named, for the dataplane's lookup by
@@ -193,6 +203,6 @@ drops its transports before the peers with their connected sockets;
   compiled under `cfg(test)`, for which
   `crates/fips/src/node/tests/survivors.rs` scans. A map's own `raw` marks the map
   planted, and the live audit then skips the node; the table's `raw_links`,
-  `raw_core`, `raw_parts`, `raw_indices`, `raw_handshakes` and `raw_limiter` mark
-  nothing themselves.
+  `raw_core`, `raw_parts`, `raw_indices`, `raw_handshakes`, `raw_by_index`,
+  `raw_limiter` and `raw_paths` mark nothing themselves.
 - The unit tests are in `../tests/`.

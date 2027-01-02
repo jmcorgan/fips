@@ -127,10 +127,7 @@ impl Node {
             return;
         }
         let now = crate::time::mono_ms();
-        let inputs = self
-            .paths
-            .listings
-            .report(*peer, feed, transport, addr, now);
+        let inputs = self.peers.list_pair(*peer, feed, transport, addr, now);
         for input in inputs {
             self.step_path(peer, input).await;
         }
@@ -145,7 +142,7 @@ impl Node {
             // With multipath disabled nothing is listed, so nothing is
             // withdrawn.
             Advert::Gone(addr) => {
-                for input in self.paths.listings.withdraw(peer, addr) {
+                for input in self.peers.withdraw_pair(peer, addr) {
                     self.step_path(peer, input).await;
                 }
             }
@@ -161,12 +158,7 @@ impl Node {
             return;
         }
         let now = crate::time::mono_ms();
-        let peers = &self.peers;
-        let inputs = self
-            .paths
-            .listings
-            .expire(now, |peer| peers.contains_key(peer));
-        for (peer, input) in inputs {
+        for (peer, input) in self.peers.expire_pairs(now) {
             self.step_path(&peer, input).await;
         }
     }
@@ -201,7 +193,7 @@ impl Node {
         if !self.config().node.path.enabled {
             return;
         }
-        self.paths.listings.forget(peer);
+        self.peers.forget_pairs(peer);
         let config = self.config_of(peer);
         self.offer_configured(peer, config.as_ref()).await;
     }
@@ -304,7 +296,7 @@ impl Node {
         };
         let now = crate::time::mono_ms();
         for (feed, pairs) in [(Feed::Config, configured), (Feed::Nostr, advertised)] {
-            let inputs = self.paths.listings.list(*peer, feed, &pairs, now);
+            let inputs = self.peers.list_pairs(*peer, feed, &pairs, now);
             for input in inputs {
                 self.step_path(peer, input).await;
             }

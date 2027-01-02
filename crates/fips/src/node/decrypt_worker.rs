@@ -113,7 +113,7 @@ pub(crate) struct DecryptJob {
     /// with the full ciphertext + tag intact.
     pub packet_data: Vec<u8>,
     /// Lookup key into the worker's owned session HashMap. Mirrors the
-    /// `peers_by_index` key on the Node side: `receiver_idx`.
+    /// `peers.by_index` key on the Node side: `receiver_idx`.
     pub cache_key: u32,
     /// Source kernel transport. Forwarded into the bounced
     /// `DecryptFallback` so rx_loop can update per-peer last-seen +
@@ -123,7 +123,7 @@ pub(crate) struct DecryptJob {
     pub _transport_id: TransportId,
     pub _remote_addr: TransportAddr,
     pub timestamp_ms: u64,
-    /// Source NodeAddr (looked up via `peers_by_index` on rx_loop).
+    /// Source NodeAddr (looked up via `peers.by_index` on rx_loop).
     /// Needed to attach to the bounced `DecryptFallback` so rx_loop
     /// can dispatch its legacy link-message handler.
     pub source_node_addr: NodeAddr,

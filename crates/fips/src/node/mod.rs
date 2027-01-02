@@ -486,8 +486,9 @@ pub struct Node {
     /// What the node holds of its peers: the authenticated peers, by their
     /// verified address, the settlement core, the links, the handshakes in
     /// flight, the dials whose connection is still opening, the pending redials,
-    /// the session indices that are out, the next link's number, the replay
-    /// records of closed links, and the limiter of msg1s. Declared after
+    /// the session indices that are out with the peer each names, the next link's
+    /// number, the replay records of closed links, the limiter of msg1s, and what
+    /// is kept beside the links' path machines. Declared after
     /// `runtime`, so that a node dropped without a stop drops its transports
     /// before the peers with their connected sockets.
     peers: settle::PeerTable,
@@ -542,14 +543,9 @@ pub struct Node {
     /// Time-series history of node-level metrics (1s/1m rings).
     stats_history: stats_history::StatsHistory,
 
-    // === Index-Based Session Dispatch ===
-    /// O(1) lookup: our_index → NodeAddr. Keyed by index alone: indices come
-    /// from one global allocator, so a frame carrying a known `receiver_idx`
-    /// resolves to its peer no matter which transport delivered it.
-    /// This maps our session index to the peer that uses it.
-    peers_by_index: settle::BindMap,
-    /// Budget for the line logged for a frame naming an index that is not in
-    /// `peers_by_index`; its sender is not authenticated.
+    // === Log Budgets ===
+    /// Budget for the line logged for a frame naming a session index that names
+    /// no peer; its sender is not authenticated.
     index_budget: diag::LogBudget,
     /// Budget for the line logged for a frame with an unknown FMP version;
     /// its sender is not authenticated.
@@ -565,13 +561,6 @@ pub struct Node {
     /// Budget for the line logged for an unknown link message type. One
     /// node-wide budget rather than one per peer, so it adds no per-peer state.
     msgtype_budget: diag::LogBudget,
-    /// The mutation lane's break `TreeCarryAcrossRestart`: the peer a
-    /// restart's removal took out, and when it was last sent a tree
-    /// announce, for the install that follows to carry.
-    tree_carry: Option<(NodeAddr, Option<u64>)>,
-    /// The node's side of the links' path machines: the connections a
-    /// machine asked for and the connections left to close.
-    paths: settle::PathDriver,
 
     // === Rate Limiting ===
     /// The clock [`Self::setup_now`] reads instead of [`HostClock`], so a
@@ -631,19 +620,6 @@ pub struct Node {
     /// What the node calls the others: the host map, and the display name
     /// each peer was given.
     names: names::Names,
-
-    /// Sessions whose recv cipher + replay window have been handed
-    /// off to a decrypt shard worker. Lookup gate on the hot receive
-    /// path: if the cache-key is in here, dispatch to worker; else
-    /// fall through to the legacy synchronous decrypt (test mode +
-    /// not-yet-registered first packets).
-    #[cfg(unix)]
-    pub(crate) decrypt_registered_sessions: std::collections::HashSet<u32>,
-
-    /// The buffer the links' rekey machines open frames into, kept across frames
-    /// so an open reuses its allocation. Its contents mean nothing between
-    /// calls.
-    open_buf: Vec<u8>,
 }
 
 /// Build the msg1 limiter's two buckets and shared pending ceiling.
@@ -845,7 +821,6 @@ impl Node {
             stats: stats::NodeStats::new(),
             metrics,
             stats_history: stats_history::StatsHistory::new(),
-            peers_by_index: settle::BindMap::default(),
             // Raw clock on purpose: these budgets gate only log lines and are read
             // with raw instants too.
             index_budget: diag::LogBudget::new(std::time::Instant::now()),
@@ -853,8 +828,6 @@ impl Node {
             length_budget: diag::LogBudget::new(std::time::Instant::now()),
             handshake_budget: diag::LogBudget::new(std::time::Instant::now()),
             msgtype_budget: diag::LogBudget::new(std::time::Instant::now()),
-            tree_carry: None,
-            paths: settle::PathDriver::default(),
             #[cfg(test)]
             setup_clock: None,
             peer_error_budget: PeerBudget::new(),
@@ -872,9 +845,6 @@ impl Node {
             seq_origin: bloom::new_seq_origin(),
             names,
             path_mtus: PathMtus::new(),
-            #[cfg(unix)]
-            decrypt_registered_sessions: std::collections::HashSet::new(),
-            open_buf: Vec::new(),
         })
     }
 

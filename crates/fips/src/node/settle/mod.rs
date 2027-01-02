@@ -66,13 +66,13 @@ mod tests;
 
 pub(in crate::node) use params::leg_params;
 #[cfg(test)]
-pub(in crate::node) use peers::HandshakeMap;
-#[cfg(test)]
 pub(in crate::node) use peers::{
     BEACON_SILENCE, HEARD_REOFFER, LISTED_MAX, Listings, MDNS_REOFFER,
 };
+#[cfg(test)]
+pub(in crate::node) use peers::{BindMap, HandshakeMap};
 pub(in crate::node) use peers::{
-    BindMap, Feed, Lent, PathDriver, PeerMap, PeerTable, PendingConnect, Redial,
+    Feed, Lent, PathSteps, PeerMap, PeerTable, PendingConnect, Redial, pathed,
 };
 #[cfg(test)]
 pub(in crate::node) use peers::{LinkTable, recorded};
@@ -135,7 +135,7 @@ impl crate::node::Node {
     pub(in crate::node) fn planted(&self) -> bool {
         self.peers.links().planted()
             || self.peers.planted()
-            || self.peers_by_index.planted()
+            || self.peers.by_index().planted()
             || self.peers.handshakes().planted()
     }
 }

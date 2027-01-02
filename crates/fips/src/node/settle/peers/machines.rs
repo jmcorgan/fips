@@ -1,10 +1,13 @@
-//! The session indices, and the steps of a peer's machines that draw them or
-//! give them back.
+//! The session indices, the peer each names and the worker that holds its
+//! session, and the steps of a peer's machines that draw them or give them back.
 //!
 //! A peer's rekey machine takes an index for each session it opens, and a
 //! handshake takes one for its first. Both draw them from the one allocator
 //! held here, which is lent to a machine for the step alone and handed to
 //! nothing outside this owner.
+
+#[cfg(all(unix, any(test, debug_assertions)))]
+use std::collections::HashSet;
 
 use crate::config::MmpConfig;
 #[cfg(test)]
@@ -21,7 +24,7 @@ use fips_core::proto::rekey::{
 use fips_core::transport::{LinkId, LinkStats, TransportAddr, TransportId};
 use fips_core::utils::index::SessionIndex;
 
-use super::PeerTable;
+use super::{BindMap, PeerTable};
 use crate::utils::index::IndexAllocator;
 
 /// What a peer's machines are built or moved with, beside the index allocator
@@ -97,9 +100,58 @@ impl PeerTable {
         &mut self.indices
     }
 
+    /// Our session indices, and the peer whose session uses each, to read. An
+    /// index is taken from one allocator, so a frame that names a known one finds
+    /// its peer whichever transport delivered it.
+    pub(in crate::node) fn by_index(&self) -> &BindMap {
+        &self.by_index
+    }
+
+    /// `index` names `peer` from here on.
+    pub(in crate::node) fn bind(&mut self, index: u32, peer: NodeAddr) {
+        self.by_index.bind(index, peer);
+    }
+
+    /// `index` names no peer any more.
+    pub(in crate::node) fn unbind(&mut self, index: u32) {
+        self.by_index.unbind(&index);
+    }
+
+    /// The bound indices themselves, for a test that writes them past their
+    /// writers.
+    #[cfg(test)]
+    pub(in crate::node) fn raw_by_index(&mut self) -> &mut BindMap {
+        &mut self.by_index
+    }
+
+    /// Whether a decrypt worker holds the session of our `index`, and so opens
+    /// its frames.
+    #[cfg(unix)]
+    pub(in crate::node) fn on_worker(&self, index: u32) -> bool {
+        self.on_workers.contains(&index)
+    }
+
+    /// The indices whose sessions the decrypt workers hold, for the audit and for
+    /// a test.
+    #[cfg(all(unix, any(test, debug_assertions)))]
+    pub(in crate::node) fn on_workers(&self) -> &HashSet<u32> {
+        &self.on_workers
+    }
+
+    /// A decrypt worker took the session of our `index`.
+    #[cfg(unix)]
+    pub(in crate::node) fn worker_took(&mut self, index: u32) {
+        self.on_workers.insert(index);
+    }
+
+    /// The decrypt workers were told to let the session of our `index` go.
+    #[cfg(unix)]
+    pub(in crate::node) fn worker_dropped(&mut self, index: u32) {
+        self.on_workers.remove(&index);
+    }
+
     /// Step `peer`'s link rekey machine with `input` at `now`, lending it the
-    /// node's keys `local`, whether a decrypt-worker pool runs and the buffer
-    /// it opens a frame into. `None` when no such peer is held.
+    /// node's keys `local` and whether a decrypt-worker pool runs. `None` when no such peer is held.
     pub(in crate::node) fn step_link(
         &mut self,
         peer: &NodeAddr,
@@ -107,10 +159,10 @@ impl PeerTable {
         input: Input<'_, LinkProfile>,
         local: &NodeKeys,
         workers: bool,
-        scratch: &mut Vec<u8>,
     ) -> Option<LinkOutputs> {
         let held = self.peers.get_mut(peer)?;
-        Some(held.step_link(now, input, &mut self.indices, local, workers, scratch))
+        let (indices, scratch) = (&mut self.indices, &mut self.open_buf);
+        Some(held.step_link(now, input, indices, local, workers, scratch))
     }
 
     /// Start `peer`'s own rekey at `now` whatever the link's age, as
@@ -138,10 +190,10 @@ impl PeerTable {
         hint: FrameHint,
         local: &NodeKeys,
         workers: bool,
-        scratch: &mut Vec<u8>,
     ) -> Option<Framed<LinkProfile>> {
         let held = self.peers.get_mut(peer)?;
-        Some(held.step_frame(now, buf, hint, &mut self.indices, local, workers, scratch))
+        let (indices, scratch) = (&mut self.indices, &mut self.open_buf);
+        Some(held.step_frame(now, buf, hint, indices, local, workers, scratch))
     }
 
     /// The peer a handshake authenticated, for the caller to install, and what

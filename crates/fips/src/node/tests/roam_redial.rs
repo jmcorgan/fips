@@ -191,7 +191,7 @@ pub(super) struct Pair {
 /// is armed.
 pub(super) async fn tick(node: &mut Node) {
     node.tick(false).await;
-    if node.paths.armed() {
+    if node.peers.paths().armed() {
         node.path_tick().await;
     }
 }
@@ -1271,7 +1271,7 @@ async fn swap_frees_the_old_link(workers: bool) {
         p.map(|p| p.link_id() != old_link),
         b.peers.links().get(&old_link).is_none(),
         !b.peers.indices().is_allocated(old_index),
-        !b.peers_by_index.contains_key(&old_index.as_u32()),
+        !b.peers.by_index().contains_key(&old_index.as_u32()),
         p.map(|p| p.path_match(tid, &old_addr)),
     );
     let works = pair.heartbeat(0, 1).await && pair.heartbeat(1, 0).await;

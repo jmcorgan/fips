@@ -931,7 +931,7 @@ async fn switch_rekeying(on: TransportId) -> (bool, bool) {
         let peer = nodes[0].node.get_peer(&b).expect("A keeps B");
         !peer.rekey_in_progress()
             && peer.pending_our_index() == Some(index)
-            && nodes[0].node.peers_by_index.get(&index.as_u32()) == Some(&b)
+            && nodes[0].node.peers.by_index().get(&index.as_u32()) == Some(&b)
     };
     if !completed {
         cleanup_nodes(&mut nodes).await;

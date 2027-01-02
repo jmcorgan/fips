@@ -105,7 +105,7 @@ fn plus_four_frame() -> Vec<u8> {
 fn map_sizes(node: &Node) -> [usize; 6] {
     [
         node.peers.len(),
-        node.peers_by_index.len(),
+        node.peers.by_index().len(),
         node.pending_outbound().len(),
         node.peers.links().len(),
         node.peers.links().index().len(),

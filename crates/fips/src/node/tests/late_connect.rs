@@ -72,7 +72,7 @@ async fn a_connection_that_opens_after_its_peer_was_removed_is_closed_after_30_s
     nodes[0].node.offer_path(&far, t2(), to.clone()).await;
     exchange(&mut nodes).await;
     assert_eq!(
-        nodes[0].node.paths.connects(&far).len(),
+        nodes[0].node.peers.paths().connects(&far).len(),
         1,
         "precondition: the node waits for a connection to the peer"
     );
@@ -80,7 +80,7 @@ async fn a_connection_that_opens_after_its_peer_was_removed_is_closed_after_30_s
     let npub = nodes[1].node.npub();
     nodes[0].node.api_disconnect(&npub).await.unwrap();
     assert!(
-        nodes[0].node.paths.connects(&far).is_empty(),
+        nodes[0].node.peers.paths().connects(&far).is_empty(),
         "precondition: it waits no longer"
     );
     assert!(

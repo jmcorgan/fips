@@ -200,7 +200,7 @@ fn opening(world: &World, at: usize) -> bool {
     let node = &world.nodes[at].node;
     node.peers
         .keys()
-        .any(|p| !node.paths.connects(p).is_empty())
+        .any(|p| !node.peers.paths().connects(p).is_empty())
 }
 
 /// Heal a leaf. Everything sent is handed over; then, until every pair of

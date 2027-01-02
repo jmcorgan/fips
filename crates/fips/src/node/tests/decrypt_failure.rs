@@ -40,7 +40,7 @@ fn held_count(node: &Node, node_addr: &NodeAddr, key: &u32, when: &str) -> u32 {
         .unwrap_or_else(|| panic!("peer present {when}"))
         .consecutive_decrypt_failures();
     assert_eq!(
-        node.peers_by_index.get(key),
+        node.peers.by_index().get(key),
         Some(node_addr),
         "peers_by_index still maps the index to the peer {when}"
     );
@@ -49,7 +49,7 @@ fn held_count(node: &Node, node_addr: &NodeAddr, key: &u32, when: &str) -> u32 {
 
 /// Drive a fully-promoted peer to twice the decrypt-failure threshold and
 /// verify one warning is logged at the threshold and the peer is kept in both
-/// `peers` and `peers_by_index`. A later run of failures, after a reset, warns
+/// `peers` and `peers.by_index`. A later run of failures, after a reset, warns
 /// again.
 #[test]
 fn reaching_the_decrypt_failure_threshold_logs_one_warning_and_keeps_the_peer() {
@@ -185,7 +185,7 @@ async fn frames_naming_unknown_or_orphaned_indices_are_counted_and_served_and_to
     assert_eq!(dataplane_drops(&node), (Some(0), Some(0)));
 
     let unknown = our_index.as_u32().wrapping_add(1);
-    assert!(!node.peers_by_index.contains_key(&unknown));
+    assert!(!node.peers.by_index().contains_key(&unknown));
     node.handle_encrypted_frame(frame_naming(transport_id, unknown))
         .await;
     assert_eq!(
@@ -196,7 +196,7 @@ async fn frames_naming_unknown_or_orphaned_indices_are_counted_and_served_and_to
 
     let orphaned = our_index.as_u32().wrapping_add(2);
     let gone = NodeAddr::from_bytes([0x77; 16]);
-    node.peers_by_index.raw().insert(orphaned, gone);
+    node.peers.raw_by_index().raw().insert(orphaned, gone);
     node.handle_encrypted_frame(frame_naming(transport_id, orphaned))
         .await;
     assert_eq!(
@@ -205,7 +205,7 @@ async fn frames_naming_unknown_or_orphaned_indices_are_counted_and_served_and_to
         "a frame naming an index left on a removed peer must be counted as orphaned"
     );
     assert!(
-        !node.peers_by_index.contains_key(&orphaned),
+        !node.peers.by_index().contains_key(&orphaned),
         "the orphaned entry is removed with the drop"
     );
 
@@ -246,7 +246,7 @@ async fn a_job_dropped_at_a_full_decrypt_channel_is_counted_in_dataplane_metrics
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);
     assert!(
-        node.decrypt_registered_sessions.contains(&index.as_u32()),
+        node.peers.on_worker(index.as_u32()),
         "precondition: the session is registered with the worker"
     );
     assert_eq!(decrypt_queue_full(&node), Some(0));

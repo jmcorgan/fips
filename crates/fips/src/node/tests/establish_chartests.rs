@@ -184,7 +184,7 @@ async fn chartest_msg1_epoch_restart_replaces_active_peer() {
     );
     let our_index = peer.our_index().expect("promoted peer has our_index");
     assert!(
-        node.peers_by_index.contains_key(&our_index.as_u32()),
+        node.peers.by_index().contains_key(&our_index.as_u32()),
         "fresh session index registered in peers_by_index"
     );
     assert_eq!(node.peer_count(), 1, "old peer removed, new peer added");
@@ -338,7 +338,7 @@ async fn chartest_msg1_duplicate_active_same_epoch_resends_stored_msg2() {
         "existing peer untouched by a duplicate msg1"
     );
     assert!(
-        node.peers_by_index.is_empty(),
+        node.peers.by_index().is_empty(),
         "no new session index allocated on the duplicate path"
     );
 }
@@ -928,7 +928,7 @@ pub(super) fn sender_with_addr_relation(node: &Node, want_greater: bool) -> Iden
 
 /// Arm a local in-flight (initiator) rekey on `node`'s link to `sender`, as
 /// its link machine starts one, whatever the link's age: its index bound in
-/// `peers_by_index` for msg2 dispatch and its msg1 sent on the link. Returns
+/// `peers.by_index` for msg2 dispatch and its msg1 sent on the link. Returns
 /// the attempt's index.
 pub(super) async fn arm_local_rekey(
     node: &mut Node,
@@ -947,7 +947,7 @@ pub(super) async fn arm_local_rekey(
 /// Oracle: the new session lands in `pending_new_session` with a freshly
 /// allocated `pending_our_index` and `pending_their_index` == the rekey msg1
 /// sender index; the current session/index stay live and registered; the new
-/// index is additionally registered in `peers_by_index`; and a rekey msg2 is
+/// index is additionally registered in `peers.by_index`; and a rekey msg2 is
 /// emitted. The peer is neither replaced nor left `rekey_in_progress`.
 #[tokio::test]
 async fn chartest_msg1_rekey_responder_stores_pending_session() {
@@ -976,7 +976,7 @@ async fn chartest_msg1_rekey_responder_stores_pending_session() {
         assert!(p.pending_new_session().is_none());
         p.our_index().unwrap()
     };
-    assert!(node.peers_by_index.contains_key(&old_index.as_u32()));
+    assert!(node.peers.by_index().contains_key(&old_index.as_u32()));
     let index_count_before = node.peers.indices().count();
 
     // Age the live session past the 30s rekey gate (test-only seam).
@@ -1025,11 +1025,11 @@ async fn chartest_msg1_rekey_responder_stores_pending_session() {
     assert!(p.has_session(), "current session remains live");
 
     assert!(
-        node.peers_by_index.contains_key(&old_index.as_u32()),
+        node.peers.by_index().contains_key(&old_index.as_u32()),
         "current index still registered"
     );
     assert!(
-        node.peers_by_index.contains_key(&new_index.as_u32()),
+        node.peers.by_index().contains_key(&new_index.as_u32()),
         "new pending index registered"
     );
     assert_eq!(
@@ -1117,7 +1117,7 @@ async fn chartest_msg1_rekey_dual_init_we_win_drops_their_msg1() {
         "our rekey index retained"
     );
     assert!(
-        node.peers_by_index.contains_key(&rekey_index.as_u32()),
+        node.peers.by_index().contains_key(&rekey_index.as_u32()),
         "our rekey index still registered in peers_by_index"
     );
     assert_eq!(
@@ -1146,7 +1146,7 @@ async fn chartest_msg1_rekey_dual_init_we_win_drops_their_msg1() {
 /// responder.
 ///
 /// Oracle: our in-flight rekey is abandoned (`rekey_in_progress` cleared, the
-/// abandoned index freed and unregistered from `peers_by_index`), the new
+/// abandoned index freed and unregistered from `peers.by_index`), the new
 /// session is stored as pending with `pending_their_index` == the rekey msg1
 /// sender index, the pending index is registered, and a rekey msg2 is emitted.
 #[tokio::test]
@@ -1216,7 +1216,7 @@ async fn chartest_msg1_rekey_dual_init_we_lose_becomes_responder() {
         .expect("responder allocated a pending index");
 
     assert!(
-        !node.peers_by_index.contains_key(&rekey_index.as_u32()),
+        !node.peers.by_index().contains_key(&rekey_index.as_u32()),
         "abandoned rekey index unregistered"
     );
     assert!(
@@ -1224,7 +1224,7 @@ async fn chartest_msg1_rekey_dual_init_we_lose_becomes_responder() {
         "abandoned rekey index freed"
     );
     assert!(
-        node.peers_by_index.contains_key(&new_index.as_u32()),
+        node.peers.by_index().contains_key(&new_index.as_u32()),
         "new pending index registered"
     );
 
@@ -1282,7 +1282,7 @@ async fn abandoned_rekey_frees_its_index_and_clears_both_registries() {
         "control: the armed rekey holds an index"
     );
     assert!(
-        node.peers_by_index.contains_key(&rekey_index.as_u32()),
+        node.peers.by_index().contains_key(&rekey_index.as_u32()),
         "control: the rekey index is registered for dispatch"
     );
 
@@ -1308,7 +1308,7 @@ async fn abandoned_rekey_frees_its_index_and_clears_both_registries() {
         "and must free exactly one"
     );
     assert!(
-        !node.peers_by_index.contains_key(&rekey_index.as_u32()),
+        !node.peers.by_index().contains_key(&rekey_index.as_u32()),
         "the abandoned cycle must clear its dispatch registration"
     );
 
@@ -1320,7 +1320,7 @@ async fn abandoned_rekey_frees_its_index_and_clears_both_registries() {
         "the established session's own index must not be freed"
     );
     assert!(
-        node.peers_by_index.contains_key(&session_index.as_u32()),
+        node.peers.by_index().contains_key(&session_index.as_u32()),
         "the established session stays registered for dispatch"
     );
 }

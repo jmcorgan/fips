@@ -529,10 +529,7 @@ impl Node {
                         // installed as if sent the old peer's last tree
                         // announce.
                         if node_fault!(TreeCarryAcrossRestart) {
-                            self.tree_carry = self
-                                .peers
-                                .get(&gone)
-                                .map(|p| (gone, p.last_tree_announce_sent_ms()));
+                            self.peers.carry_tree(&gone);
                         }
                     } else {
                         debug!(

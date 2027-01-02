@@ -98,7 +98,7 @@ fn sizes(node: &Node, others: &[NodeAddr]) -> Vec<(&'static str, usize)> {
         ("pending_outbound", node.pending_outbound().len()),
         ("links", node.peers.links().len()),
         ("addr_to_link", node.peers.links().index().len()),
-        ("peers_by_index", node.peers_by_index.len()),
+        ("peers_by_index", node.peers.by_index().len()),
         ("index_allocator", node.peers.indices().count()),
         ("link_records", node.peers.records()),
         (

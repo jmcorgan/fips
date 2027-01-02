@@ -1392,7 +1392,7 @@ async fn a_rekey_msg1_is_answered_on_its_connection_only_on_the_established_tran
         let indexed = node.get_peer(&sender_addr).is_some_and(|p| {
             p.link_bindings()
                 .iter()
-                .any(|&((t, i), _)| t == arrival && node.peers_by_index.contains_key(&i))
+                .any(|&((t, i), _)| t == arrival && node.peers.by_index().contains_key(&i))
         });
         stop_all(&mut node).await;
         println!(

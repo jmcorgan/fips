@@ -4,23 +4,21 @@
 //! The link table opens a record with each link and retires it with the
 //! link; a promotion holds it for the peer it installs and gives the join the
 //! link, so the new bundle's original path is recorded Live. Every other
-//! change to a record is a core input the join gives: [`pathed`] runs what a
-//! step of a link's bundle returned through it, [`Node::roamed`] a one-path
-//! roam or a bind, which the bundle reports in no output, and [`Node::feed`]
-//! applies each input to the record. Nothing reads the records to decide
-//! anything until the core decides the index and the close rule; the live
-//! audit holds them to each held link's bundle.
+//! change to a record is a core input the join gives: `pathed`, in
+//! `../peers/paths.rs`, runs what a step of a link's bundle returned through it,
+//! [`Node::roamed`] a one-path roam or a bind, which the bundle reports in no
+//! output, and [`Node::feed`] applies each input to the record. Nothing reads
+//! the records to decide anything until the core decides the index and the
+//! close rule; the live audit holds them to each held link's bundle.
 
 use super::super::peers::pair;
 use crate::identity::OsEntropy;
 use crate::node::{AddrKey, Node};
-use crate::peer::{LinkProfile, PeerBundle, PeerClock, PeerInstant, UdpSlot};
+use crate::peer::{LinkProfile, PeerClock, UdpSlot};
 use crate::proto::settle::input::Input;
-use crate::proto::settle::join::{self, Event, Joined, Step, join};
-use crate::proto::settle::links::{LinkNo, Proven};
+use crate::proto::settle::join::{Event, Step, join};
 use crate::transport::Link;
 use fips_core::identity::NodeAddr;
-use fips_core::proto::path::{Outputs, PathRef};
 use fips_core::transport::LinkId;
 
 /// `link` as it goes into the link table, with the wall time it was created
@@ -32,39 +30,6 @@ pub(in crate::node) fn stamped(mut link: Link) -> Link {
         link.set_created_at(crate::time::wall_ms());
     }
     link
-}
-
-/// What the core's join says of one step of a link's bundle: each output,
-/// and after it the core input it stands for, if any.
-pub(in crate::node) type PathSteps = Joined<LinkProfile, UdpSlot, PeerInstant>;
-
-/// What the step of `peer`'s bundle that returned `out` stands for, read from
-/// `bundle` after the step: each output, then the core input it stands for on
-/// `link`, the core's number for the peer's link, if the table holds one. A
-/// path the step released belongs to `released` where it is given, the link
-/// a move left, and to `link` otherwise. A step with no bundle or no link to
-/// read tells the core nothing. `None` only if the join refused the step,
-/// which it never does.
-pub(in crate::node) fn pathed(
-    peer: NodeAddr,
-    out: Outputs<UdpSlot>,
-    bundle: Option<&PeerBundle>,
-    link: Option<LinkNo>,
-    released: Option<LinkNo>,
-) -> Option<PathSteps> {
-    let read = |p: &PathRef| bundle.map_or(Proven::Probing, |b| join::proven(b, p));
-    let link = link.filter(|_| bundle.is_some());
-    let event = Event::Paths {
-        out,
-        read: &read,
-        link,
-        released,
-    };
-    let Ok(steps) = join::<LinkProfile, PeerClock, OsEntropy, UdpSlot>(peer, event) else {
-        debug_assert!(false, "the join refused a bundle's step");
-        return None;
-    };
-    Some(steps)
 }
 
 impl Node {

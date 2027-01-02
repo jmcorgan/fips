@@ -462,7 +462,7 @@ async fn a_worker_decrypt_failure_logs_the_frames_index_and_path() {
     let mut events = n0.runtime.pools.take_events().expect("the event receiver");
     let idx = n0.get_peer(&node1_addr).unwrap().our_index().unwrap();
     assert!(
-        n0.decrypt_registered_sessions.contains(&idx.as_u32()),
+        n0.peers.on_worker(idx.as_u32()),
         "the current session must be registered with the worker"
     );
 
@@ -542,7 +542,7 @@ async fn a_flood_of_unknown_index_frames_from_many_sources_logs_a_bounded_number
     // The budget fills when the node is built.
     let start = Instant::now();
     let mut node = make_node();
-    let (peers, indices) = (node.peers.len(), node.peers_by_index.len());
+    let (peers, indices) = (node.peers.len(), node.peers.by_index().len());
 
     let (logs, guard) = capture_logs_scoped();
     for i in 0..FRAMES {
@@ -579,7 +579,7 @@ async fn a_flood_of_unknown_index_frames_from_many_sources_logs_a_bounded_number
     }
     assert!(withheld + n <= FRAMES, "{withheld} withheld + {n} logged");
     assert_eq!(node.peers.len(), peers);
-    assert_eq!(node.peers_by_index.len(), indices);
+    assert_eq!(node.peers.by_index().len(), indices);
 }
 
 /// Both ends of one rekey log the same new session's tag on their completion,

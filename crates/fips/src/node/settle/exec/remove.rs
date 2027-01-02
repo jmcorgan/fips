@@ -212,10 +212,10 @@ impl Node {
         if !node_fault!(ReleaseKeepsPairOpen) {
             self.queue_closes(closes, *node_addr, link_id, true);
         }
-        self.paths.forget_waiting(node_addr);
+        self.peers.forget_waiting(node_addr);
 
         // Free session indices (current, rekey, pending, previous): unbind
-        // them from `peers_by_index` by index, whichever transport the peer
+        // them from `peers.by_index` by index, whichever transport the peer
         // is on now, revoke them from the decrypt workers that hold them,
         // and free them. The machine's replay record is filed under the peer
         // and its startup epoch, for the next link with the peer at that

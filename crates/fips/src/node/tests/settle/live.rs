@@ -218,8 +218,7 @@ async fn a_session_a_degraded_pool_refused_passes_the_live_audit() {
             .get_peer(nodes[1].node.node_addr())
             .and_then(|p| p.our_index())
             .map(|i| i.as_u32());
-        let refused =
-            current.is_some_and(|i| !nodes[0].node.decrypt_registered_sessions.contains(&i));
+        let refused = current.is_some_and(|i| !nodes[0].node.peers.on_worker(i));
         let count = audits(&nodes[0]);
         cleanup_nodes(&mut nodes).await;
         if refused {
@@ -283,8 +282,8 @@ async fn two_started_nodes_on_a_real_pool_pass_the_live_audit() {
         node_b.runtime.pools.decrypt().is_some(),
     ];
     let onworker = [
-        node_a.decrypt_registered_sessions.len(),
-        node_b.decrypt_registered_sessions.len(),
+        node_a.peers.on_workers().len(),
+        node_b.peers.on_workers().len(),
     ];
     node_a.stop().await.unwrap();
     node_b.stop().await.unwrap();

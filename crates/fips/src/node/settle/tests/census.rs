@@ -92,6 +92,10 @@ const NODE: &[(&str, Held)] = &[
             Facet::Silent,
             Facet::Replayed,
             Facet::Records,
+            Facet::PathConnects,
+            Facet::PathCloses,
+            Facet::PathListings,
+            Facet::PathCarrier,
         ]),
     ),
     ("sessions", Facets(&[Facet::Session])),
@@ -104,25 +108,11 @@ const NODE: &[(&str, Held)] = &[
     ("stats", Exempt(COUNTS)),
     ("metrics", Exempt(COUNTS)),
     ("stats_history", Exempt(COUNTS)),
-    ("peers_by_index", Table),
     ("index_budget", Exempt(LATCH)),
     ("version_budget", Exempt(LATCH)),
     ("length_budget", Exempt(LATCH)),
     ("handshake_budget", Exempt(LATCH)),
     ("msgtype_budget", Exempt(LATCH)),
-    (
-        "tree_carry",
-        Exempt("a mutation-lane break's stamp, taken by the install that follows"),
-    ),
-    (
-        "paths",
-        Facets(&[
-            Facet::PathConnects,
-            Facet::PathCloses,
-            Facet::PathListings,
-            Facet::PathCarrier,
-        ]),
-    ),
     ("setup_clock", Exempt(TEST)),
     ("peer_error_budget", Exempt(BUDGET)),
     ("coord_hint_budget", Exempt(BUDGET)),
@@ -136,14 +126,6 @@ const NODE: &[(&str, Held)] = &[
     ("last_mesh_size_log", Exempt(PACING)),
     ("seq_origin", Exempt(NODE_WIDE)),
     ("names", Exempt(FROM_FILES)),
-    (
-        "decrypt_registered_sessions",
-        Exempt(
-            "follows the rekey machine's indices: registered as a worker takes a \
-             session, dropped at its revoke",
-        ),
-    ),
-    ("open_buf", Exempt(OPEN_BUF)),
 ];
 
 /// Every field of the peer table, with what holds it.
@@ -168,6 +150,28 @@ const PEERS: &[(&str, Held)] = &[
     ("next_link", Exempt("an allocator's next value")),
     ("records", Facets(&[Facet::Records])),
     ("limiter", Exempt(BUDGET)),
+    ("by_index", Table),
+    (
+        "on_workers",
+        Exempt(
+            "follows the rekey machine's indices: registered as a worker takes a \
+             session, dropped at its revoke",
+        ),
+    ),
+    ("open_buf", Exempt(OPEN_BUF)),
+    (
+        "paths",
+        Facets(&[
+            Facet::PathConnects,
+            Facet::PathCloses,
+            Facet::PathListings,
+            Facet::PathCarrier,
+        ]),
+    ),
+    (
+        "tree_carry",
+        Exempt("a mutation-lane break's stamp, taken by the install that follows"),
+    ),
 ];
 
 /// Every field of the node's probes, with what holds it.
@@ -641,7 +645,7 @@ fn a_struct_and_the_field_that_holds_it_name_the_same_facets() {
         (("Node", NODE), "sessions", ("Sessions", SESSIONS)),
         (("Node", NODE), "supervisor", ("Supervisor", SUPERVISOR)),
         (("Node", NODE), "names", ("Names", NAMES)),
-        (("Node", NODE), "paths", ("PathDriver", PATH_DRIVER)),
+        (("PeerTable", PEERS), "paths", ("PathDriver", PATH_DRIVER)),
         (("Transports", TRANSPORTS), "adopted", ("Adopted", ADOPTED)),
         (("Node", NODE), "runtime", ("Runtime", RUNTIME)),
         (("Runtime", RUNTIME), "seams", ("Seams", SEAMS)),
@@ -723,10 +727,8 @@ fn every_exemption_has_a_reason_every_facet_a_field_and_every_map_wrapper_the_ta
 
     for (_, field, ty) in fields(&NODE_SOURCE, "Node") {
         let listed = NODE.iter().find(|(f, _)| *f == field).map(|(_, held)| held);
-        // The peer table and the path driver are no map wrappers. Their own
-        // fields are listed, and the table's are asked below.
-        let parts = ["settle::PeerTable", "settle::PathDriver"];
-        let wrapper = ty.starts_with("settle::") && !parts.contains(&ty);
+        // The peer table is no map wrapper: its own fields are asked below.
+        let wrapper = ty.starts_with("settle::") && ty != "settle::PeerTable";
         assert_eq!(
             wrapper,
             matches!(listed, Some(Table)),

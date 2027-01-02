@@ -3,7 +3,7 @@
 //!
 //! A link's session indices are leased by its rekey machine (current,
 //! pending and previous sessions, and its rekey handshake in flight) and by
-//! the shell (a link setup's carrier). `peers_by_index` and the decrypt
+//! the shell (a link setup's carrier). `peers.by_index` and the decrypt
 //! workers change only by the machine's outputs. The test drives two
 //! loopback nodes through every rekey step and checks, after each, that the
 //! map holds exactly the indices the machines bind, keyed by the index alone
@@ -20,7 +20,7 @@ use super::spanning_tree::{
 };
 use super::*;
 
-/// Check, at `step`, that `node`'s `peers_by_index` maps exactly the indices
+/// Check, at `step`, that `node`'s `peers.by_index` maps exactly the indices
 /// its peers' link machines bind, each to the peer that binds it, that its
 /// allocator holds those indices and the shell's own leases (a handshake
 /// carrier) and nothing else, and, when it
@@ -35,7 +35,7 @@ pub(super) fn audit(node: &Node, step: &str) {
         for peer in node.peers.values() {
             let current = peer.our_index().unwrap().as_u32();
             assert!(
-                node.decrypt_registered_sessions.contains(&current),
+                node.peers.on_worker(current),
                 "{step}: the workers must hold every current session"
             );
         }
@@ -85,7 +85,7 @@ async fn steps(workers: bool) {
     #[cfg(unix)]
     if workers {
         assert_eq!(
-            nodes[0].node.decrypt_registered_sessions.len(),
+            nodes[0].node.peers.on_workers().len(),
             1,
             "precondition: the promotion offered node 0's current session to the workers"
         );

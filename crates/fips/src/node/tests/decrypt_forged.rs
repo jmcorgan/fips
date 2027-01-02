@@ -136,7 +136,7 @@ async fn twenty_five_forged_frames_on_a_live_peers_index_from_another_address_le
             "a forged frame from an address no path of the link holds counts nothing"
         );
         assert_eq!(
-            nodes[1].node.peers_by_index.get(&key),
+            nodes[1].node.peers.by_index().get(&key),
             Some(&addr0),
             "the index still maps to node 0 after forged frame {n}"
         );
@@ -193,10 +193,7 @@ async fn twenty_five_forged_frames_failing_in_the_decrypt_worker_leave_the_peer_
     let offer = nodes[1].node.get_peer(&addr0).unwrap().offer_to_workers();
     nodes[1].node.run_link_outputs(&addr0, offer);
     assert!(
-        nodes[1]
-            .node
-            .decrypt_registered_sessions
-            .contains(&index.as_u32()),
+        nodes[1].node.peers.on_worker(index.as_u32()),
         "precondition: node 0's session is registered with the worker"
     );
     let mut events = nodes[1]
@@ -416,7 +413,7 @@ async fn a_short_authentic_frame_resets_the_count_on_the_worker_path() {
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);
     assert!(
-        node.decrypt_registered_sessions.contains(&index.as_u32()),
+        node.peers.on_worker(index.as_u32()),
         "precondition: the session is registered with the worker"
     );
     let mut events = node

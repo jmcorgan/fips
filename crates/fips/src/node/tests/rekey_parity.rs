@@ -922,7 +922,7 @@ async fn a_cross_connection_move_abandons_our_rekey_ends_the_drain_and_keeps_the
     assert_eq!(peer.previous_our_index(), None, "the move ends S's drain");
     for (what, index) in [("drained", drained), ("rekey attempt", attempt)] {
         assert!(
-            !nodes[s].node.peers_by_index.contains_key(&index.as_u32()),
+            !nodes[s].node.peers.by_index().contains_key(&index.as_u32()),
             "the {what} index is unbound at the move"
         );
     }

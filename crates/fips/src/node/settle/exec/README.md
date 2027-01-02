@@ -95,10 +95,9 @@ that stays on its link, and runs `ADOPT`.
   have their own statements, in `remove.rs` and `cross.rs`.
 - `links.rs`: `stamped`, which gives a link its creation time before it goes
   into the link table; and the feed of the settlement core's link records, which
-  the link table keeps beside its own: `pathed`, which runs what a step of a
-  link's bundle returned through the core's join, each output followed by
-  the core input it stands for, for the path machine's executor in
-  `../../handlers/path.rs`; `Node::roamed`, which tells the join of a
+  the link table keeps beside its own. What a step of a link's bundle returned
+  is joined with the core inputs it stands for by `pathed` in
+  `../peers/paths.rs`. Here are `Node::roamed`, which tells the join of a
   one-path roam, and whether the path was a standby one, or a bind, which
   the bundle reports in no output, for the
   frame's accounting in `../../dataplane/encrypted.rs`; and `Node::feed`,

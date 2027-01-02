@@ -65,7 +65,9 @@ tests.
   handshake takes its entry and its link, that a dial still connecting is
   taken by its place and forgotten by its link, that a tree announce held back is
   owed until one is sent, that an unsent counter counts only for the session it
-  was taken from, and that a cutover starts a session's counts again.
+  was taken from, that a cutover starts a session's counts again, when the path
+  tick has work, and that what the sources list for a peer goes once the peer is
+  not held.
 - `plan.rs`: each transition's plan against the statements its sites ran,
   in their order, written beside each effect; that every transition but a
   cutover has a list and every effect is in one; each announcing
@@ -85,7 +87,8 @@ tests.
   read, channel, log line or use of `Node`, and that its fields are private: its
   one file, or every source of its directory but the one named as the host's,
   which must still need to be left out, and offers only what is listed, since the
-  scan does not follow a call into it; and
+  scan does not follow a call into it; that no file of such a directory names the
+  executor (`../exec/`); and
   that every module with effects of its own is on its list of owners, and every
   kind of effect the node's queue takes on that list or on `fips-core`'s, whose
   owners that crate's tests scan. An owner there that asks for nothing through

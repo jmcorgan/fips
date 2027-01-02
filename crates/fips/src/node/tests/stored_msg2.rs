@@ -823,10 +823,11 @@ async fn peer_rekeys(c: &mut AfterCycle) -> ReceivedPacket {
     msg1
 }
 
-/// How many `peers_by_index` entries at `tn` name `peer`.
+/// How many `peers.by_index` entries at `tn` name `peer`.
 fn index_entries(tn: &TestNode, peer: &NodeAddr) -> usize {
     tn.node
-        .peers_by_index
+        .peers
+        .by_index()
         .values()
         .filter(|p| *p == peer)
         .count()
@@ -834,7 +835,7 @@ fn index_entries(tn: &TestNode, peer: &NodeAddr) -> usize {
 
 /// Whether `tn` still maps `index` to `peer`.
 fn maps_index(tn: &TestNode, peer: &NodeAddr, index: SessionIndex) -> bool {
-    tn.node.peers_by_index.get(&index.as_u32()) == Some(peer)
+    tn.node.peers.by_index().get(&index.as_u32()) == Some(peer)
 }
 
 /// B has just handled A's rekey msg1, which it must have answered: check B

@@ -140,7 +140,8 @@ async fn unkept_closed(
         .clone();
     let queued = nodes[0]
         .node
-        .paths
+        .peers
+        .paths()
         .closes(&b)
         .iter()
         .any(|(to, removed)| *to == q && *removed);
@@ -266,7 +267,7 @@ async fn restart(on: bool) {
 /// the readings of the old link are out of what [`Seen`] covers once the
 /// link is closed, so this asks for it by the link.
 fn reading_kept(node: &Node, old: Option<LinkId>) -> bool {
-    old.is_some_and(|o| !node.paths.carried(o).is_empty())
+    old.is_some_and(|o| !node.peers.paths().carried(o).is_empty())
 }
 
 /// Fail at `defect:` unless the replaced link's carrier reading outlived the

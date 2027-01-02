@@ -1993,7 +1993,8 @@ async fn a_responder_retires_an_unadopted_rekey_and_the_next_rekey_completes() {
     assert!(
         !nodes[1]
             .node
-            .peers_by_index
+            .peers
+            .by_index()
             .contains_key(&pending_idx.as_u32()),
         "the retired pending index must be unregistered"
     );
@@ -2916,7 +2917,8 @@ async fn a_rekey_answered_on_the_established_link_registers_its_index() {
     assert!(
         nodes[1]
             .node
-            .peers_by_index
+            .peers
+            .by_index()
             .contains_key(&pending_idx.as_u32()),
         "the pending index must be registered"
     );

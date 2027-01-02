@@ -124,7 +124,7 @@ async fn test_two_node_handshake_udp() {
     );
     let our_index_b = peer_a_on_b.our_index().expect("B should have our_index");
     assert!(
-        node_b.peers_by_index.contains_key(&our_index_b.as_u32()),
+        node_b.peers.by_index().contains_key(&our_index_b.as_u32()),
         "Node B peers_by_index should be populated"
     );
 
@@ -156,7 +156,7 @@ async fn test_two_node_handshake_udp() {
         "Peer B on A should have our_index matching what we allocated"
     );
     assert!(
-        node_a.peers_by_index.contains_key(&our_index_a.as_u32()),
+        node_a.peers.by_index().contains_key(&our_index_a.as_u32()),
         "Node A peers_by_index should be populated"
     );
 
@@ -365,7 +365,7 @@ async fn test_run_rx_loop_handshake() {
         "B should have their_index"
     );
     assert!(
-        node_b.peers_by_index.contains_key(&our_index_b.as_u32()),
+        node_b.peers.by_index().contains_key(&our_index_b.as_u32()),
         "Node B peers_by_index should be populated"
     );
 
@@ -406,7 +406,7 @@ async fn test_run_rx_loop_handshake() {
         "A should know B's index"
     );
     assert!(
-        node_a.peers_by_index.contains_key(&our_index_a.as_u32()),
+        node_a.peers.by_index().contains_key(&our_index_a.as_u32()),
         "Node A peers_by_index should be populated"
     );
 
@@ -1287,7 +1287,7 @@ const ORIGINAL: &str = "127.0.0.1:5000";
 /// session index inbound frames must name to reach it.
 ///
 /// `handle_encrypted_frame` looks a frame up by `receiver_idx` in
-/// `peers_by_index`, so a frame carrying this index reaches the decrypt and,
+/// `peers.by_index`, so a frame carrying this index reaches the decrypt and,
 /// from the link's original pair, bumps the peer's failure counter. That
 /// counter is how the tests below tell "the frame reached its handler" apart
 /// from "the frame was dropped before the dispatch": an unknown session is

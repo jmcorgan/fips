@@ -64,7 +64,7 @@ async fn peer_rekey_is_answered_and_drains_complete() {
     );
     let old = old_index.expect("precondition: A had an index before the rekey");
     assert!(
-        !nodes[1].node.peers_by_index.contains_key(&old.as_u32()),
+        !nodes[1].node.peers.by_index().contains_key(&old.as_u32()),
         "completing the drain must release the replaced session's index"
     );
     cleanup_nodes(&mut nodes).await;

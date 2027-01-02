@@ -474,7 +474,7 @@ async fn a_no_carrier_reading_stays_across_a_move_and_goes_with_the_peer() {
     loopback(&nodes[0], t2()).set_carrier(Some(false));
     crate::time::advance(Duration::from_millis(50));
     nodes[0].node.path_tick().await;
-    let before = nodes[0].node.paths.readings();
+    let before = nodes[0].node.peers.paths().readings();
     assert!(before > 0, "precondition: a reading of no carrier is kept");
     let held = nodes[0]
         .node
@@ -497,15 +497,15 @@ async fn a_no_carrier_reading_stays_across_a_move_and_goes_with_the_peer() {
         link,
         "precondition: the peer moved onto the dial's link"
     );
-    let after = nodes[0].node.paths.readings();
+    let after = nodes[0].node.peers.paths().readings();
     crate::time::advance(Duration::from_millis(50));
     nodes[0].node.path_tick().await;
-    let ticked = nodes[0].node.paths.readings();
+    let ticked = nodes[0].node.peers.paths().readings();
 
     nodes[0].node.remove_active_peer(&b);
     crate::time::advance(Duration::from_millis(50));
     nodes[0].node.path_tick().await;
-    let gone = nodes[0].node.paths.readings();
+    let gone = nodes[0].node.peers.paths().readings();
     cleanup_nodes(&mut nodes).await;
     assert_eq!(after, before, "defect: a move keeps the reading");
     assert_eq!(

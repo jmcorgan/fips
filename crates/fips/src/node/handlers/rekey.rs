@@ -251,14 +251,9 @@ impl Node {
         input: Input<'_, LinkProfile>,
     ) -> Option<LinkOutputs> {
         let workers = self.link_workers();
-        let out = self.peers.step_link(
-            node_addr,
-            peer_now(),
-            input,
-            &self.context.keys,
-            workers,
-            &mut self.open_buf,
-        )?;
+        let out =
+            self.peers
+                .step_link(node_addr, peer_now(), input, &self.context.keys, workers)?;
         self.sync_epoch(node_addr);
         Some(out)
     }
@@ -282,7 +277,6 @@ impl Node {
             hint,
             &self.context.keys,
             workers,
-            &mut self.open_buf,
         )?;
         self.sync_epoch(node_addr);
         Some(framed)
@@ -711,7 +705,7 @@ impl Node {
 
     /// Carry out the outputs of `node_addr`'s link rekey machine that change
     /// the node's index maps and worker registrations, front to back: bind
-    /// and unbind its indices in `peers_by_index`, offer receive halves to
+    /// and unbind its indices in `peers.by_index`, offer receive halves to
     /// the decrypt workers and tell the machine which ones a worker accepted,
     /// revoke them, and free released indices. The map and the workers are
     /// keyed by the index alone: indices come from one allocator, so a frame
@@ -725,12 +719,12 @@ impl Node {
             match output {
                 LinkOutput::Bind { index, .. } => {
                     act!(Act::Inner(Inner::Bound(index)));
-                    self.peers_by_index.bind(index, *node_addr);
+                    self.peers.bind(index, *node_addr);
                 }
                 LinkOutput::Unbind { index, .. } => {
                     act!(Act::Inner(Inner::Unbound(index)));
                     if !node_fault!(UnbindKept) {
-                        self.peers_by_index.unbind(&index);
+                        self.peers.unbind(index);
                     }
                 }
                 LinkOutput::Delegate {
@@ -796,7 +790,7 @@ impl Node {
                 replay_total,
             };
             if workers.register_session(cache_key, state) {
-                self.decrypt_registered_sessions.insert(cache_key);
+                self.peers.worker_took(cache_key);
                 let accepted = Input::Delegated { tag, only: () };
                 for output in self.step_link(node_addr, accepted).unwrap_or_default() {
                     debug!(

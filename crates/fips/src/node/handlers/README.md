@@ -106,8 +106,8 @@ re-exports `rekey::REKEY_HANDSHAKE`).
   transport facts and parameters (`path_params`), path messages
   (`path_message`), the executor of the machine's decisions (`step_path`,
   `release_path`, `drain_closes`), the path tick, which runs only while some
-  link has work (`armed`), and the local transport events the machines hear
-  (carrier, read for each link where `carrier_uses` says, interface
+  link has work (`PathDriver::armed`), and the local transport events the machines
+  hear (carrier, read for each link where `PeerTable::carrier_uses` says, interface
   presence, transport removal, and through `send_failed` an unreachable send
   or one that found its connection gone). With multipath disabled nothing is
   armed and no carrier watcher is opened.

@@ -89,6 +89,12 @@ fn an_owner_only_decides_and_the_scan_finds_a_planted_line_of_each_kind() {
         );
         for file in files {
             let source = read(&file);
+            // What carries an owner's decisions out reads the owner, and not the
+            // other way round.
+            assert!(
+                !tokens(&source).iter().any(|(_, word)| word == "exec"),
+                "defect: {file} names the executor of what it decides"
+            );
             let more = words(&source);
             let host = owner.host.filter(|(host, _)| *host == file);
             assert_eq!(

@@ -8,7 +8,9 @@ use crate::identity::OsEntropy;
 use crate::node::diag::{HsLine, REPEAT_SHOWN};
 use crate::peer::{LinkOutput, peer_now, test_caps, test_link_params};
 use fips_core::noise::{HandshakeState, NoiseSession};
+use fips_core::proto::path::PathRef;
 use fips_core::proto::rekey::{IndexLease, Input, NodeKeys, Record, Role, Slot};
+use fips_core::time::deadline;
 use fips_core::transport::LinkStats;
 use fips_core::utils::index::SessionIndex;
 
@@ -212,14 +214,7 @@ fn a_move_or_a_step_of_a_peer_not_held_takes_and_draws_no_index() {
     };
     assert_eq!(back.index(), index, "defect: another lease came back");
     table.free_lease(back);
-    let out = table.step_link(
-        peer.node_addr(),
-        peer_now(),
-        Input::Poll,
-        &local,
-        false,
-        &mut Vec::new(),
-    );
+    let out = table.step_link(peer.node_addr(), peer_now(), Input::Poll, &local, false);
     assert!(out.is_none(), "defect: a peer that is not held was stepped");
     assert_eq!(table.indices().count(), 0, "defect: an index is out");
 }
@@ -474,4 +469,101 @@ fn a_cutover_starts_the_counts_of_a_peers_session_again() {
         "defect: what the session before withheld"
     );
     assert_eq!(table.count_line(peer, kind), Some((2, None)));
+}
+
+/// The path tick has work while a machine waits for a connection or one is left
+/// to close, and until the earliest wake any machine asked for is due. What is
+/// taken is not there twice, and a removed peer's machine waits for nothing.
+#[test]
+fn the_path_tick_has_work_until_the_lists_are_taken_and_the_wake_is_past() {
+    let (mut table, peers) = holding(2);
+    let at = |n: u32| PathRef {
+        transport: TransportId::new(1),
+        addr: TransportAddr::from_string(&format!("loopback:{n}")),
+    };
+    assert!(!table.paths().armed(), "precondition: nothing to do");
+
+    for (n, peer) in (1..).zip([peers[0], peers[1], peers[0]]) {
+        table.wait_for(peer, at(n));
+    }
+    assert!(
+        table.paths().armed(),
+        "defect: a connection waited for is not seen to"
+    );
+    table.forget_waiting(&peers[1]);
+    assert_eq!(
+        table.take_waiting(),
+        [(peers[0], at(1)), (peers[0], at(3))],
+        "defect: the connections waited for, in the order asked"
+    );
+    assert!(table.take_waiting().is_empty(), "defect: taken twice");
+
+    table.close_later(at(4), peers[1], LinkId::new(1), true);
+    assert!(
+        table.paths().armed(),
+        "defect: a connection to close is not seen to"
+    );
+    let closing = table.take_closing();
+    let closing: Vec<_> = closing.iter().map(|job| (&job.addr, job.removed)).collect();
+    assert_eq!(
+        closing,
+        [(&at(4).addr, true)],
+        "defect: the connections to close"
+    );
+    assert!(
+        !table.paths().armed(),
+        "defect: there is work once all is done"
+    );
+
+    let now = peer_now();
+    let later = |ms| deadline(now, Duration::from_millis(ms));
+    for ms in [Some(20), Some(10), Some(30), None] {
+        table.wake_paths(ms.map(later));
+    }
+    assert!(table.paths().armed(), "defect: a wake is not waited for");
+    assert!(
+        table.paths_due(later(9)).is_none(),
+        "defect: a wake is due early"
+    );
+    assert_eq!(
+        table.paths_due(later(10)),
+        Some(Vec::new()),
+        "defect: the earliest wake is not due, or a machine with no work is stepped"
+    );
+    table.rewake_paths();
+    assert!(
+        !table.paths().armed(),
+        "defect: a wake no machine asks for is kept"
+    );
+}
+
+/// What the node's sources list for a peer goes once the peer is not held, with
+/// no input for a machine that is gone too. A held peer's lists stay.
+#[test]
+fn the_pairs_listed_for_a_peer_go_once_it_is_not_held() {
+    let (mut table, peers) = holding(2);
+    let (on, at) = (
+        TransportId::new(1),
+        TransportAddr::from_string("10.0.0.1:1"),
+    );
+    for peer in &peers {
+        let offered = table.list_pair(*peer, Feed::Beacon, on, at.clone(), 1000);
+        assert_eq!(offered.len(), 1, "precondition: the pair is offered");
+    }
+    let listed = |table: &PeerTable| -> Vec<usize> {
+        let lists = table.paths().listings();
+        let of = |peer| lists.listed(peer, Feed::Beacon).len();
+        peers.iter().map(of).collect()
+    };
+    assert!(table.expire_pairs(1000).is_empty(), "precondition");
+    assert_eq!(listed(&table), [1, 1], "defect: a held peer's list went");
+
+    table
+        .take(&peers[1])
+        .expect("precondition: the peer is held");
+    assert!(
+        table.expire_pairs(1000).is_empty(),
+        "defect: an input for a peer that is not held"
+    );
+    assert_eq!(listed(&table), [1, 0], "defect: whose lists are left");
 }

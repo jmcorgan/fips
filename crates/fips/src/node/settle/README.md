@@ -33,8 +33,9 @@ field, at once.
   links with the lookup by pair, the handshakes in flight, the dials whose
   connection is still opening, the pending redials, the index allocator, the
   next link's number, the replay records of closed links and the limiter of
-  msg1s. The wrapper of the bound session indices, which `Node` still holds as a
-  field, is defined there too. It has a README of its own.
+  msg1s; the lookup of a peer by our session index, with the indices whose
+  sessions are on decrypt workers; and what is kept beside the links' path
+  machines. It has a README of its own.
 - `params.rs`: `settle_params`, the settlement core's parameters for a
   node's configuration: the core's defaults with the handshake timeout,
   the msg1 resend interval, multiplier and count, the cap on answers in

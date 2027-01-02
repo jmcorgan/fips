@@ -295,7 +295,7 @@ async fn test_acl_rejected_msg1_leaves_no_registry_trace() {
     assert_eq!(node_b.peer_count(), 0);
     assert_eq!(node_b.link_count(), 0);
     assert!(
-        node_b.peers_by_index.is_empty(),
+        node_b.peers.by_index().is_empty(),
         "an ACL-denied msg1 must allocate no session index"
     );
     assert_eq!(

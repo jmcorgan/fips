@@ -281,7 +281,8 @@ fn closed_by_removal(
     asked: &[(String, usize)],
 ) -> Vec<String> {
     let mut closed: Vec<String> = node
-        .paths
+        .peers
+        .paths()
         .closes(peer)
         .iter()
         .filter(|(_, removed)| *removed)
@@ -331,7 +332,7 @@ async fn removed_as_its_cells_say(nodes: &mut [TestNode], script: &Script) -> Le
         machine.as_deref() == Some("None; bound []"),
         "defect: the machine {t:?} closed leaves an index bound to the peer: {machine:?}"
     );
-    let carried = nodes[0].node.paths.carried(facts.link);
+    let carried = nodes[0].node.peers.paths().carried(facts.link);
     let mut closed = closed_by_removal(&nodes[0].node, &b, &also, &asked);
     if script.cause == Cause::Admin {
         // Closed by the disconnect itself, guard or not.

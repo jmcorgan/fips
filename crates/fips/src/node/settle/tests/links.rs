@@ -84,7 +84,7 @@ fn the_core_records_a_link_from_its_open_to_its_close_or_its_forget() {
 /// record stays not capable.
 #[test]
 fn a_link_turning_capable_marks_the_nodes_record_capable() {
-    use crate::node::settle::exec::pathed;
+    use crate::node::settle::pathed;
     use crate::proto::settle::join::Step;
     use fips_core::proto::path::Output;
 

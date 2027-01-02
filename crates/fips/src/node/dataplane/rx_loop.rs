@@ -535,7 +535,7 @@ impl Node {
                     ).await;
                     let _ = response_tx.send(response);
                 }
-                _ = path_tick.tick(), if self.paths.armed() => {
+                _ = path_tick.tick(), if self.peers.paths().armed() => {
                     mark!(Mark::Arm(Arm::PathTick));
                     self.path_tick().await;
                 }

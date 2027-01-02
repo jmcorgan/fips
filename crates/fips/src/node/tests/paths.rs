@@ -1450,18 +1450,25 @@ async fn the_path_tick_is_disarmed_and_steps_nothing_without_work() {
     let b = *nodes[1].node.node_addr();
     // A step of a disabled machine, as a path message or a tick makes.
     nodes[0].node.step_path(&b, Input::Poll).await;
-    assert!(!nodes[0].node.paths.armed(), "nothing to do when disabled");
+    assert!(
+        !nodes[0].node.peers.paths().armed(),
+        "nothing to do when disabled"
+    );
     for _ in 0..100 {
         crate::time::advance(Duration::from_millis(50));
         nodes[0].node.path_tick().await;
     }
-    assert_eq!(nodes[0].node.paths.polls, 0, "no machine stepped in 5 s");
-    assert!(!nodes[0].node.paths.armed());
+    assert_eq!(
+        nodes[0].node.peers.paths().polls,
+        0,
+        "no machine stepped in 5 s"
+    );
+    assert!(!nodes[0].node.peers.paths().armed());
     cleanup_nodes(&mut nodes).await;
 
     let (mut nodes, b, _, _) = two_transports(1280).await;
     assert!(
-        nodes[0].node.paths.armed(),
+        nodes[0].node.peers.paths().armed(),
         "two Live paths have probes due"
     );
     let wake = wake_at(&nodes[0], &b).expect("a machine of two paths has a wake");
@@ -1469,13 +1476,15 @@ async fn the_path_tick_is_disarmed_and_steps_nothing_without_work() {
     advance_to(wake, before);
     nodes[0].node.path_tick().await;
     assert_eq!(
-        nodes[0].node.paths.polls, 0,
+        nodes[0].node.peers.paths().polls,
+        0,
         "nothing is due before the wake"
     );
     crate::time::advance(before);
     nodes[0].node.path_tick().await;
     assert_eq!(
-        nodes[0].node.paths.polls, 1,
+        nodes[0].node.peers.paths().polls,
+        1,
         "the one machine due, at its wake"
     );
     cleanup_nodes(&mut nodes).await;
@@ -1563,15 +1572,17 @@ async fn a_probe_goes_out_when_its_path_is_due() {
 /// connection open sends the probe.
 #[tokio::test]
 async fn a_connection_oriented_candidate_is_probed_once_its_connection_opens() {
-    use crate::node::settle::PathDriver;
-    let mut driver = PathDriver::default();
-    assert!(!driver.armed());
+    let mut node = make_node();
+    assert!(!node.peers.paths().armed());
     let at = PathRef {
         transport: t2(),
         addr: TransportAddr::from_string("loopback:elsewhere"),
     };
-    driver.wait_for(NodeAddr::from_bytes([1; 16]), at);
-    assert!(driver.armed(), "a connection to settle arms the tick");
+    node.peers.wait_for(NodeAddr::from_bytes([1; 16]), at);
+    assert!(
+        node.peers.paths().armed(),
+        "a connection to settle arms the tick"
+    );
 
     let mut nodes = linked_pair(enabled(), enabled()).await;
     second_transport(&mut nodes[0], t2(), 1280);
@@ -1596,7 +1607,7 @@ async fn a_connection_oriented_candidate_is_probed_once_its_connection_opens() {
             .capable()
     );
     assert!(
-        nodes[0].node.paths.armed(),
+        nodes[0].node.peers.paths().armed(),
         "the connection to settle arms it"
     );
     nodes[0].node.path_tick().await;
@@ -2084,7 +2095,7 @@ async fn a_carrier_reading_goes_with_its_link_or_its_transport() {
     async fn read(nodes: &mut [TestNode]) -> usize {
         crate::time::advance(Duration::from_millis(50));
         nodes[0].node.path_tick().await;
-        nodes[0].node.paths.readings()
+        nodes[0].node.peers.paths().readings()
     }
 
     let (mut nodes, b, _, _) = two_transports(1280).await;

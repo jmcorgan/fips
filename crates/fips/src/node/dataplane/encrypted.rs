@@ -110,7 +110,7 @@ impl Node {
     pub(in crate::node) async fn handle_encrypted_frame(&mut self, packet: ReceivedPacket) {
         if let Some(header) = EncryptedHeader::parse(&packet.data) {
             let key = header.receiver_idx.as_u32();
-            if self.peers_by_index.get(&key).is_none()
+            if self.peers.by_index().get(&key).is_none()
                 && let Some((peer, redial)) = self.peers.redials().by_index(key)
                 && !self.redial_frame(peer, redial, &header, &packet).await
             {
@@ -135,7 +135,7 @@ impl Node {
         // one allocator, so the transport that delivered the frame plays no
         // part in finding its session.
         let key = header.receiver_idx.as_u32();
-        let node_addr = match self.peers_by_index.get(&key) {
+        let node_addr = match self.peers.by_index().get(&key) {
             Some(id) => *id,
             None => {
                 // The sender's address is not authenticated, so the line is
@@ -161,7 +161,7 @@ impl Node {
         };
 
         if !self.peers.contains_key(&node_addr) {
-            self.peers_by_index.unbind(&key);
+            self.peers.unbind(key);
             self.metrics()
                 .dataplane
                 .record_reject(DataplaneReject::OrphanedIndex);
@@ -183,7 +183,7 @@ impl Node {
         {
             let cache_key = header.receiver_idx.as_u32();
             if let Some(workers) = self.runtime.pools.decrypt().cloned()
-                && self.decrypt_registered_sessions.contains(&cache_key)
+                && self.peers.on_worker(cache_key)
             {
                 let job = crate::node::decrypt_worker::DecryptJob {
                     packet_data: packet.data,
@@ -572,10 +572,10 @@ impl Node {
                 let _spin_rtt = mmp.spin_bit.rx_observe(frame.sp, frame.counter, now_ms);
             }
         }
-        self.paths.fold(wake);
+        self.peers.wake_paths(wake);
         if let Some((link, from, standby)) = roamed {
             if let Some((transport, addr)) = &from {
-                self.paths.listings.left(node_addr, *transport, addr);
+                self.peers.left_pair(node_addr, *transport, addr);
             }
             let to = (frame.transport_id, frame.remote_addr.clone());
             self.roamed(*node_addr, link, from, &to, standby);
@@ -789,14 +789,14 @@ impl Node {
     /// unreachable to any in-flight OLD-K packet), at a cutover over a drain
     /// still open, on a cross-connection replacement, and when the peer is
     /// removed. Without these, the per-worker `sessions` HashMap and the
-    /// Node's `decrypt_registered_sessions` set would grow monotonically
+    /// peer table's set of the indices on workers would grow monotonically
     /// per rekey on long-lived peers.
     #[cfg(unix)]
     pub(in crate::node) fn unregister_decrypt_worker_session(&mut self, cache_key: u32) {
         if let Some(workers) = self.runtime.pools.decrypt() {
             workers.unregister_session(cache_key);
         }
-        self.decrypt_registered_sessions.remove(&cache_key);
+        self.peers.worker_dropped(cache_key);
     }
 
     /// Whether the current run of decryption failures on `node_addr`'s path

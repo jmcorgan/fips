@@ -254,9 +254,7 @@ impl Node {
         if node_fault!(NewPeerStartsRateLimited) {
             new_peer.set_last_tree_announce_sent_ms(Some(crate::time::mono_ms()));
         }
-        if let Some((carried, sent)) = self.tree_carry.take()
-            && carried == peer_node_addr
-        {
+        if let Some(sent) = self.peers.carried_tree(&peer_node_addr) {
             new_peer.set_last_tree_announce_sent_ms(sent);
         }
 

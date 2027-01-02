@@ -452,7 +452,7 @@ impl Rig {
         let node = &self.nodes[at].node;
         node.peers
             .keys()
-            .any(|p| !node.paths.connects(p).is_empty())
+            .any(|p| !node.peers.paths().connects(p).is_empty())
     }
 
     /// Whether node `from` holds node `to`.
@@ -645,7 +645,7 @@ fn show_view(v: &View) -> String {
 /// any is armed.
 async fn tick(node: &mut Node) {
     node.tick(false).await;
-    if node.paths.armed() {
+    if node.peers.paths().armed() {
         node.path_tick().await;
     }
 }

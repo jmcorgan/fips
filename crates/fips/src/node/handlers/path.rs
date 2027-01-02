@@ -9,24 +9,25 @@
 //! interface presence, a transport's removal, and a send to an address that
 //! is unreachable.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use fips_core::proto::path::wire::{PathAck, PathClose, PathProbe};
 use fips_core::proto::path::{
-    Class, Config, Env, Facts, Input, Kind, Medium, Output, Outputs, Params, PathRef, PathState,
-    Role, Why,
+    Class, Config, Facts, Input, Kind, Medium, Output, Outputs, Params, PathRef, PathState, Role,
+    Why,
 };
 use fips_core::proto::settle::join::Step;
 use tracing::{debug, info, trace, warn};
 
 use crate::config::{NodeConfig, PathKind, TransportRole};
 use crate::node::runtime::Transports;
-use crate::node::settle::exec::{PathSteps, Run, pathed};
+use crate::node::settle::exec::Run;
+use crate::node::settle::{PathSteps, pathed};
 use crate::node::{Node, TICK};
-use crate::peer::{PeerBundle, PeerInstant, UdpSlot, peer_now};
+use crate::peer::{UdpSlot, peer_now};
 use crate::transport::{ConnectionState, TransportHandle, TransportType};
 use fips_core::identity::NodeAddr;
 use fips_core::transport::{LinkId, TransportAddr, TransportId};
@@ -183,23 +184,6 @@ pub(crate) struct SendReport {
     pub dest: SocketAddr,
 }
 
-/// The transports `bundle`'s link has a use for carrier on, each with whether
-/// the link takes a loss there too, or a return alone. A link of several
-/// paths takes both on the transport of each path, in path order. A link
-/// whose peer is capable takes a return on every other transport with a pair
-/// held back, which the return releases (FRC-1203), however many paths it
-/// holds. For a peer not known to be capable a pair is not read for:
-/// releasing one would open capability probing.
-fn carrier_uses(bundle: &PeerBundle) -> impl Iterator<Item = (TransportId, bool)> {
-    let several = bundle.paths().len() > 1;
-    let used = bundle.paths().paths().iter().filter(move |_| several);
-    let capable = bundle.capable();
-    let held = bundle.candidates().iter();
-    let held = held.filter(move |e| capable && e.held());
-    used.map(|p| (p.transport_id(), true))
-        .chain(held.map(|e| (e.transport(), false)))
-}
-
 /// What running one step's outputs did that its caller must know.
 #[derive(Debug, Default)]
 pub(in crate::node) struct Ran {
@@ -290,28 +274,17 @@ impl Node {
             .peers
             .get(node_addr)
             .is_some_and(|p| !self.peer_allowed(p.identity()));
-        let Some(peer) = self.peers.get(node_addr) else {
+        // A peer with no machine has no instant read for it.
+        let held = self.peers.get(node_addr).and_then(|p| p.bundle());
+        if held.is_none() {
             return Ran::default();
-        };
-        let link = self.peers.links().no(&peer.link_id());
-        let Some(peer) = self.peers.get_mut(node_addr) else {
-            return Ran::default();
-        };
-        let cost = peer.live_cost();
-        let Some(bundle) = peer.bundle_mut() else {
-            return Ran::default();
-        };
+        }
         let facts = NodeFacts {
             transports: &self.runtime.transports,
             denied,
         };
-        let mut env = Env {
-            facts: &facts,
-            cost,
-        };
-        let out = bundle.step(peer_now(), input, &mut env);
-        self.paths.fold(bundle.next_wake());
-        let Some(steps) = pathed(*node_addr, out, Some(bundle), link, None) else {
+        let steps = self.peers.step_path(node_addr, peer_now(), input, &facts);
+        let Some(steps) = steps else {
             return Ran::default();
         };
         self.run_outputs(node_addr, steps, why).await
@@ -332,22 +305,11 @@ impl Node {
         self.read_carrier().await;
         self.poll_connects().await;
         let now = peer_now();
-        if self.paths.due(now) {
-            let due: Vec<NodeAddr> = self
-                .peers
-                .iter()
-                .filter(|(_, p)| wake_of(p.bundle()).is_some_and(|w| w <= now))
-                .map(|(addr, _)| *addr)
-                .collect();
+        if let Some(due) = self.peers.paths_due(now) {
             for node_addr in due {
-                #[cfg(test)]
-                {
-                    self.paths.polls += 1;
-                }
                 self.step_path(&node_addr, Input::Poll).await;
             }
-            let wakes = self.peers.values().filter_map(|p| wake_of(p.bundle()));
-            self.paths.rewake(wakes.min());
+            self.peers.rewake_paths();
         }
         self.drain_closes().await;
     }
@@ -361,7 +323,7 @@ impl Node {
     async fn poll_connects(&mut self) {
         #[cfg(test)]
         self.resync();
-        for (node_addr, to) in self.paths.take_waiting() {
+        for (node_addr, to) in self.peers.take_waiting() {
             let state = self
                 .runtime
                 .transports
@@ -369,7 +331,7 @@ impl Node {
                 .map(|t| t.connection_state(&to.addr));
             let ok = match state {
                 Some(ConnectionState::Connecting) => {
-                    self.paths.wait_for(node_addr, to);
+                    self.peers.wait_for(node_addr, to);
                     continue;
                 }
                 Some(ConnectionState::Connected) => true,
@@ -484,7 +446,7 @@ impl Node {
                             "Path connection not started"
                         );
                     }
-                    self.paths.wait_for(*node_addr, to);
+                    self.peers.wait_for(*node_addr, to);
                 }
                 // Read afresh: an earlier output of this step may have
                 // removed the peer.
@@ -495,16 +457,14 @@ impl Node {
                     }
                 }
                 Output::Released { to, driver, keep } => {
-                    self.paths.listings.left(node_addr, to.transport, &to.addr);
+                    self.peers.left_pair(node_addr, to.transport, &to.addr);
                     match link {
                         Some(link) => self.release_path(node_addr, link, to, driver, keep, false),
                         None => clear_slot(driver),
                     }
                 }
                 Output::Moved { from, to, driver } => {
-                    self.paths
-                        .listings
-                        .left(node_addr, from.transport, &from.addr);
+                    self.peers.left_pair(node_addr, from.transport, &from.addr);
                     clear_slot(driver);
                     let mut run = Run::followed(*node_addr, link, from, to);
                     self.run_now(&mut run);
@@ -766,7 +726,7 @@ impl Node {
     pub(in crate::node) async fn drain_closes(&mut self) {
         #[cfg(test)]
         self.resync();
-        for job in self.paths.take_closing() {
+        for job in self.peers.take_closing() {
             if !node_fault!(DrainReadsNothing) && self.in_use(job.transport, &job.addr, job.link) {
                 debug!(
                     peer = %self.peer_display_name(&job.node),
@@ -795,8 +755,8 @@ impl Node {
     }
 
     /// Read carrier on the interface-bound transports the links have a use
-    /// for it on ([`carrier_uses`]), and step each loss and each return into
-    /// the link it is one for (FRC-1203). The reading is kept per link, since
+    /// for it on (`PeerTable::carrier_uses`), and step each loss and each return
+    /// into the link it is one for (FRC-1203). The reading is kept per link, since
     /// the rule it serves is about a link: a link that joins it after another
     /// link read a loss sees that loss itself. A first reading of no carrier
     /// is a loss; a first reading of carrier records it without an edge, so a
@@ -817,26 +777,14 @@ impl Node {
     /// discovery tick, which serves a quiet link of one path where the link
     /// events could not be watched.
     pub(in crate::node) async fn read_carrier(&mut self) {
-        let mut used = Vec::new();
-        let mut keys = HashSet::new();
-        let mut links = HashSet::new();
-        for (node_addr, peer) in &self.peers {
-            links.insert(peer.link_id());
-            for (transport, losses) in peer.bundle().into_iter().flat_map(carrier_uses) {
-                let key = (peer.link_id(), transport);
-                if keys.insert(key) {
-                    used.push((key, *node_addr, losses));
-                }
-            }
-        }
         let transports = &self.runtime.transports;
-        self.paths.lapse(&keys, |link, transport| {
-            links.contains(&link) && transports.contains_key(&transport)
-        });
+        let used = self
+            .peers
+            .carrier_uses(|transport| transports.contains_key(transport));
         let mut read: HashMap<TransportId, Option<bool>> = HashMap::new();
         let mut edges = Vec::new();
-        for (key, node_addr, losses) in used {
-            let transport = key.1;
+        for at in used {
+            let transport = at.transport;
             // With no socket yet the first probe of a released pair could not
             // be sent. The interface's return releases it once there is one.
             let bound = self
@@ -844,7 +792,7 @@ impl Node {
                 .transports
                 .get(&transport)
                 .is_some_and(TransportHandle::is_bound);
-            if !losses && !bound {
+            if !at.losses && !bound {
                 continue;
             }
             let carrier = read.entry(transport).or_insert_with(|| {
@@ -857,19 +805,14 @@ impl Node {
             let Some(up) = *carrier else {
                 continue;
             };
-            if self.paths.carrier_read(key, up, losses) {
-                edges.push((node_addr, transport, up));
+            if self.peers.carrier_read(&at, up) {
+                edges.push((at.peer, transport, up));
             }
         }
         for (node_addr, transport, up) in edges {
             // Read afresh, since an earlier edge may have changed the link's
             // paths. A loss where only a pair is held back is dropped here.
-            let bundle = self.peers.get(&node_addr).and_then(|p| p.bundle());
-            let wanted = bundle
-                .into_iter()
-                .flat_map(carrier_uses)
-                .any(|(t, losses)| t == transport && (up || losses));
-            if wanted {
+            if self.peers.wants_carrier(&node_addr, transport, up) {
                 self.step_path(&node_addr, Input::Carrier { transport, up })
                     .await;
             }
@@ -1017,11 +960,6 @@ pub(in crate::node) async fn changed(watch: &CarrierWatch) {
         Some(never) => match *never {},
         None => std::future::pending().await,
     }
-}
-
-/// The next wake of `bundle`, if the peer holds one.
-fn wake_of(bundle: Option<&PeerBundle>) -> Option<PeerInstant> {
-    bundle.and_then(PeerBundle::next_wake)
 }
 
 /// Drop a released or moved path's connected UDP socket and its drain,

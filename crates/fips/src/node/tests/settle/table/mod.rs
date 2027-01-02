@@ -474,7 +474,8 @@ fn read(
                 )
             });
             let mut bound: Vec<u32> = node
-                .peers_by_index
+                .peers
+                .by_index()
                 .iter()
                 .filter(|(_, addr)| *addr == peer)
                 .map(|(index, _)| *index)
@@ -625,12 +626,19 @@ fn read(
             )
         ),
         Row::PathConnects => {
-            let connects: Vec<String> = node.paths.connects(peer).iter().map(named).collect();
+            let connects: Vec<String> = node
+                .peers
+                .paths()
+                .connects(peer)
+                .iter()
+                .map(named)
+                .collect();
             format!("{connects:?}")
         }
         Row::PathCloses => {
             let closes: Vec<String> = node
-                .paths
+                .peers
+                .paths()
                 .closes(peer)
                 .iter()
                 .map(|(to, removed)| format!("{} removed {removed}", named(to)))
@@ -641,8 +649,9 @@ fn read(
             let listed: Vec<Vec<String>> = feeds()
                 .into_iter()
                 .map(|feed| {
-                    node.paths
-                        .listings
+                    node.peers
+                        .paths()
+                        .listings()
                         .listed(peer, feed)
                         .into_iter()
                         .map(|(transport, addr)| named(&PathRef { transport, addr }))
@@ -654,7 +663,7 @@ fn read(
         Row::PathCarrier => {
             let kept: Vec<_> = covered(node, held)
                 .into_iter()
-                .map(|id| (id, node.paths.carried(id)))
+                .map(|id| (id, node.peers.paths().carried(id)))
                 .filter(|(_, t)| !t.is_empty())
                 .map(|(id, t)| (id, t.iter().map(TransportId::as_u32).collect::<Vec<_>>()))
                 .collect();
@@ -1021,7 +1030,7 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
                 .backoff_mut()
                 .record_failure(peer, Node::route_now());
         }
-        Row::PathConnects => node.paths.wait_for(*peer, spare),
+        Row::PathConnects => node.peers.wait_for(*peer, spare),
         Row::PathCloses => {
             // Another spare pair: a release unclaims its pair's index entry.
             // The core is told of the release after it, as the join tells
@@ -1045,13 +1054,11 @@ pub(super) async fn dirty_row(node: &mut Node, peer: &NodeAddr, row: Row) {
         }
         Row::PathListings => {
             let pairs = [(spare.transport, spare.addr.clone())];
-            node.paths
-                .listings
-                .list(*peer, Feed::Config, &pairs, now_ms());
+            node.peers.list_pairs(*peer, Feed::Config, &pairs, now_ms());
         }
         Row::PathCarrier => {
             if let Some(id) = node.get_peer(peer).map(ActivePeer::link_id) {
-                node.paths.plant_reading(id, spare.transport);
+                node.peers.raw_paths().plant_reading(id, spare.transport);
             }
         }
         Row::Records => {
@@ -1221,7 +1228,7 @@ async fn plant(node: &mut Node, peer: &NodeAddr, row: Row) -> bool {
             true
         }
         Row::RekeyMachine => {
-            node.peers_by_index.raw().insert(0x0dd_b1d, *peer);
+            node.peers.raw_by_index().raw().insert(0x0dd_b1d, *peer);
             true
         }
         // A held peer has no handshake entry, so one on its link is planted

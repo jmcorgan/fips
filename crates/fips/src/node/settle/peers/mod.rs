@@ -2,7 +2,8 @@
 //!
 //! [`PeerTable`] holds the authenticated peers, the settlement core, the links,
 //! the handshakes in flight, the dials still connecting, the pending redials,
-//! the session indices and the links' numbers. It decides and never acts: it
+//! the session indices and the peer each names, the links' numbers, and what is
+//! kept beside the links' path machines. It decides and never acts: it
 //! opens no connection, sends nothing, reads no clock and logs nothing, and
 //! names no part of the node. What needs any of those is given to it, or is
 //! left to the caller. So nothing of these changes but by a method here, and a
@@ -21,6 +22,8 @@ mod routing;
 mod step;
 mod writers;
 
+#[cfg(unix)]
+use std::collections::HashSet;
 use std::ops::Deref;
 
 use crate::node::rate_limit::HandshakeRateLimiter;
@@ -42,7 +45,7 @@ pub(in crate::node) use listings::{
 };
 pub(in crate::node) use machines::Lent;
 pub(in crate::node) use maps::{BindMap, HandshakeMap, PeerMap, Redial, RedialMap};
-pub(in crate::node) use paths::PathDriver;
+pub(in crate::node) use paths::{PathDriver, PathSteps, pathed};
 #[cfg(any(test, debug_assertions))]
 pub(in crate::node) use step::{current, last};
 
@@ -97,6 +100,26 @@ pub(in crate::node) struct PeerTable {
     records: RecordStore<PeerInstant>,
     /// Rate limiter for msg1 processing (DoS protection).
     limiter: HandshakeRateLimiter,
+    /// Our session indices, each with the peer whose session uses it: what an
+    /// established frame is found by.
+    by_index: BindMap,
+    /// The session indices whose receive cipher and replay window a decrypt
+    /// worker holds. A frame naming one goes to the workers; any other is opened
+    /// by its peer's rekey machine.
+    #[cfg(unix)]
+    on_workers: HashSet<u32>,
+    /// The buffer the links' rekey machines open frames into, kept across frames
+    /// so an open reuses its allocation. Its contents mean nothing between
+    /// calls.
+    open_buf: Vec<u8>,
+    /// What is kept beside the links' path machines: the connections a machine
+    /// asked for and those left to close, the wake, the carrier readings and what
+    /// the node's sources list.
+    paths: PathDriver,
+    /// The mutation lane's break `TreeCarryAcrossRestart`: the peer a
+    /// restart's removal took out, and when it was last sent a tree
+    /// announce, for the install that follows to carry.
+    tree_carry: Option<(NodeAddr, Option<u64>)>,
 }
 
 impl Deref for PeerTable {
@@ -138,6 +161,12 @@ impl PeerTable {
             next_link: 1,
             records,
             limiter,
+            by_index: BindMap::default(),
+            #[cfg(unix)]
+            on_workers: HashSet::new(),
+            open_buf: Vec::new(),
+            paths: PathDriver::default(),
+            tree_carry: None,
         }
     }
 

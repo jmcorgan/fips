@@ -350,7 +350,7 @@ impl Node {
                 transport: pair.transport,
                 addr: pair.addr,
             };
-            self.paths.close_later(to, peer, link, removed);
+            self.peers.close_later(to, peer, link, removed);
         }
     }
 }

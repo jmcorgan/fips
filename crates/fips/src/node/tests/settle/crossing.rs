@@ -1193,7 +1193,11 @@ async fn refused_while_held(on: bool) {
         .node
         .get_peer(&dialer_addr)
         .and_then(|peer| peer.pending_our_index());
-    let bound = a.nodes[p].node.peers_by_index.contains_key(&stray.as_u32());
+    let bound = a.nodes[p]
+        .node
+        .peers
+        .by_index()
+        .contains_key(&stray.as_u32());
     let allocated = a.nodes[p].node.peers.indices().is_allocated(stray);
     let works = settled(&mut a.nodes, d, p).await;
     cleanup_nodes(&mut a.nodes).await;

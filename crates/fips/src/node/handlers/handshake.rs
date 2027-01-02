@@ -961,10 +961,7 @@ impl Node {
                     // The mutation lane's break: the new peer is installed
                     // as if sent the old peer's last tree announce.
                     if node_fault!(TreeCarryAcrossRestart) {
-                        self.tree_carry = self
-                            .peers
-                            .get(&peer)
-                            .map(|p| (peer, p.last_tree_announce_sent_ms()));
+                        self.peers.carry_tree(&peer);
                     }
                     why = Some(removal);
                     // The removal runs the first part of the replacement's
@@ -1972,7 +1969,7 @@ impl Node {
         // msg2). A link-setup dial's index is the one its leg's lease holds
         // (`Node::dial_at`), and its handshake entry still carries the
         // handshake; a link rekey's attempt index is bound to its peer in
-        // `peers_by_index`, and its peer's link machine reads the msg2.
+        // `peers.by_index`, and its peer's link machine reads the msg2.
         //
         // A fresh handshake is bound to the transport its msg1 went out on:
         // a dial is found by its link's transport and its index, so a msg2 from
@@ -1982,7 +1979,7 @@ impl Node {
         // forgery carrying the sniffed index cannot spoil the dial on any
         // transport, for another reason: a msg2 that does not authenticate
         // leaves the attempt in place. A rekey msg2 is accepted from any
-        // transport: the link is established, and `peers_by_index` is keyed
+        // transport: the link is established, and `peers.by_index` is keyed
         // by the index alone; past its budget of refused reads, the rekey
         // reads only one that arrived on the link.
         let key = (packet.transport_id, header.receiver_idx.as_u32());
@@ -1998,7 +1995,7 @@ impl Node {
                 id
             }
             _ => {
-                if let Some(&peer) = self.peers_by_index.get(&key.1)
+                if let Some(&peer) = self.peers.by_index().get(&key.1)
                     && self.peers.contains_key(&peer)
                 {
                     self.msg2_to_link(&peer, &packet).await;

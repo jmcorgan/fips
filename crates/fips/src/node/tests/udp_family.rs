@@ -115,8 +115,9 @@ async fn a_dual_stack_wildcard_socket_links_to_a_peer_written_as_a_numeric_ipv4_
     assert_eq!(
         nodes[0]
             .node
-            .paths
-            .listings
+            .peers
+            .paths()
+            .listings()
             .listed(&b_addr, crate::node::settle::Feed::Config),
         [(id, mapped)],
         "the configuration lists the pair the peer is heard at"

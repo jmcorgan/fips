@@ -24,7 +24,7 @@ enum SecondCutover {
 
 /// Whether `tn` maps `index` to a peer.
 fn registered(tn: &TestNode, index: SessionIndex) -> bool {
-    tn.node.peers_by_index.contains_key(&index.as_u32())
+    tn.node.peers.by_index().contains_key(&index.as_u32())
 }
 
 /// Node 0 cuts over a first rekey, then a second while the first session

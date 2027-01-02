@@ -465,7 +465,7 @@ fn the_live_audit_fails_a_handshake_leg_whose_pair_names_no_live_link() {
 fn the_live_audit_fails_a_session_index_no_link_machine_binds() {
     let mut node = bare();
     let (addr, _) = peer(LinkId::new(1));
-    node.peers_by_index.bind(7, addr);
+    node.peers.bind(7, addr);
     audit::live(&node, "test");
 }
 

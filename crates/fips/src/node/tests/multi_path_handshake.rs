@@ -9,7 +9,7 @@
 //! index alone, and a forged one leaves the rekey cycle in place.
 //!
 //! A rekey's msg2 is dispatched by its attempt index's binding in
-//! `peers_by_index`, which is keyed by the index alone, so moving the peer
+//! `peers.by_index`, which is keyed by the index alone, so moving the peer
 //! onto another transport between rekey msg1 and the end of the attempt
 //! cannot leave a stale binding behind.
 //!
@@ -194,9 +194,9 @@ async fn start_rekey(nodes: &mut [TestNode], from: usize, to: usize) -> SessionI
 }
 
 /// Whether `node` dispatches frames and msg2s naming `index`: a rekey
-/// attempt's index is bound in `peers_by_index` for its msg2.
+/// attempt's index is bound in `peers.by_index` for its msg2.
 fn dispatches(node: &Node, index: SessionIndex) -> bool {
-    node.peers_by_index.contains_key(&index.as_u32())
+    node.peers.by_index().contains_key(&index.as_u32())
 }
 
 /// Start node 0's rekey and have node 1 answer it. Returns the rekey index and
@@ -238,7 +238,7 @@ async fn a_genuine_rekey_msg2_on_another_transport_completes_the_rekey() {
     assert_eq!(peer.pending_role(), Some(Role::Initiator));
     assert_eq!(peer.pending_our_index(), Some(index));
     assert_eq!(
-        nodes[0].node.peers_by_index.get(&index.as_u32()),
+        nodes[0].node.peers.by_index().get(&index.as_u32()),
         Some(&addr_1),
         "the new session's index is registered for dispatch"
     );

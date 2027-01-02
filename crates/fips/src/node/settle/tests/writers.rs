@@ -49,11 +49,6 @@ const OPEN: &[(&str, &str, &str)] = &[
         "the lines about the report are logged between the steps that take it",
     ),
     (
-        "node/handlers/path.rs",
-        "step_path",
-        "the machine's next wake goes to the path driver, which is the node's",
-    ),
-    (
         "node/mod.rs",
         "get_peer_mut",
         "the public method that hands a peer out; nothing of the node calls it",
@@ -94,12 +89,26 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
         "answered_off",
         &[("node/handlers/handshake.rs", "msg1_to_link")],
     ),
+    ("bind", &[("node/handlers/rekey.rs", "run_link_outputs")]),
     (
         "bind_link",
         &[
             ("node/handlers/handshake.rs", "msg1_body"),
             ("node/handlers/redial.rs", "arm_redial"),
             ("node/lifecycle/mod.rs", "initiate_connection_from"),
+        ],
+    ),
+    (
+        "carried_tree",
+        &[("node/settle/exec/install.rs", "install")],
+    ),
+    ("carrier_read", &[("node/handlers/path.rs", "read_carrier")]),
+    ("carrier_uses", &[("node/handlers/path.rs", "read_carrier")]),
+    (
+        "carry_tree",
+        &[
+            ("node/handlers/handshake.rs", "msg1_body"),
+            ("node/handlers/redial.rs", "swap_redial"),
         ],
     ),
     (
@@ -118,6 +127,10 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             "clear_connected_udp_for_peer",
         )],
     ),
+    (
+        "close_later",
+        &[("node/settle/exec/paths.rs", "queue_closes")],
+    ),
     ("close_link", &[("node/mod.rs", "remove_link")]),
     ("connect_out", &[("node/lifecycle/mod.rs", "open_dial")]),
     ("count_line", &[("node/handlers/handshake.rs", "shown")]),
@@ -135,6 +148,10 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
         "ensure_handshake",
         &[("node/lifecycle/mod.rs", "prepare_outbound_msg1")],
     ),
+    (
+        "expire_pairs",
+        &[("node/handlers/path_intake.rs", "intake_expire")],
+    ),
     ("file_record", &[("node/settle/exec/remove.rs", "remove")]),
     (
         "follow_link",
@@ -143,6 +160,14 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
     (
         "forget_connect",
         &[("node/lifecycle/mod.rs", "admin_removal")],
+    ),
+    (
+        "forget_pairs",
+        &[("node/handlers/path_intake.rs", "paths_renewed")],
+    ),
+    (
+        "forget_waiting",
+        &[("node/settle/exec/remove.rs", "remove")],
     ),
     (
         "frame_authentic",
@@ -234,11 +259,23 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "left_pair",
+        &[
+            ("node/dataplane/encrypted.rs", "account_authentic"),
+            ("node/handlers/path.rs", "run_outputs"),
+        ],
+    ),
+    (
         "link_connected",
         &[("node/lifecycle/mod.rs", "connects_body")],
     ),
     ("link_frame", &[("node/handlers/rekey.rs", "link_frame")]),
     ("link_mut", &[("node/mod.rs", "get_link_mut")]),
+    ("list_pair", &[("node/handlers/path_intake.rs", "intake")]),
+    (
+        "list_pairs",
+        &[("node/handlers/path_intake.rs", "offer_configured")],
+    ),
     (
         "may_announce_tree",
         &[("node/tree.rs", "send_tree_announce_to_peer")],
@@ -246,6 +283,10 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
     (
         "metrics_logged",
         &[("node/handlers/mmp.rs", "check_mmp_reports")],
+    ),
+    (
+        "move_carrier",
+        &[("node/settle/exec/cross.rs", "hold_dial")],
     ),
     ("next_link_id", &[("node/mod.rs", "allocate_link_id")]),
     ("note_redial", &[("node/handlers/redial.rs", "arm_redial")]),
@@ -268,6 +309,7 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             ("node/settle/exec/remove.rs", "remove"),
         ],
     ),
+    ("paths_due", &[("node/handlers/path.rs", "pathtick_body")]),
     (
         "place_in_tree",
         &[
@@ -282,6 +324,10 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
     (
         "release_udp",
         &[("node/dataplane/connected_udp.rs", "close_udp_sockets")],
+    ),
+    (
+        "rewake_paths",
+        &[("node/handlers/path.rs", "pathtick_body")],
     ),
     ("seal", &[("node/handlers/session/send.rs", "seal_link")]),
     (
@@ -305,6 +351,7 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
     ),
     ("settle", &[("node/settle/exec/mod.rs", "effect")]),
     ("step_link", &[("node/handlers/rekey.rs", "step_link")]),
+    ("step_path", &[("node/handlers/path.rs", "step_path")]),
     (
         "store_filter",
         &[
@@ -319,6 +366,7 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             ("node/settle/exec/remove.rs", "remove"),
         ],
     ),
+    ("take_closing", &[("node/handlers/path.rs", "drain_closes")]),
     (
         "take_connect",
         &[("node/lifecycle/mod.rs", "connects_body")],
@@ -335,10 +383,47 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             ("node/settle/exec/remove.rs", "note_refusal"),
         ],
     ),
+    (
+        "take_waiting",
+        &[("node/handlers/path.rs", "poll_connects")],
+    ),
     ("turn_link", &[("node/handlers/rekey.rs", "adopted")]),
+    (
+        "unbind",
+        &[
+            ("node/dataplane/encrypted.rs", "frame_body"),
+            ("node/handlers/rekey.rs", "run_link_outputs"),
+        ],
+    ),
+    (
+        "wait_for",
+        &[
+            ("node/handlers/path.rs", "poll_connects"),
+            ("node/handlers/path.rs", "run_outputs"),
+        ],
+    ),
+    (
+        "wake_paths",
+        &[("node/dataplane/encrypted.rs", "account_authentic")],
+    ),
     (
         "with_session",
         &[("node/settle/exec/install.rs", "keyed_peer")],
+    ),
+    (
+        "withdraw_pair",
+        &[("node/handlers/path_intake.rs", "intake_mdns")],
+    ),
+    (
+        "worker_dropped",
+        &[(
+            "node/dataplane/encrypted.rs",
+            "unregister_decrypt_worker_session",
+        )],
+    ),
+    (
+        "worker_took",
+        &[("node/handlers/rekey.rs", "delegate_link_epoch")],
     ),
 ];
 

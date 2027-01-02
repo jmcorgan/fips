@@ -509,7 +509,7 @@ fn the_settlement_core_is_stepped_polled_reaped_and_closed_only_from_decide_and_
                    \x20       let out = self.peers.step(input, now);\n\
                    \x20       node.peers.pathed(input, now);\n\
                    \x20       let due = PeerTable::poll(&mut self.peers, now);\n\
-                   \x20       let _ = self.peers.step_link(&peer, now, input, &keys, false, &mut buf);\n\
+                   \x20       let _ = self.peers.step_link(&peer, now, input, &keys, false);\n\
                    \x20       let _ = machine.step(input, now);\n\
                    \x20   }\n\
                    }\n";

@@ -574,7 +574,7 @@ async fn tick(node: &mut Node) {
     node.process_pending_retries(Node::peering_now()).await;
     node.check_link_heartbeats().await;
     node.poll_link_rekeys().await;
-    if node.paths.armed() {
+    if node.peers.paths().armed() {
         node.path_tick().await;
     }
 }

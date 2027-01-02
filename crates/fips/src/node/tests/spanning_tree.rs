@@ -2146,7 +2146,7 @@ async fn a_stepped_drain_returns_only_after_the_decrypt_workers_handled_what_the
     initiate_handshake(&mut nodes, 0, 1).await;
     drain_all_packets(&mut nodes, false).await;
     assert!(
-        !nodes[1].node.decrypt_registered_sessions.is_empty(),
+        !nodes[1].node.peers.on_workers().is_empty(),
         "precondition: node 1 handed its session to the worker"
     );
     let mut events = nodes[1]

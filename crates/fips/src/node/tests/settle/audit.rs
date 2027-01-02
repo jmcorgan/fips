@@ -29,7 +29,7 @@
 //!   map. The session-index map, the allocator and the decrypt workers are
 //!   checked by `link_index_audit::audit`, which runs first for every node
 //!   and panics with its own `{step}:` message rather than reporting. A
-//!   `peers_by_index` or lease clause here would be unreachable behind it.
+//!   `peers.by_index` or lease clause here would be unreachable behind it.
 //! - `ConnectionsInUse`, two clauses, each its own [`Breach`] variant.
 //!   First ([`Breach::ConnectionsInUse`]): every open TCP connection is
 //!   accounted for, at the setup address of a link no peer holds, at any
@@ -494,7 +494,7 @@ async fn connections_in_use(nodes: &[TestNode], i: usize, breaches: &mut Vec<Bre
                 }
             }
         }
-        addrs.extend(node.paths.waiting(*tid));
+        addrs.extend(node.peers.paths().waiting(*tid));
         let mut used = 0;
         for addr in &addrs {
             if handle.has_connection(addr).await {

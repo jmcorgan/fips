@@ -586,7 +586,7 @@ async fn a_frame_queued_behind_a_full_default_receive_buffer_is_not_refused_when
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);
     assert!(
-        node.decrypt_registered_sessions.contains(&index.as_u32()),
+        node.peers.on_worker(index.as_u32()),
         "precondition: the session is registered with the worker"
     );
     let mut events = node.runtime.pools.take_events().unwrap();
@@ -672,7 +672,7 @@ async fn a_replay_the_decrypt_worker_refuses_is_counted_on_the_peer() {
     let offer = node.get_peer(&peer).unwrap().offer_to_workers();
     node.run_link_outputs(&peer, offer);
     assert!(
-        node.decrypt_registered_sessions.contains(&index.as_u32()),
+        node.peers.on_worker(index.as_u32()),
         "precondition: the session is registered with the worker"
     );
     let mut events = node.runtime.pools.take_events().unwrap();
@@ -736,17 +736,11 @@ async fn a_promoted_session_reaches_the_decrypt_workers_with_the_peers_total() {
     let index0 = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     let index1 = nodes[1].node.get_peer(&addr0).unwrap().our_index().unwrap();
     assert!(
-        nodes[0]
-            .node
-            .decrypt_registered_sessions
-            .contains(&index0.as_u32()),
+        nodes[0].node.peers.on_worker(index0.as_u32()),
         "defect: the initiator's promoted session did not reach its worker"
     );
     assert!(
-        nodes[1]
-            .node
-            .decrypt_registered_sessions
-            .contains(&index1.as_u32()),
+        nodes[1].node.peers.on_worker(index1.as_u32()),
         "defect: the responder's promoted session did not reach its worker"
     );
 
@@ -874,10 +868,7 @@ async fn a_worker_refusal_after_a_rekey_cutover_reaches_the_same_total() {
     let mut events = nodes[0].node.runtime.pools.take_events().unwrap();
     let first = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert!(
-        nodes[0]
-            .node
-            .decrypt_registered_sessions
-            .contains(&first.as_u32()),
+        nodes[0].node.peers.on_worker(first.as_u32()),
         "precondition: the first session is registered with the worker"
     );
 
@@ -899,10 +890,7 @@ async fn a_worker_refusal_after_a_rekey_cutover_reaches_the_same_total() {
     let second = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert_ne!(second, first, "precondition: the cutover moved the session");
     assert!(
-        nodes[0]
-            .node
-            .decrypt_registered_sessions
-            .contains(&second.as_u32()),
+        nodes[0].node.peers.on_worker(second.as_u32()),
         "precondition: the new session is registered with the worker"
     );
 
@@ -943,10 +931,7 @@ async fn a_worker_refusal_after_a_move_reaches_the_same_total() {
     let mut events = nodes[0].node.runtime.pools.take_events().unwrap();
     let first = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert!(
-        nodes[0]
-            .node
-            .decrypt_registered_sessions
-            .contains(&first.as_u32()),
+        nodes[0].node.peers.on_worker(first.as_u32()),
         "precondition: the first session is registered with the worker"
     );
 
@@ -966,10 +951,7 @@ async fn a_worker_refusal_after_a_move_reaches_the_same_total() {
     let second = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert_ne!(second, first, "precondition: the move changed the session");
     assert!(
-        nodes[0]
-            .node
-            .decrypt_registered_sessions
-            .contains(&second.as_u32()),
+        nodes[0].node.peers.on_worker(second.as_u32()),
         "precondition: the new session is registered with the worker"
     );
 
@@ -1014,10 +996,7 @@ async fn a_refusal_by_the_left_sessions_worker_after_a_move_reaches_the_peers_to
     let mut events = nodes[0].node.runtime.pools.take_events().unwrap();
     let first = nodes[0].node.get_peer(&addr1).unwrap().our_index().unwrap();
     assert!(
-        nodes[0]
-            .node
-            .decrypt_registered_sessions
-            .contains(&first.as_u32()),
+        nodes[0].node.peers.on_worker(first.as_u32()),
         "precondition: the first session is handed to the worker"
     );
 
