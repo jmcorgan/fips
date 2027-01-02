@@ -2263,8 +2263,8 @@ async fn connect_window(on: bool) {
     tcp_dial(&mut nodes, s, l).await;
     let dial = nodes[s]
         .node
-        .peering
-        .pending_connects
+        .peers
+        .connects()
         .first()
         .map(|c| c.link_id)
         .expect("precondition: the smaller node's connect is in flight");

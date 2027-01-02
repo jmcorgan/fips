@@ -78,7 +78,7 @@ use crate::cache::CoordCache;
 use crate::hosts::HostMap;
 use crate::ipv6tun::tun::{TunError, TunOutboundTx, TunState, TunTx};
 use crate::node::session::SessionEntry;
-use crate::peer::handshake::{DialOrigin, Handshake};
+use crate::peer::handshake::Handshake;
 use crate::peer::{ActivePeer, ConnectivityState};
 use crate::proto::bloom::{BloomFilter, BloomState};
 use crate::proto::fmp::wire::{
@@ -389,24 +389,6 @@ pub struct AppOwnedUdpSocket {
 /// Key for the link table's reverse lookup.
 type AddrKey = (TransportId, TransportAddr);
 
-/// State for a link waiting for transport-level connection establishment.
-///
-/// For connection-oriented transports (TCP, Tor), the transport connect runs
-/// asynchronously. This struct holds the data needed to complete the handshake
-/// once the connection is ready.
-struct PendingConnect {
-    /// The link that was created for this connection.
-    link_id: LinkId,
-    /// Which transport is being used.
-    transport_id: TransportId,
-    /// The remote address being connected to.
-    remote_addr: TransportAddr,
-    /// The peer identity (for handshake initiation).
-    peer_identity: PeerIdentity,
-    /// Where the dial came from, copied from its handshake entry.
-    origin: DialOrigin,
-}
-
 /// Whether `peer_addr` is a tree neighbour of the node at `my_addr`: its
 /// parent, or a child whose declaration names it as parent.
 ///
@@ -503,10 +485,11 @@ pub struct Node {
     // === Peers ===
     /// What the node holds of its peers: the authenticated peers, by their
     /// verified address, the settlement core, the links, the handshakes in
-    /// flight, the pending redials, the session indices that are out, the next
-    /// link's number, the replay records of closed links, and the limiter of
-    /// msg1s. Declared after `runtime`, so that a node dropped without a stop
-    /// drops its transports before the peers with their connected sockets.
+    /// flight, the dials whose connection is still opening, the pending redials,
+    /// the session indices that are out, the next link's number, the replay
+    /// records of closed links, and the limiter of msg1s. Declared after
+    /// `runtime`, so that a node dropped without a stop drops its transports
+    /// before the peers with their connected sockets.
     peers: settle::PeerTable,
 
     // === End-to-End Sessions ===
@@ -618,13 +601,9 @@ pub struct Node {
 
     // === Peering Homeostasis ===
     /// Owner of the peering-reconciler state relocated off `Node`: the sans-IO
-    /// retry-schedule core (`peering.reconciler.retry_pending`) and the pending
-    /// transport connects (`peering.pending_connects`) awaiting transport-level
-    /// connection establishment before handshake msg1 (for connection-oriented
-    /// transports the transport connect runs in the background; the tick handler
-    /// polls connection_state() and initiates the handshake when connected). The
-    /// retry entries are created when a handshake times out or fails, and removed
-    /// on successful promotion or when max retries are exhausted. Still driven by
+    /// retry-schedule core (`peering.reconciler.retry_pending`), whose entries
+    /// are created when a handshake times out or fails, and removed on
+    /// successful promotion or when max retries are exhausted. Still driven by
     /// the imperative methods; the reconciler core is unwired until the driver
     /// cutover.
     peering: peering::reconcile::Peering,
@@ -2991,8 +2970,8 @@ impl Node {
             })
             || self.peers.values().any(|peer| peer.uses(transport_id))
             || self
-                .peering
-                .pending_connects
+                .peers
+                .connects()
                 .iter()
                 .any(|pending| pending.transport_id == transport_id)
     }

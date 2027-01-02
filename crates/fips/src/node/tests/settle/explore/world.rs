@@ -784,11 +784,7 @@ fn dial_seen(world: &World, from: usize, to: usize) -> Option<(LinkState, bool, 
         .values()
         .find(|l| l.transport_id() == *tid && l.remote_addr() == addr)?;
     let id = link.link_id();
-    let connecting = node
-        .peering
-        .pending_connects
-        .iter()
-        .any(|p| p.link_id == id);
+    let connecting = node.peers.connects().iter().any(|p| p.link_id == id);
     let resends = node.leg(id).is_some();
     Some((link.state(), connecting, resends))
 }

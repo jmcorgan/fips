@@ -108,7 +108,7 @@ impl Node {
                     .is_some_and(|id| id.node_addr() == peer)
         });
         leg_open
-            || self.peering.pending_connects.iter().any(|pending| {
+            || self.peers.connects().iter().any(|pending| {
                 Some(pending.link_id) != ending && pending.peer_identity.node_addr() == peer
             })
     }

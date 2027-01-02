@@ -57,7 +57,7 @@ fn held(node: &Node) -> [usize; 4] {
     [
         node.peers.links().len(),
         node.peers.handshakes().len(),
-        node.peering.pending_connects.len(),
+        node.peers.connects().len(),
         node.legs().iter().count(),
     ]
 }

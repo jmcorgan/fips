@@ -284,8 +284,8 @@ async fn an_open_discovery_tcp_address_the_endpoint_rule_accepts_is_connected_at
     capped(node.process_pending_retries(Node::peering_now())).await;
 
     let connecting: Vec<String> = node
-        .peering
-        .pending_connects
+        .peers
+        .connects()
         .iter()
         .filter(|pending| pending.peer_identity.node_addr() == peer_id.node_addr())
         .map(|pending| pending.remote_addr.to_string())

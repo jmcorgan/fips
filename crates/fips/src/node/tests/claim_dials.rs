@@ -56,16 +56,16 @@ async fn dial_claims(nodes: &mut [TestNode], claims: u8, as_legs: bool) -> Vec<M
     }
     nodes[1].node.poll_transport_discovery().await;
     if as_legs {
-        assert!(until(|| !nodes[1].node.peering.pending_connects.is_empty()).await);
+        assert!(until(|| !nodes[1].node.peers.connects().is_empty()).await);
         for _ in 0..50 {
             nodes[1].node.poll_pending_connects().await;
-            if nodes[1].node.peering.pending_connects.is_empty() {
+            if nodes[1].node.peers.connects().is_empty() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(
-            nodes[1].node.peering.pending_connects.is_empty(),
+            nodes[1].node.peers.connects().is_empty(),
             "every claim dial became a handshake leg"
         );
     }
@@ -358,8 +358,8 @@ async fn origins_across_the_hand_off(
     crate::peer::handshake::DialOrigin,
 ) {
     let n0 = *nodes[0].node.node_addr();
-    assert!(until(|| !nodes[1].node.peering.pending_connects.is_empty()).await);
-    let pending = &nodes[1].node.peering.pending_connects;
+    assert!(until(|| !nodes[1].node.peers.connects().is_empty()).await);
+    let pending = &nodes[1].node.peers.connects();
     assert_eq!(pending.len(), 1, "one dial to node 0");
     let at_connect = pending[0].origin;
     assert_eq!(
@@ -369,7 +369,7 @@ async fn origins_across_the_hand_off(
     );
     for _ in 0..50 {
         nodes[1].node.poll_pending_connects().await;
-        if nodes[1].node.peering.pending_connects.is_empty() {
+        if nodes[1].node.peers.connects().is_empty() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;

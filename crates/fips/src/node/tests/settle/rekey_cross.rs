@@ -444,7 +444,7 @@ impl Rig {
     /// Whether node `at` has a dial in progress.
     fn dialing(&self, at: usize) -> bool {
         let node = &self.nodes[at].node;
-        !dials(node).is_empty() || !node.peering.pending_connects.is_empty()
+        !dials(node).is_empty() || !node.peers.connects().is_empty()
     }
 
     /// Whether node `at` waits for a connection a path machine asked for.

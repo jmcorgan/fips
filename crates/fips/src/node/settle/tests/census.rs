@@ -155,6 +155,10 @@ const PEERS: &[(&str, Held)] = &[
     ),
     ("links", Table),
     ("handshakes", Table),
+    (
+        "connects",
+        Exempt("the dials still connecting: none is a held peer's, and each goes with its link"),
+    ),
     ("redials", Table),
     ("inputs", Exempt(COUNT)),
     (

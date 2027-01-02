@@ -126,7 +126,7 @@ impl Gate {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Budget {
     /// `outbound_handshake_slots()`: `max_connections == 0 ? MAX
-    /// : max_connections - (connections + pending_connects)`.
+    /// : max_connections - (connections + connects)`.
     pub handshake_slots: usize,
     /// `outbound_link_slots()`: `max_links == 0 ? MAX : max_links - links`.
     pub link_slots: usize,
@@ -167,7 +167,7 @@ pub(crate) struct Observed {
     #[allow(dead_code)]
     // ceiling-only posture: no layer reads the scalar counts (future set-point)
     pub links: usize,
-    /// `self.pending_connects.len()`.
+    /// `self.peers.connects().len()`.
     #[allow(dead_code)]
     // ceiling-only posture: no layer reads the scalar counts (future set-point)
     pub pending_connects: usize,
@@ -177,7 +177,7 @@ pub(crate) struct Observed {
     /// transport neighbour's claim.
     pub connecting: HashSet<NodeAddr>,
     /// In-flight legs per peer = connections(expected == addr) +
-    /// pending_connects(addr), leaving out claim dials; used by the LAN
+    /// connects(addr), leaving out claim dials; used by the LAN
     /// layer's per-peer parallel cap. Anonymous None-identity legs never key
     /// this map.
     pub in_flight_by_peer: HashMap<NodeAddr, usize>,
@@ -1094,10 +1094,6 @@ impl PeeringReconciler {
 pub(crate) struct Peering {
     /// Sans-IO decision core (owns the retry schedule).
     pub(in crate::node) reconciler: PeeringReconciler,
-    /// Links awaiting transport-level connect before handshake (moved off
-    /// `Node.pending_connects`). This is driver I/O-completion state, not a
-    /// decision, so it lives on the owner, not the pure core.
-    pub(in crate::node) pending_connects: Vec<crate::node::PendingConnect>,
     /// The protected advert authors last pushed to the Nostr engine, so the
     /// per-tick push sends only changes.
     pub(in crate::node) advert_protected: HashSet<String>,
@@ -1114,11 +1110,10 @@ pub(crate) struct Peering {
 }
 
 impl Peering {
-    /// A fresh owner with an empty reconciler and no pending connects.
+    /// A fresh owner with an empty reconciler.
     pub(crate) fn new() -> Self {
         Self {
             reconciler: PeeringReconciler::default(),
-            pending_connects: Vec::new(),
             advert_protected: HashSet::new(),
             offer_peers: HashSet::new(),
             sole_dials: HashSet::new(),

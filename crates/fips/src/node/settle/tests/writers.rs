@@ -60,6 +60,7 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
     ),
     ("claim_path", &[("node/settle/exec/paths.rs", "link_claim")]),
     ("close_link", &[("node/mod.rs", "remove_link")]),
+    ("connect_out", &[("node/lifecycle/mod.rs", "open_dial")]),
     (
         "count_refused",
         &[("node/handlers/handshake.rs", "refuse_silent")],
@@ -77,6 +78,10 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
     (
         "follow_link",
         &[("node/settle/exec/paths.rs", "link_follow")],
+    ),
+    (
+        "forget_connect",
+        &[("node/lifecycle/mod.rs", "admin_removal")],
     ),
     ("free_lease", &[("node/settle/decide.rs", "free_lease")]),
     (
@@ -134,6 +139,10 @@ const WRITERS: &[(&str, &[(&str, &str)])] = &[
             ("node/mod.rs", "remove_peer"),
             ("node/settle/exec/remove.rs", "remove"),
         ],
+    ),
+    (
+        "take_connect",
+        &[("node/lifecycle/mod.rs", "connects_body")],
     ),
     ("take_leg", &[("node/mod.rs", "take_leg")]),
     (

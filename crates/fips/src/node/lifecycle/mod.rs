@@ -633,15 +633,11 @@ impl Node {
                 leg: true,
             })
         });
-        let pending = self
-            .peering
-            .pending_connects
-            .iter()
-            .map(|pending| DialInFlight {
-                peer: *pending.peer_identity.node_addr(),
-                origin: pending.origin,
-                leg: false,
-            });
+        let pending = self.peers.connects().iter().map(|pending| DialInFlight {
+            peer: *pending.peer_identity.node_addr(),
+            origin: pending.origin,
+            leg: false,
+        });
         legs.chain(pending)
     }
 
@@ -659,7 +655,7 @@ impl Node {
                     .unwrap_or(false)
                 && entry.conn_transport_id() == Some(transport_id)
                 && entry.conn_source_addr() == Some(remote_addr)
-        }) || self.peering.pending_connects.iter().any(|pending| {
+        }) || self.peers.connects().iter().any(|pending| {
             pending.peer_identity.node_addr() == peer_node_addr
                 && pending.transport_id == transport_id
                 && pending.remote_addr == *remote_addr
@@ -887,15 +883,13 @@ impl Node {
                     .get(&link_id)
                     .map(|entry| entry.dial_origin())
                     .unwrap_or_default();
-                self.peering
-                    .pending_connects
-                    .push(crate::node::PendingConnect {
-                        link_id,
-                        transport_id,
-                        remote_addr,
-                        peer_identity,
-                        origin,
-                    });
+                self.peers.connect_out(crate::node::settle::PendingConnect {
+                    link_id,
+                    transport_id,
+                    remote_addr,
+                    peer_identity,
+                    origin,
+                });
             }
             Err(_e) => {
                 let closes = self.give_up(link_id);
@@ -1911,13 +1905,13 @@ impl Node {
     /// The work of [`Self::poll_pending_connects`], which audits the per-peer maps
     /// after it.
     async fn connects_body(&mut self) {
-        if self.peering.pending_connects.is_empty() {
+        if self.peers.connects().is_empty() {
             return;
         }
 
         let mut completed = Vec::new();
 
-        for (i, pending) in self.peering.pending_connects.iter().enumerate() {
+        for (i, pending) in self.peers.connects().iter().enumerate() {
             let state = if let Some(transport) = self.runtime.transports.get(&pending.transport_id)
             {
                 transport.connection_state(&pending.remote_addr)
@@ -1944,7 +1938,7 @@ impl Node {
 
         // Process completions in reverse order to preserve indices
         for (i, success, reason) in completed.into_iter().rev() {
-            let pending = self.peering.pending_connects.remove(i);
+            let pending = self.peers.take_connect(i);
 
             if success {
                 // Mark link as Connected
@@ -3512,7 +3506,7 @@ impl Node {
     /// The `connected` / `connecting` sets gate the floor, retry-dial, overlay,
     /// and LAN layers; `in_flight_by_peer` feeds the LAN layer's per-peer
     /// parallel cap, computed as `path_candidate_attempt_budget` does:
-    /// `legs(expected == addr) + pending_connects(addr)`. Dials made on a
+    /// `legs(expected == addr) + connects(addr)`. Dials made on a
     /// transport neighbour's claim are left out of all three, because the
     /// claim is unproven and must not hold back another path to the node;
     /// they are counted on their own in `claims_in_flight_by_peer`. The scalar
@@ -3572,11 +3566,11 @@ impl Node {
 
     fn outbound_handshake_slots(&self) -> usize {
         // Count pending connections (legs), not entries: a dial's entry in
-        // the connect window has no connection yet but DOES hold a
-        // `pending_connects` slot, so counting entries would tally it twice.
+        // the connect window has no connection yet but IS among the peer
+        // table's `connects`, so counting entries would tally it twice.
         let used = self
             .connection_count()
-            .saturating_add(self.peering.pending_connects.len());
+            .saturating_add(self.peers.connects().len());
         if self.max_connections() == 0 {
             usize::MAX
         } else {
@@ -4259,7 +4253,7 @@ impl Node {
                     link_id = %id,
                     "Dropping this node's own dial to a disconnected peer"
                 );
-                self.peering.pending_connects.retain(|p| p.link_id != id);
+                self.peers.forget_connect(id);
             }
             self.retired_leg(id, closes).await;
         }

@@ -1,14 +1,16 @@
 //! What the node holds of its peers, in one owner.
 //!
 //! [`PeerTable`] holds the authenticated peers, the settlement core, the links,
-//! the handshakes in flight, the pending redials, the session indices and the
-//! links' numbers. It decides and never acts: it opens no connection, sends
-//! nothing, reads no clock and logs nothing, and names no part of the node. What
-//! needs any of those is given to it, or is left to the caller. So nothing of these changes but by a method
-//! here, and a method that changes the core rebuilds what is cached of it. Two
-//! of its calls of an active peer, which build a peer and move one onto another
-//! session, have the peer read the peer clock itself.
+//! the handshakes in flight, the dials still connecting, the pending redials,
+//! the session indices and the links' numbers. It decides and never acts: it
+//! opens no connection, sends nothing, reads no clock and logs nothing, and
+//! names no part of the node. What needs any of those is given to it, or is
+//! left to the caller. So nothing of these changes but by a method here, and a
+//! method that changes the core rebuilds what is cached of it. Two of its calls
+//! of an active peer, which build a peer and move one onto another session,
+//! have the peer read the peer clock itself.
 
+mod connects;
 mod handshakes;
 mod links;
 mod machines;
@@ -25,6 +27,7 @@ use fips_core::identity::NodeAddr;
 use fips_core::proto::rekey::RecordStore;
 use fips_core::transport::LinkId;
 
+pub(in crate::node) use connects::PendingConnect;
 pub(in crate::node) use links::{LinkTable, pair};
 #[cfg(test)]
 pub(in crate::node) use links::{Paths, recorded};
@@ -64,6 +67,9 @@ pub(in crate::node) struct PeerTable {
     /// and dropped when its handshake is promoted, given up or reaped. A
     /// handshake's resends and deadline are its leg's, which `core` holds.
     handshakes: HandshakeMap,
+    /// The dials whose connection is not open yet, in the order they asked for
+    /// it. Each has its link and its handshake's entry already.
+    connects: Vec<PendingConnect>,
     /// The pending redials, one per held identity at most: a cache of
     /// `core`'s, by each leg's link and index, rebuilt after every step.
     redials: RedialMap,
@@ -115,6 +121,7 @@ impl PeerTable {
             core,
             links: LinkTable::default(),
             handshakes: HandshakeMap::default(),
+            connects: Vec::new(),
             redials: RedialMap::default(),
             #[cfg(test)]
             inputs: std::collections::BTreeMap::new(),

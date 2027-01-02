@@ -20,13 +20,12 @@ discovery) are in `../lifecycle/mod.rs`.
 
 `Peering` (in `reconcile.rs`) is the node's `peering` field: the
 `PeeringReconciler` with its durable retry schedule (`retry_pending`), the
-links waiting for a transport-level connect before their handshake
-(`pending_connects`), the advert authors last pushed to the Nostr engine
-(`advert_protected`), the offer peer set last pushed to it (`offer_peers`),
-the `via_nostr` peers whose dial no retry follows because
-`node.retry.max_retries` is 0, so that a new advert is dialled itself
-(`sole_dials`; a peer leaves it when it links), and the held LAN candidates
-(`lan`).
+advert authors last pushed to the Nostr engine (`advert_protected`), the offer
+peer set last pushed to it (`offer_peers`), the `via_nostr` peers whose dial no
+retry follows because `node.retry.max_retries` is 0, so that a new advert is
+dialled itself (`sole_dials`; a peer leaves it when it links), and the held LAN
+candidates (`lan`). The dials whose connection is still opening are the peer
+table's (`connects`, in `../settle/peers/`).
 
 ## Files
 

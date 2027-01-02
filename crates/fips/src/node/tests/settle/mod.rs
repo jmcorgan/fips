@@ -144,7 +144,7 @@ pub(super) async fn tcp_dial(nodes: &mut [TestNode], i: usize, j: usize) {
 pub(super) async fn resolve_connect(tn: &mut TestNode) {
     for _ in 0..200 {
         tn.node.poll_pending_connects().await;
-        if tn.node.peering.pending_connects.is_empty() {
+        if tn.node.peers.connects().is_empty() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;

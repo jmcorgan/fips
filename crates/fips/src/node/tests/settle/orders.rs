@@ -334,7 +334,7 @@ fn nothing_left(node: &Node) {
     let left = (
         node.link_count(),
         node.peers.handshakes().len(),
-        node.peering.pending_connects.len(),
+        node.peers.connects().len(),
     );
     assert_eq!(
         left,

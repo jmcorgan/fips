@@ -435,20 +435,20 @@ async fn test_tcp_oriented_connect_success_reaches_handshake() {
         .expect("initiate_connection should queue a pending connect");
 
     // One pending connect queued, no msg1 dispatched yet.
-    assert_eq!(nodes[0].node.peering.pending_connects.len(), 1);
+    assert_eq!(nodes[0].node.peers.connects().len(), 1);
     assert!(nodes[0].node.pending_outbound().is_empty());
 
     // Drive the tick-side poll until the background connect resolves.
     for _ in 0..100 {
         nodes[0].node.poll_pending_connects().await;
-        if nodes[0].node.peering.pending_connects.is_empty() {
+        if nodes[0].node.peers.connects().is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
     assert!(
-        nodes[0].node.peering.pending_connects.is_empty(),
+        nodes[0].node.peers.connects().is_empty(),
         "connect should have resolved"
     );
     // Reaching start_handshake -> prepare_outbound_msg1 tracks the outbound msg1
@@ -486,19 +486,19 @@ async fn test_tcp_oriented_connect_failure_tears_down_link() {
         .expect("initiate_connection is non-blocking; it queues a pending connect");
 
     // One pending connect + the in-flight dial's link.
-    assert_eq!(nodes[0].node.peering.pending_connects.len(), 1);
+    assert_eq!(nodes[0].node.peers.connects().len(), 1);
     assert_eq!(nodes[0].node.peers.links().len(), 1);
 
     for _ in 0..100 {
         nodes[0].node.poll_pending_connects().await;
-        if nodes[0].node.peering.pending_connects.is_empty() {
+        if nodes[0].node.peers.connects().is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
     assert!(
-        nodes[0].node.peering.pending_connects.is_empty(),
+        nodes[0].node.peers.connects().is_empty(),
         "failed connect should have been drained"
     );
     // Failure path removes the link and never reaches start_handshake.

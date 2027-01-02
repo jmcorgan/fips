@@ -191,7 +191,7 @@ fn agree(world: &World, a: usize, b: usize) -> bool {
 /// connect or a msg1 out.
 fn dialing(world: &World, at: usize) -> bool {
     let node = &world.nodes[at].node;
-    !node.pending_outbound().is_empty() || !node.peering.pending_connects.is_empty()
+    !node.pending_outbound().is_empty() || !node.peers.connects().is_empty()
 }
 
 /// Whether node `at` of `world` still waits for a connection a held peer's

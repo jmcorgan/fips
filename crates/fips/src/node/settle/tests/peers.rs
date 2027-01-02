@@ -292,3 +292,35 @@ fn a_dropped_handshake_takes_its_entry_and_its_link() {
         );
     }
 }
+
+/// The dials still connecting are kept in the order they asked. One is taken
+/// out by its place once its connect is over, and one that is given up by its
+/// link.
+#[test]
+fn a_connecting_dial_is_taken_by_its_place_and_forgotten_by_its_link() {
+    let mut table = table(&Identity::generate());
+    let peer = PeerIdentity::from_pubkey_full(Identity::generate().pubkey_full());
+    let links: Vec<LinkId> = (0..4).map(|_| table.next_link_id()).collect();
+    for link in &links {
+        table.connect_out(PendingConnect {
+            link_id: *link,
+            transport_id: TransportId::new(1),
+            remote_addr: TransportAddr::from_string("10.0.0.1:1"),
+            peer_identity: peer,
+            origin: Default::default(),
+        });
+    }
+    let left = |table: &PeerTable| -> Vec<LinkId> {
+        table.connects().iter().map(|dial| dial.link_id).collect()
+    };
+    assert_eq!(left(&table), links, "defect: the dials that asked");
+
+    assert_eq!(
+        table.take_connect(1).link_id,
+        links[1],
+        "defect: the dial taken"
+    );
+    table.forget_connect(links[0]);
+    table.forget_connect(links[1]);
+    assert_eq!(left(&table), links[2..], "defect: the dials left");
+}

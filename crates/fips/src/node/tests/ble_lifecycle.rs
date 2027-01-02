@@ -197,7 +197,7 @@ async fn a_dialled_claim_that_never_answers_is_closed_by_the_handshake_reaper() 
     nodes[1].node.poll_transport_discovery().await;
     for _ in 0..50 {
         nodes[1].node.poll_pending_connects().await;
-        if nodes[1].node.peering.pending_connects.is_empty() {
+        if nodes[1].node.peers.connects().is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -249,7 +249,7 @@ async fn a_channel_whose_first_msg1_comes_late_is_kept_a_full_timeout_after_it()
     nodes[1].node.poll_transport_discovery().await;
     for _ in 0..50 {
         nodes[1].node.poll_pending_connects().await;
-        if nodes[1].node.peering.pending_connects.is_empty() {
+        if nodes[1].node.peers.connects().is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;

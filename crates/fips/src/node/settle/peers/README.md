@@ -44,6 +44,10 @@ drops its transports before the peers with their connected sockets;
   back the one it replaces; `drop_handshake`, which drops an entry and its link
   together; `admit_msg1`, the limiter of msg1s, at a time it is given; and
   `file_record` and `take_record`, the replay records of closed links.
+- `connects.rs`: the dials whose connection is not open yet (`PendingConnect`),
+  on a transport that has to connect first: `connects` to read, in the order they
+  asked, `connect_out`, `take_connect` once the connection opened or failed, and
+  `forget_connect` for a dial that is given up.
 - `machines.rs`: the session indices, and the steps of a peer's machines that
   draw them or give them back. `lease` draws one and `free_lease`, the only way
   back, takes one. `step_link` and `link_frame` step a held peer's rekey machine,

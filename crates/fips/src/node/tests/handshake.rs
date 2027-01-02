@@ -1,6 +1,7 @@
 //! Integration tests for end-to-end Noise IK handshake scenarios.
 
 use super::*;
+use crate::node::settle::PendingConnect;
 
 #[tokio::test]
 async fn test_two_node_handshake_udp() {
@@ -1738,7 +1739,7 @@ async fn a_crossing_msg1_in_the_connection_oriented_dial_window_is_rejected() {
         .raw_links()
         .raw_index()
         .insert((transport_id, addr.clone()), link_id);
-    node.peering.pending_connects.push(PendingConnect {
+    node.peers.connect_out(PendingConnect {
         link_id,
         transport_id,
         remote_addr: addr.clone(),

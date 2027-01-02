@@ -188,7 +188,7 @@ impl Walk {
     /// connect or a msg1 out.
     fn dialing(&self, at: usize) -> bool {
         let node = &self.world.nodes[at].node;
-        !node.pending_outbound().is_empty() || !node.peering.pending_connects.is_empty()
+        !node.pending_outbound().is_empty() || !node.peers.connects().is_empty()
     }
 
     /// Redial each of `dials`, world node to world node, whose dialer holds

@@ -335,8 +335,8 @@ pub(in crate::node) fn carrier(node: &Node) -> Vec<LinkId> {
             entry.leg().is_none()
                 && !node.peers.values().any(|peer| peer.link_id() == **link)
                 && !node
-                    .peering
-                    .pending_connects
+                    .peers
+                    .connects()
                     .iter()
                     .any(|pending| pending.link_id == **link)
         })

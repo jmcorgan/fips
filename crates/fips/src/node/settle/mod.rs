@@ -67,7 +67,7 @@ mod tests;
 pub(in crate::node) use params::leg_params;
 #[cfg(test)]
 pub(in crate::node) use peers::HandshakeMap;
-pub(in crate::node) use peers::{BindMap, Lent, PeerMap, PeerTable, Redial};
+pub(in crate::node) use peers::{BindMap, Lent, PeerMap, PeerTable, PendingConnect, Redial};
 #[cfg(test)]
 pub(in crate::node) use peers::{LinkTable, recorded};
 
